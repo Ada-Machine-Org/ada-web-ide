@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Compiler experiment – Ada Machine IDE</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:60rem;padding:1.5rem;color:#1b2430;background:#fff}
+textarea{width:100%;height:22rem;box-sizing:border-box;font:13px/1.45 ui-monospace,monospace;padding:.7rem;tab-size:3}
+select,button{font:inherit;padding:.35rem .8rem;margin-right:.4rem}pre{background:#f3f5f8;padding:.8rem;white-space:pre-wrap;overflow-wrap:anywhere;min-height:7rem}
+@media(prefers-color-scheme:dark){body{background:#12171e;color:#dde5ee}pre{background:#1c232c}textarea,select,button{background:#1c232c;color:inherit;border:1px solid #445}a{color:#8cc4ff}}
+</style>
+<h1>Ada compiler in the browser</h1>
+<p>GNAT-LLVM and lld as WebAssembly. Your source is compiled on this computer and is not sent anywhere.</p>
+<p><label>Program <select id="program"></select></label><label>File <select id="file"></select></label><label>Board <select id="board"><option value="pico">Raspberry Pi Pico</option><option value="uno">Arduino Uno R3</option></select></label><button id="go">Compile</button><a id="save" hidden></a></p>
+<label for="text">Source</label><textarea id="text" spellcheck="false"></textarea>
+<pre id="log" aria-live="polite"></pre>
+<script type="module">
+import { Compiler } from './compiler.js'
+const $ = id => document.getElementById(id), c = new Compiler('./dist/'), samples = await (await fetch('./dist/samples.json')).json(), kb = n => (n / 1000).toFixed(1) + ' kB'
+const files = () => samples[$('program').value], pick = (s, list) => { s.replaceChildren(...list.map(x => new Option(x, x))) }
+const board = () => $('board').value, source = f => files().src[f] ?? files().boards[board()][f]
+const listFiles = () => { const old = $('file').value, l = [...Object.keys(files().src), ...Object.keys(files().boards[board()])]; pick($('file'), l); $('file').value = l.includes(old) ? old : 'main.adb'; show() }
+const show = () => { $('text').value = source($('file').value) }
+pick($('program'), Object.keys(samples)); $('program').onchange = $('board').onchange = listFiles; $('file').onchange = show; listFiles()
+$('text').oninput = () => { const f = $('file').value; (f in files().src ? files().src : files().boards[board()])[f] = $('text').value }
+$('go').onclick = async () => {
+  $('go').disabled = true; $('save').hidden = true; const got = {}
+  try {
+    const r = await c.build(board(), { ...files().src, ...files().boards[board()] }, (s, n) => { $('log').textContent = n ? `${s} (${n})` : s }, (n, g, t) => { got[n] = `${n} ${(g / 1e6).toFixed(1)}${t ? ' of ' + (t / 1e6).toFixed(1) : ''} MB`; $('log').textContent = 'Loading ' + Object.values(got).join(', ') })
+    $('log').textContent = `Done: flash ${kb(r.flash)}, RAM ${r.ram} bytes\n${r.units} units compiled in ${(r.times.compile / 1000).toFixed(1)} s, bound in ${(r.times.bind / 1000).toFixed(1)} s, linked in ${(r.times.link / 1000).toFixed(1)} s\nAt most ${(r.memory / 1048576).toFixed(0)} MB of memory per step` + (r.log.length ? '\n\n' + r.log.join('\n') : '')
+    const a = $('save'); URL.revokeObjectURL(a.href); a.href = URL.createObjectURL(new Blob([r.file])); a.download = `${$('program').value}.${r.name.split('.')[1]}`; a.textContent = 'Save ' + a.download; a.hidden = false; window.result = r
+  } catch (e) { $('log').textContent = e.message; window.result = { error: e.message } }
+  $('go').disabled = false
+}
+document.body.dataset.ready = 1
+</script>
+</html>

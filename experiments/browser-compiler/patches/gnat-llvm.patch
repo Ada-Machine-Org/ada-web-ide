@@ -1,0 +1,100 @@
+diff --git a/llvm-interface/gnatllvm-utils.adb b/llvm-interface/gnatllvm-utils.adb
+index d97a883..5912a9f 100644
+--- a/llvm-interface/gnatllvm-utils.adb
++++ b/llvm-interface/gnatllvm-utils.adb
+@@ -651,6 +651,32 @@ package body GNATLLVM.Utils is
+          Set_Linkage (V, External_Weak_Linkage);
+       end if;
+ 
++      --  The only machine attributes we support are the two that make a
++      --  procedure an interrupt handler on AVR.
++
++      declare
++         Item : Node_Id := First_Rep_Item (E);
++         Arg  : Node_Id;
++
++      begin
++         while Present (Item) loop
++            if Nkind (Item) = N_Pragma
++              and then Get_Pragma_Id (Item) = Pragma_Machine_Attribute
++            then
++               Arg := Get_Pragma_Arg
++                 (Next (First (Pragma_Argument_Associations (Item))));
++               if Nkind (Arg) = N_String_Literal then
++                  String_To_Name_Buffer (Strval (Arg));
++                  if Name_Buffer (1 .. Name_Len) in "signal" | "interrupt" then
++                     Set_Interrupt_Handler
++                       (Module, +V, Name_Buffer (1 .. Name_Len) = "interrupt");
++                  end if;
++               end if;
++            end if;
++
++            Next_Rep_Item (Item);
++         end loop;
++      end;
+    end Process_Pragmas;
+ 
+    --------------------------------
+diff --git a/llvm-interface/gnatllvm-wrapper.ads b/llvm-interface/gnatllvm-wrapper.ads
+index fcc5531..c456487 100644
+--- a/llvm-interface/gnatllvm-wrapper.ads
++++ b/llvm-interface/gnatllvm-wrapper.ads
+@@ -71,6 +71,13 @@ package GNATLLVM.Wrapper is
+    procedure Add_TBAA_Access (Value : Value_T; TBAA : Metadata_T)
+      with Import, Convention => C, External_Name => "Add_TBAA_Access";
+ 
++   procedure Set_Interrupt_Handler
++     (Module : Module_T; Func : Value_T; Nested : Boolean)
++     with Import, Convention => C, External_Name => "Set_Interrupt_Handler";
++   --  Make Func an interrupt handler if Module's target has a calling
++   --  convention for those. Func need not be in Module yet. Nested says that
++   --  interrupts stay enabled in it.
++
+    procedure Add_Cold_Attribute (Func : Value_T)
+      with Import, Convention => C, External_Name => "Add_Cold_Attribute";
+ 
+diff --git a/llvm-interface/llvm_wrapper.cc b/llvm-interface/llvm_wrapper.cc
+index f99366e..522f74a 100644
+--- a/llvm-interface/llvm_wrapper.cc
++++ b/llvm-interface/llvm_wrapper.cc
+@@ -99,6 +99,15 @@ Create_TBAA_Root (MDBuilder *MDHelper)
+   return MDHelper->createTBAARoot ("Ada Root");
+ }
+ 
++extern "C"
++void
++Set_Interrupt_Handler (Module *M, Function *fn, bool Nested)
++{
++  if (Triple (M->getTargetTriple ()).getArch () == Triple::avr)
++    fn->setCallingConv (Nested ? llvm::CallingConv::AVR_INTR
++			: llvm::CallingConv::AVR_SIGNAL);
++}
++
+ extern "C"
+ void
+ Add_Cold_Attribute (Function *fn)
+@@ -230,7 +239,7 @@ Add_Non_Null_Attribute (Function *fn, unsigned idx)
+ 
+ extern "C"
+ void
+-Add_Ret_Non_Null_Attribute (Function *fn, unsigned idx)
++Add_Ret_Non_Null_Attribute (Function *fn)
+ {
+   fn->addRetAttr (Attribute::NonNull);
+ }
+@@ -1542,6 +1551,15 @@ LLVM_Optimize_Module (Module *M, TargetMachine *TM, int CodeOptLevel,
+                       bool EnableAddressSanitizer, const char *SanCovAllowList,
+                       const char *SanCovIgnoreList,
+                       const char **PassPluginNames, char **ErrorMessage) {
++  // As in clang, optimizing for size is a property of each function.
++  if (SizeOptLevel > 0)
++    for (Function &F : *M)
++      if (!F.isDeclaration () && !F.hasOptNone ()) {
++        F.addFnAttr (Attribute::OptimizeForSize);
++        if (SizeOptLevel > 1)
++          F.addFnAttr (Attribute::MinSize);
++      }
++
+   // This code is derived from EmitAssemblyWithNewPassManager in clang
+ 
+   std::optional<PGOOptions> PGOOpt;

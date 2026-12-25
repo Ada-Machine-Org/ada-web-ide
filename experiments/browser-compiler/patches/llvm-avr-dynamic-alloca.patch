@@ -1,0 +1,52 @@
+diff --git a/llvm/lib/Target/AVR/AVRISelLowering.cpp b/llvm/lib/Target/AVR/AVRISelLowering.cpp
+index 25ad9eccb..0162396ab 100644
+--- a/llvm/lib/Target/AVR/AVRISelLowering.cpp
++++ b/llvm/lib/Target/AVR/AVRISelLowering.cpp
+@@ -54,7 +54,7 @@ AVRTargetLowering::AVRTargetLowering(const AVRTargetMachine &TM,
+   setOperationAction(ISD::STACKSAVE, MVT::Other, Expand);
+   setOperationAction(ISD::STACKRESTORE, MVT::Other, Expand);
+   setOperationAction(ISD::DYNAMIC_STACKALLOC, MVT::i8, Expand);
+-  setOperationAction(ISD::DYNAMIC_STACKALLOC, MVT::i16, Expand);
++  setOperationAction(ISD::DYNAMIC_STACKALLOC, MVT::i16, Custom);
+ 
+   setOperationAction(ISD::INLINEASM, MVT::Other, Custom);
+ 
+@@ -919,8 +919,26 @@ SDValue AVRTargetLowering::LowerINLINEASM(SDValue Op, SelectionDAG &DAG) const {
+   return New;
+ }
+ 
++// The stack pointer of the AVR points to the first free byte, one below the
++// last byte pushed.  So the lowest address of an object on top of the stack is
++// SP + 1; the generic expansion returns SP itself.
++SDValue AVRTargetLowering::LowerDYNAMIC_STACKALLOC(SDValue Op,
++                                                   SelectionDAG &DAG) const {
++  SDLoc DL(Op);
++  SDValue Chain = DAG.getCALLSEQ_START(Op.getOperand(0), 0, 0, DL);
++  SDValue SP = DAG.getCopyFromReg(Chain, DL, AVR::SP, MVT::i16);
++  SDValue NewSP = DAG.getNode(ISD::SUB, DL, MVT::i16, SP, Op.getOperand(1));
++  Chain = DAG.getCopyToReg(SP.getValue(1), DL, AVR::SP, NewSP);
++  Chain = DAG.getCALLSEQ_END(Chain, 0, 0, SDValue(), DL);
++  SDValue Addr = DAG.getNode(ISD::ADD, DL, MVT::i16, NewSP,
++                             DAG.getConstant(1, DL, MVT::i16));
++  return DAG.getMergeValues({Addr, Chain}, DL);
++}
++
+ SDValue AVRTargetLowering::LowerOperation(SDValue Op, SelectionDAG &DAG) const {
+   switch (Op.getOpcode()) {
++  case ISD::DYNAMIC_STACKALLOC:
++    return LowerDYNAMIC_STACKALLOC(Op, DAG);
+   default:
+     llvm_unreachable("Don't know how to custom lower this!");
+   case ISD::SHL:
+diff --git a/llvm/lib/Target/AVR/AVRISelLowering.h b/llvm/lib/Target/AVR/AVRISelLowering.h
+index 2ae22b2d8..0eb7e0a66 100644
+--- a/llvm/lib/Target/AVR/AVRISelLowering.h
++++ b/llvm/lib/Target/AVR/AVRISelLowering.h
+@@ -105,6 +105,7 @@ private:
+   SDValue LowerBlockAddress(SDValue Op, SelectionDAG &DAG) const;
+   SDValue LowerBR_CC(SDValue Op, SelectionDAG &DAG) const;
+   SDValue LowerINLINEASM(SDValue Op, SelectionDAG &DAG) const;
++  SDValue LowerDYNAMIC_STACKALLOC(SDValue Op, SelectionDAG &DAG) const;
+   SDValue LowerSELECT_CC(SDValue Op, SelectionDAG &DAG) const;
+   SDValue LowerSETCC(SDValue Op, SelectionDAG &DAG) const;
+   SDValue LowerVASTART(SDValue Op, SelectionDAG &DAG) const;

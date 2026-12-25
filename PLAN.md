@@ -6,7 +6,7 @@ This document covers what the click dummy shows, how the product would be built,
 
 ## Recommendation
 
-Build it in the order below, and settle the compiler first. Editing, refactoring, storage and flashing have known solutions, and the click dummy already contains working code for the first two. **Nobody is known to have run a complete GNAT in a browser.** Two spikes decide whether "the compiler runs in the browser" can hold, and they should come before any more interface work.
+Build it in the order below. The largest risk is settled: **GNAT compiles, binds and links Ada Machine programs in Chrome** ([experiment 2](experiments/browser-compiler/README.md)). The images run in emulators; real boards are the next test. Editing, refactoring, storage and flashing have known solutions, and the click dummy already contains working code for the first two.
 
 ## Requirements and decisions
 
@@ -15,7 +15,7 @@ Build it in the order below, and settle the compiler first. Editing, refactoring
 | Simple like Arduino IDE | One window, one source view, no tabs. Check, Upload, Targets, Runtime. Results open below only when needed | Works |
 | Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml` and file names are derived and never edited | Works |
 | Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
-| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Simulated.** Problems come from the IDE's own analysis |
+| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Simulated.** Problems come from the IDE's own analysis. A separate page runs the real compiler ([experiment 2](experiments/browser-compiler/README.md)) |
 | Git or disk | Git over the hosts' APIs or a proxy; folders over the File System Access API | **Simulated** |
 | WebUSB, Web Serial | One flasher per target, one device dialog per device | **Simulated** |
 | Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
@@ -91,13 +91,13 @@ Compiler and analysis then run in workers, so that the source view never waits.
 
 | Option | For | Against |
 |---|---|---|
-| **GNAT-LLVM as WebAssembly** (recommended) | One binary covers ARM, RISC-V and AVR and brings the linker. [ovenpasta/gnat-llvm](https://github.com/ovenpasta/gnat-llvm/releases) 16.1.5 generates code for all three | It ships no Ada runtimes for these targets, but ada-machine's compile with it. Compiling the compiler itself to WebAssembly is untried. The fork appears to have one maintainer |
+| **GNAT-LLVM as WebAssembly** (recommended) | One binary covers ARM, RISC-V and AVR and brings the linker. [ovenpasta/gnat-llvm](https://github.com/ovenpasta/gnat-llvm/releases) 16.1.5 generates code for all three | It ships no Ada runtimes for these targets, but ada-machine's compile with it. The compiler needed five small fixes. The fork appears to have one maintainer |
 | GCC's `gnat1` as WebAssembly | Same compiler as today's native builds | Three compilers to port and load |
 | Build on a server | Works today | Breaks the requirement and sends source code away. Possible only as an explicit fallback |
 
-**State:** natively, GNAT-LLVM builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size.
+**State:** it works in Chrome for the Pico and the Uno ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size.
 
-Expected download: 25 to 40 MB compressed, once. This is an estimate, and at risk: the native compiler alone is 29 MB with xz, before the linker. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+Measured download: 14.5 MB compressed, once, for compiler, binder, linker and both boards. A program then takes about a second to build and at most 43 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
 
 ## Alire and several targets
 
@@ -146,14 +146,12 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | Step | Result that ends it |
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators, boards still open** ([results](experiments/native-compiler/README.md)) |
-| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Decides whether the plan holds** |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works, images run in emulators** ([results](experiments/browser-compiler/README.md)). Open: connect it to the IDE and publish it with its source |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
 | 7. Analysis | Compiler messages replace the built-in checks; the symbol model stays for navigation and refactoring |
-
-If step 2 fails, the choice is between a local helper program and a build server. Both change the promise of the product, so that is a decision for the project, not a detail.
 
 ## Licences
 
