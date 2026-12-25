@@ -25,6 +25,11 @@ export function place(prog, m, tid) {
   const at = lines.slice(0, m.line - 1).reduce((s, l) => s + l.length + 1, 0) + col, toks = lex(text).toks
   return { ...p, doc: prog.docs[m.file], tok: Math.max(0, toks.findLastIndex(t => t.from <= at)) }
 }
+/** Does the program need a runtime with tasks? Looks at the words, so that it is known before anything is compiled. */
+export const tasking = prog => Object.values(prog.app).some(text => {
+  const w = lex(text).toks.map(t => t.s.toLowerCase())
+  return w.some((x, i) => ['task', 'protected', 'delay', 'entry', 'select'].includes(x) || (w[i + 1] === '.' && ({ ada: ['real_time', 'interrupts', 'synchronous_task_control', 'execution_time', 'task_identification'], machine: ['tasking'] })[x]?.includes(w[i + 2])))
+})
 /** The same finding for several targets is one problem. */
 export function merge(list, p) {
   const same = list.find(x => x.doc === p.doc && x.tok === p.tok && x.msg === p.msg && x.severity === p.severity)

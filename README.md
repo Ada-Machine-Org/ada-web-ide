@@ -32,6 +32,10 @@ The first Check or Upload loads the compiler, about 14 MB for one board. Drafts 
 7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
 8. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
 
+## Upload to the ESP32-C3
+
+Open Blink, choose the target ESP32-C3, press Upload and then Connect ESP32-C3. If the board does not answer, hold BOOT, press and let go of RESET, let go of BOOT, and try again. On Linux your user has to be in the group `dialout` (`uucp` on Arch). Programs with tasks are only simulated.
+
 ## Upload to the Pico
 
 - **Linux:** the browser needs permission. Put `SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", MODE="0660", TAG+="uaccess"` into `/etc/udev/rules.d/70-pico.rules` and run `sudo udevadm control --reload`.

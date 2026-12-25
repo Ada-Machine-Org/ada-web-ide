@@ -141,14 +141,14 @@ export class Panel {
       return h('div.build', { class: b.state + (b.sim ? ' sim' : '') }, h('div.line', h('b', t.name), h('span.dim', b.step), b.state === 'wait' && t.link.hold && h('span.dim.fine', `${t.link.hold}.`), h('span.does', b.save && h('button', { onclick: b.save.run }, icon('save', 16), b.save.label), b.action && h('button', { onclick: b.action.run }, /^(Connect|.* is ready)/.test(b.action.label) && icon('usb', 16), b.action.label))),
         b.state === 'run' && h('progress', { max: 1, value: b.at, 'aria-label': `${t.name}: ${b.step}` }),
         b.detail && h('p.dim.fine.detail', b.detail),
-        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Images are real, and so are uploads to the Pico and the Uno. Blink and Two Tasks run on a real Pico, the rest, the Uno included, is so far tried in emulators only. ', [...app.builds.values()].some(b => b.sim) && 'What is marked as simulated never reaches a board.')]
+        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', b.runtime || t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Images are real, and so are uploads. Blink and Two Tasks run on a real Pico, the rest, with all of the Uno and the ESP32-C3, is so far tried in emulators only. ', [...app.builds.values()].some(b => b.sim) && 'What is marked as simulated never reaches a board.')]
   }
   costs() { return costs.list(this.app, this) }
   meter(n, v, max) { return h('div', h('dt', n), h('dd', `${kb(v)} of ${kb(max)}`, h('span.meter', { 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, Math.min(100, v / max * 100))}%` })))) }
   monitor() {
     const app = this.app, live = app.live || new Map()
     const B = this.act.boards, on = [...new Set([...live.keys(), ...B.links.keys(), ...this.log.map(r => r.tid)])], real = B.links.size > 0
-    const written = [...app.builds].filter(([id, b]) => b.real && id === 'pico' && !B.links.has(id)).map(([id]) => h('p.note', `The ${target(id).short} runs your program. Over its own USB port the IDE cannot read yet what it reports. Connect a USB-serial adapter for that.`))
+    const written = [...app.builds].filter(([id, b]) => b.real && id !== 'uno' && !B.links.has(id)).map(([id]) => h('p.note', `The ${target(id).short} runs your program. Over its own USB port the IDE cannot read yet what it reports.${id === 'pico' ? ' Connect a USB-serial adapter for that.' : ''}`))
     if (this.only && !on.includes(this.only)) this.only = null
     if (!on.length) return [B.view(), written.length ? written : h('p.empty', 'Upload the program to see what the boards report, or connect a board that already runs it.')]
     const silent = [...live].filter(([, f]) => !f.reports), rows = this.log.filter(r => !this.only || r.tid === this.only)

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import test, { before } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import { gunzipSync } from 'node:zlib'
+import { fileURLToPath } from 'node:url'
+import { project } from './helpers.mjs'
+import { FakeEsp, md5 } from './fake-esp.js'
+import { load } from '../src/core/ada.js'
+import { write, UploadError } from '../src/device/esp.js'
+import { build } from '../src/compiler/driver.js'
+import { unpack } from '../src/compiler/tools.js'
+import { program, tasking, misfit } from '../src/platform/program.js'
+import { target } from '../src/platform/targets.js'
+import { pool } from '../experiments/browser-compiler/node-pool.mjs'
+
+const hash = (n, d) => createHash(n).update(d).digest('hex'), bytes = n => Uint8Array.from({ length: n }, (_, i) => i ? i * 167 + (i >> 8) & 255 : 0xe9)
+let esp; before(async () => { esp = await load('esp') })
+/** An ELF file with these loaded segments: [address, bytes, size in memory]. */
+function elf(entry, segs, machine = 243) {
+  const at = 52 + 32 * segs.length, b = new Uint8Array(at + segs.reduce((s, x) => s + x[1].length, 0)), v = new DataView(b.buffer); let p = at
+  b.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]); v.setUint16(16, 2, true); v.setUint16(18, machine, true); v.setUint32(24, entry, true); v.setUint32(28, 52, true); v.setUint16(42, 32, true); v.setUint16(44, segs.length, true)
+  segs.forEach(([a, d, mem = d.length], i) => { const h = 52 + 32 * i; [1, p, a, a, d.length, mem, 5, 4].forEach((x, k) => v.setUint32(h + 4 * k, x, true)); b.set(d, p); p += d.length }); return b
+}
+const image = e => { const r = esp.exchange('image', null, e); return { ...r.value, b: r.data } }
+
+test('an image has the header, checksum and hash the boot ROM looks for', () => {
+  for (const n of [4, 16, 100, 1021, 5000]) {
+    const { b } = image(elf(0x40380100, [[0x40380100, bytes(n)], [0x3fc90000, bytes(12), 40]])), v = new DataView(b.buffer, b.byteOffset, b.length); let at = 24, sum = 0xef
+    assert.equal(b[0], 0xe9); assert.equal(b[1], 2); assert.equal(v.getUint32(4, true), 0x40380100); assert.equal(v.getUint16(12, true), 5); assert.equal(b[23], 1)
+    for (let i = 0; i < 2; i++) { const size = v.getUint32(at + 4, true); assert.equal(size % 4, 0); for (const x of b.slice(at + 8, at + 8 + size)) sum ^= x; at += 8 + size }
+    const end = (at | 15) + 1; assert.equal(b[end - 1], sum); assert.equal(b.length, end + 32); assert.equal(Buffer.from(b.slice(end)).toString('hex'), hash('sha256', b.slice(0, end)))
+  }
+})
+test('what cannot be an ESP32-C3 program gets no image', () => {
+  for (const [e, re] of [[bytes(200), /ELF|program/i], [elf(0x40380100, [[0x40380100, bytes(8)]], 40), /./], [elf(0x42000000, [[0x42000000, bytes(8)]]), /./]]) assert.throws(() => image(e), re)
+})
+test('upload: written, compared and started, over the port in the chip and over an adapter', async () => {
+  assert.equal(md5(bytes(1000)), hash('md5', bytes(1000)))
+  for (const usb of [true, false]) for (const n of [592, 4096, 4097, 20000]) {
+    const board = new FakeEsp(null, { usb }), d = bytes(n), seen = [], r = await write(board, d, (s, at) => seen.push([s, at])), end = Math.ceil(n / 4096) * 4096
+    assert.deepEqual(board.flash.slice(0, n), d); assert.ok(board.flash.slice(n, end).every(x => x === 255)); assert.ok(board.flash.slice(end).every(x => x === 7), 'nothing behind it is erased'); assert.deepEqual(r, { started: true, text: null })
+    assert.equal(board.opened, 0); assert.equal(board.speed, 115200); assert.deepEqual([...new Set(seen.map(s => s[0]))].slice(0, 2), ['Connect', 'Erase']); assert.ok(seen.every((s, i) => !i || s[1] >= seen[i - 1][1])); assert.equal(seen.at(-1)[1], 1); assert.deepEqual(board.lines.at(-1), [false, false])
+  }
+})
+const fails = async (trouble, title, text) => { const b = new FakeEsp(trouble), d = bytes(9000); await assert.rejects(write(b, d), e => e instanceof UploadError && title.test(e.title) && text.test(e.message) || assert.fail(`${e.title}: ${e.message}`)); assert.equal(b.opened, 0); return b }
+const untouched = b => b.flash.every(x => x === 7)
+test('nothing is written to a chip that is another one, locked, or silent', async () => {
+  assert.ok(untouched(await fails('chip', /not an ESP32-C3/, /ESP32-S3.*Nothing was written/))); assert.ok(untouched(await fails('locked', /locked/, /Nothing was written/)))
+  assert.ok(untouched(await fails('silent', /does not answer/, /Hold BOOT/))); assert.ok(untouched(await fails('busy', /No access/, /Another program/)))
+})
+test('a broken upload leaves no program that could start half', async () => {
+  let b = await fails('unplugged', /stopped/, /does not answer any more/); assert.ok(b.flash.slice(0, 4096).every(x => x === 255))
+  b = await fails('damaged', /not arrive intact/, /Try again/); assert.ok(b.flash.slice(0, 4096).every(x => x === 255))
+})
+test('a damaged block is sent again; silence after the restart is said', async () => {
+  const b = new FakeEsp('noisy'); await write(b, bytes(9000)); assert.deepEqual(b.flash.slice(0, 9000), bytes(9000)); assert.ok(b.noise > 1)
+  const r = await write(new FakeEsp('quiet'), bytes(600)); assert.equal(r.started, false); assert.match(r.text, /Press RESET/)
+})
+test('programs with tasks are told from those without', () => {
+  const of = (n, change = {}) => { const p = project(n, ['esp32c3'], 'light-tasking'); Object.assign(p.docs, change); return tasking(program(p, 'esp32c3')) }
+  assert.equal(of('blink'), false); assert.equal(of('two_tasks'), true); assert.equal(of('climate_station'), true)
+  const p = x => ({ 'x#spec': `package X is\n${x}\nend X;\n` }); assert.equal(of('blink', p('   --  task, delay and Ada.Real_Time\n   S : constant String := "protected";')), false)
+  for (const s of ['   task T;', '   protected P is\n   end P;']) assert.equal(of('blink', p(s)), true); assert.equal(of('blink', { 'x#spec': 'with Ada.Real_Time;\npackage X is\nend X;\n' }), true)
+})
+test('Blink compiles to an image the loader takes, and too much RAM is said', async () => {
+  const dir = fileURLToPath(new URL('../compiler', import.meta.url)), library = unpack(gunzipSync(fs.readFileSync(dir + '/esp32c3.pack.gz'))), { exec, close } = await pool(dir, Object.fromEntries(library.map), 2)
+  try {
+    const p = project('blink', ['esp32c3']), t = target('esp32c3'), make = () => build({ kit: 'esp32c3', ...program(p, 'esp32c3'), library, exec }), r = await make()
+    assert.deepEqual(r.problems, []); assert.equal(r.name, 'main.bin'); assert.ok(r.flash > 300 && r.flash < 2000 && r.ram > 8192 && r.ram < 12000); assert.equal(misfit(r, t), null)
+    const b = new FakeEsp(); assert.equal((await write(b, r.file)).started, true); assert.deepEqual(b.flash.slice(0, r.file.length), r.file)
+    p.docs['data#spec'] = 'package Data is\n   type B is mod 256;\n   type T is array (1 .. 300_000) of B with Volatile_Components;\n   A : T;\nend Data;\n'; p.docs['main#body'] = 'with Data; use Data;\nprocedure Main is\nbegin\n   for I in A\'Range loop\n      A (I) := 1;\n   end loop;\nend Main;\n'
+    await assert.rejects(make(), e => e.title === 'Too large' && /bytes more RAM/.test(e.message))
+  } finally { await close() }
+})

@@ -6,7 +6,8 @@
 --    start ({ usb }, image)          -> a step; usb: the chip's own USB port, not a USB-serial adapter
 --    next ({ ms, gone }, received)   -> a step; ms since the last one; gone: the port has disappeared
 --  A step is { state, step, at, lines, wait, started, title, text } and bytes: set the lines { dtr, rts, ms }
---  one after the other, send the bytes, and call next with what arrives, or with nothing after `wait` ms, until state is no longer "go".
+--  one after the other, send the bytes, and call next with what arrives, or with nothing after `wait` ms,
+--  until state is no longer "go".
 package Esp is
    pragma Elaborate_Body;
 end Esp;

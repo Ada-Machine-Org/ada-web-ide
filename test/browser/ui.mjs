@@ -42,7 +42,29 @@ const fakeSerial = (p, o = {}) => p.evaluate(async o => {
   if (o.allowed) w.allowed.push(w.uno)
   Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => w.allowed.filter(x => x.present), requestPort: async () => { w.asked++; const x = w[w.pick]; if (!x) throw Object.assign(new Error('No port selected by the user.'), { name: 'NotFoundError' }); if (!w.allowed.includes(x)) w.allowed.push(x); return x } } })
 }, o)
+/** The same for an ESP32-C3 on a serial port. */
+const fakeEsp = (p, o = {}) => p.evaluate(async o => {
+  const { FakeEsp } = await import('/test/fake-esp.js'), w = window.fakeEsp = { board: new FakeEsp(o.trouble), allowed: !!o.present, asked: 0 }
+  Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => w.allowed ? [w.board] : [], requestPort: async () => { w.asked++; if (o.none) throw Object.assign(new Error('No port selected by the user.'), { name: 'NotFoundError' }); w.allowed = true; return w.board } } })
+}, o)
 const scenes = [
+  ['ESP32-C3: a program without tasks is compiled, saved and uploaded', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['esp32c3']; a.load(P, { kind: 'browser' }) }); await fakeEsp(p); await t.clean(); await t.key('Control+u'); await t.wait(60); await t.built(); const body = () => p.locator('#panel-body').innerText()
+    assert.match(await body(), /ESP32-C3 DevKit\s+Compiled, waiting for the board\s+Save BIN\s+Connect ESP32-C3[^]*light-rv32im/); assert.doesNotMatch(await body(), /Simulated:|invented/); await t.shot('esp-wait')
+    const [d] = await Promise.all([p.waitForEvent('download'), p.click('text=Save BIN')]); assert.equal(d.suggestedFilename(), 'blink.bin'); assert.match(await t.toast(), /esptool --chip esp32c3 write-flash 0x0 blink\.bin/)
+    await p.click('text=Connect ESP32-C3'); await p.waitForFunction(() => adaIde.app.builds.get('esp32c3')?.real); assert.match(await body(), /Written, started on the ESP32-C3/); await t.shot('esp-done')
+    assert.ok(await t.app(() => fakeEsp.board.flash[0] === 0xe9 && fakeEsp.asked === 1)); await t.key('Control+u'); await t.wait(100); await p.waitForFunction(() => adaIde.app.builds.get('esp32c3')?.real); assert.equal(await t.app(() => fakeEsp.asked), 1)
+    await t.key('Control+Shift+m'); assert.match(await body(), /ESP32-C3 runs your program/)
+  }],
+  ['ESP32-C3: what goes wrong is said, and tried again', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['esp32c3']; a.load(P, { kind: 'browser' }) }); await fakeEsp(p, { trouble: 'chip' }); await t.key('Control+u'); await t.wait(60); await t.built(); const body = () => p.locator('#panel-body').innerText()
+    await p.click('text=Connect ESP32-C3'); await p.locator('text=Try again').waitFor(); assert.match(await body(), /This is not an ESP32-C3\s[^]*Nothing was written/); await t.shot('esp-failed')
+    await t.app(() => { fakeEsp.board.trouble = null }); await p.click('text=Try again'); await p.waitForFunction(() => adaIde.app.builds.get('esp32c3')?.real)
+    await fakeEsp(p, { none: true }); await t.key('Control+u'); await t.wait(60); await t.built(); await p.click('text=Connect ESP32-C3'); await t.wait(100); assert.match(await body(), /No board chosen/)
+    await t.app(() => Object.defineProperty(navigator, 'serial', { configurable: true, value: undefined })); await t.key('Control+u'); await t.wait(60); await t.built(); assert.match(await body(), /cannot reach serial ports/)
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['esp32c3']; P.docs['worker#spec'] = 'package Worker is\n   task T;\nend Worker;\n'; P.docs['worker#body'] = 'package body Worker is\n   task body T is\n   begin\n      null;\n   end T;\nend Worker;\n'; P.profile = 'light-tasking'; a.load(P, { kind: 'browser' }) })
+    await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await body(), /Simulated\s[^]*does not cover ESP32-C3 programs with tasks/); assert.equal(await p.locator('text=Save BIN').count(), 0); await t.shot('esp-tasks')
+  }],
   ['source follows the width of the view, storage does not', {}, async (t, p) => {
     await t.cursor('board@pico#body', 'RP2040.I2C0.Enable'); const a = await t.text(), saved = await t.app(() => adaIde.app.canonicalProject().docs['board@pico#body'])
     const b = await p.locator('#split').boundingBox(); await p.mouse.move(b.x + 3, 300); await p.mouse.down(); await p.mouse.move(860, 300, { steps: 6 }); await p.mouse.up(); await t.wait(250)

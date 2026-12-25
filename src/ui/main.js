@@ -10,11 +10,12 @@ import * as R from '../ada/refactor.js'
 import { format } from '../ada/format.js'
 import { signature } from '../ada/model.js'
 import { docId, docInfo } from '../platform/project.js'
-import { program, place, merge, misfit, doubtful } from '../platform/program.js'
+import { program, place, merge, misfit, doubtful, tasking } from '../platform/program.js'
 import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
 import * as costs from './costs.js'
 import * as pico from '../device/pico.js'
+import { espUpload } from './esp-upload.js'
 import { Compiler } from '../compiler/compiler.js'
 import { kitFor, Misfit } from '../compiler/driver.js'
 import { Boards } from './boards.js'
@@ -114,7 +115,8 @@ function runtimePop() {
 // ---- build, upload, monitor --------------------------------------------------------
 let runNo = 0
 const gnat = new Compiler(new URL('../../compiler/', import.meta.url))
-const kitOf = id => kitFor(id, effective(target(id), app.project.profile))
+// The ESP32-C3 has a real runtime only for programs without tasks.
+const kitOf = (id, prog) => kitFor(id, target(id).bare && !tasking(prog) ? 'light' : effective(target(id), app.project.profile))
 const mb = n => (n / 1e6).toFixed(1)
 /** Open a problem, unless its package is gone. */
 const show = p => { panel.show('problems'); if (app.project.docs[p.doc] === undefined) return toast('The source has changed since this build.'); app.open(p.doc, null, p.from === undefined ? {} : { pos: p.from }) }
@@ -138,22 +140,22 @@ async function compile(id, kit, prog, set, alive, again) {
     return null
   } finally { clearInterval(loading) }
 }
-/** The image, for the drive of the Pico or for avrdude. */
+/** The image, for the drive of the Pico, for avrdude or for esptool. */
 function saveImage(id, r) {
   const name = app.project.name.toLowerCase() + r.name.slice(r.name.lastIndexOf('.')), a = h('a', { href: URL.createObjectURL(new Blob([r.file], { type: 'application/octet-stream' })), download: name })
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast(target(id).image.how.replaceAll('$', name))
 }
 /** The Pico being written now, also after its project was closed; and what to do with the next one that is plugged in. */
-let busy = false, waiting = null
+let busy = false, waiting = null, espBusy = false
 pico.onPlugged(dev => waiting?.(dev))
-addEventListener('beforeunload', e => { if (busy || boards.busy) e.preventDefault() })
-const writing = () => busy || boards.busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
+addEventListener('beforeunload', e => { if (busy || espBusy || boards.busy) e.preventDefault() })
+const writing = () => busy || espBusy || boards.busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll()
   waiting = boards.waiting = null
   const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map(); costs.begin(app, kitOf)
-  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => [id, { kit: kitOf(id), prog: program(stored, id) }]))
+  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => { const prog = program(stored, id); return [id, { kit: kitOf(id, prog), prog }] }))
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
   panel.show('build')
   const flash = async id => {
@@ -198,9 +200,10 @@ async function make(send) {
     let r
     if (kit) { r = await compile(id, kit, prog, set, alive, () => make(send)); if (!r) return; costs.note(app, id, r, prog, an, alive).then(() => panel.render()) } else for await (const s of build(an, id)) { r = s; if (!set(id, { step: `Simulated: ${s.step}`, at: s.at })) return }
     const compiled = kit ? 'Compiled' : 'Simulated', image = target(id).image
-    set(id, { flash: r.flash, ram: r.ram, state: 'done', step: compiled, sim: !kit, detail: kit ? null : `The compiler in the browser does not cover ${target(id).short} with the ${prof} runtime yet. Types were not checked, and the sizes are invented.`, save: kit && { label: `Save ${image.type}`, run: () => saveImage(id, r) } })
+    set(id, { flash: r.flash, ram: r.ram, state: 'done', step: compiled, sim: !kit, runtime: kit && target(id).bare, detail: kit ? null : `The compiler in the browser does not cover ${target(id).short} ${target(id).bare ? 'programs with tasks, protected objects or delay statements' : `with the ${prof} runtime`} yet. Types were not checked, and the sizes are invented.`, save: kit && { label: `Save ${image.type}`, run: () => saveImage(id, r) } })
     if (!send) return
     const t = target(id)
+    if (kit && id === 'esp32c3') return espUpload({ image: r.image, set: o => set(id, o), alive, stale: () => app.stale, claim: async port => { if (port && espBusy) return false; espBusy = !!port; if (port) await boards.release(port); return true }, done: settled })
     if (kit && t.link.real) {
       app.live.delete(id); if (t.link.api === 'WebUSB') return real(id, r)
       return boards.upload(id, r.image, { set: o => set(id, o), alive, analysis: an, done: settled })
