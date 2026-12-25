@@ -9,7 +9,7 @@ import { lex } from '../../src/ada/syntax.js'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const shots = process.argv[2], [part, parts] = (process.env.PART || '1/1').split('/').map(Number), PORT = 8138 + part, root = fileURLToPath(new URL('../..', import.meta.url))
 const server = spawn('node', ['tools/serve.mjs', PORT], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => server.stdout.once('data', r))
-const browser = await chromium.launch(), results = []
+const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP insecure.test 127.0.0.1'] }), results = []
 const words = s => lex(s).toks.map(t => t.s).join(' ')
 
 async function scene(name, { quiet, ...opt }, f) {
@@ -143,6 +143,11 @@ const scenes = [
     await t.app(() => fake.plug({ unplugAt: 3 })); await p.waitForFunction(() => /stopped/.test(adaIde.app.builds.get('pico')?.step)); assert.match(await body(), /Hold BOOTSEL/); await t.app(() => { fake.pico = null }); await p.locator('text=Try again').click(); await t.wait(100); assert.match(await body(), /waiting for the board/)
     await t.app(() => fake.plug()); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real)
     await p.evaluate(() => Object.defineProperty(navigator, 'usb', { value: undefined, configurable: true })); await t.key('Control+u'); await t.wait(60); await t.built(); assert.match(await body(), /this browser cannot reach USB devices[^]*UF2/)
+  }],
+  ['a page without https says why USB is missing', {}, async (t, p) => {
+    await p.goto(`http://insecure.test:${PORT}/`); await p.waitForFunction(() => window.adaIde); assert.equal(await t.app(() => isSecureContext), false)
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await t.key('Control+u'); await t.wait(60); await t.built()
+    assert.match(await p.locator('#panel-body').innerText(), /USB needs a secure connection[^]*https:\/\/insecure\.test[^]*UF2/); await t.shot('insecure')
   }],
   ['shortcut sheet and about', {}, async (t, p) => { await t.key('Control+Shift+?'); await p.waitForSelector('.keys'); await t.shot('keys'); await t.key('Escape'); await p.click('#about'); await t.shot('about') }],
   ['dark', { colorScheme: 'dark' }, async (t, p) => { await p.click('#tree [data-key="p:board"]'); await t.wait(200); await t.shot('dark'); await t.key('Control+.'); await t.wait(150); await t.shot('dark-menu') }],

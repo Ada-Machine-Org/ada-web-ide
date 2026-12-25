@@ -180,6 +180,7 @@ async function make(send) {
     }
     const wait = async () => {
       app.live.delete(id)
+      if (!isSecureContext) return set(id, { state: 'failed', step: 'Compiled, but USB needs a secure connection', detail: `The browser blocks USB on pages opened with http. Open https://${location.host}${location.pathname} instead. The draft here does not appear there, because the browser keeps it separately. Or save the UF2 file and copy it to the Pico.`, action: null })
       if (!pico.supported()) return set(id, { state: 'failed', step: 'Compiled, but this browser cannot reach USB devices', detail: 'Use Chrome or Edge on a computer, or save the UF2 file and copy it to the Pico.', action: null })
       const there = await pico.known(); if (!alive()) return; if (there.length === 1) return run(there[0])
       set(id, { state: 'wait', step: 'Compiled, waiting for the board', detail: null, action: { label: `Connect ${t.short}`, run: async () => { const dev = await pico.choose(); if (dev) run(dev); else if (alive() && !busy) set(id, { detail: 'No Pico chosen. It is in the list as "RP2 Boot" only if BOOTSEL was held while it was plugged in.' }) } } }); waiting = run

@@ -7,7 +7,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 **Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking) and the Uno (light). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico; everything else has only been run in emulators so far. **Upload to the Pico** goes over WebUSB, in Chrome and Edge.
 **Simulated:** builds for the ESP32-C3 and the embedded runtime, the other boards and uploading to them, monitor readings, Git, folder access.
 
-**Try it online:** https://ada-machine-org.github.io/ada-web-ide/ (Chrome or Edge recommended). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
+**Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
 
 ## Run
 
