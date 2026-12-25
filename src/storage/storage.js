@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
+// One interface for folders and Git hosts: open, changes, commit. What belongs where, what has to be written and how versions
+// are merged is decided in Ada (ada/storage); reading and writing is left to a place (folder.js, hosts.js).
+import { load } from '../core/ada.js'
+import { format } from '../ada/format.js'
+import { manifest } from '../platform/project.js'
+import { TARGETS, PROFILES, presetCrates } from '../platform/targets.js'
+import { StoreProblem } from './problem.js'
+export { StoreProblem }
+
+let derive = p => ({ 'alire.toml': manifest(p) })
+/**
+ * Which derived files are stored along with the packages: f(project) -> { path: text }.
+ * Paths count from the folder of the project, with a leading "/" from the top of the repository. A file is written if it is missing or
+ * still as derived from the stored settings; one that somebody edited stays, unless given as { text, always: true }.
+ * In an edited alire.toml only targets, runtime and crates are brought up to date.
+ */
+export const setDerived = f => { derive = f }
+
+const words = l => l.map(x => x.split(' ')[0]), HALS = TARGETS.map(t => t.hal)
+const BOARDS = TARGETS.map(t => ({ id: t.id, hal: t.hal })), IGNORE = [...new Set([...HALS, ...PROFILES.flatMap(p => p.adapters), ...presetCrates(TARGETS.map(t => t.id), PROFILES.at(-1).id), ...words(TARGETS.map(t => t.compiler)), ...words(TARGETS.flatMap(t => Object.values(t.runtimes)))])]
+const needs = s => [...new Set([...presetCrates(s.targets, s.runtime).filter(c => !HALS.includes(c)), ...s.crates])]
+const canonical = docs => Object.fromEntries(Object.entries(docs).map(([id, t]) => [id, format(t)]))
+const settingsOf = p => ({ targets: [...p.targets], runtime: p.profile, crates: [...p.crates] })
+const projectOf = (name, docs, s) => ({ name, docs, targets: TARGETS.map(t => t.id).filter(t => s.targets.includes(t)), profile: s.runtime, crates: [...s.crates] })
+const sameSettings = (a, b) => ['targets', 'runtime', 'crates'].every(k => String([].concat(a[k]).sort()) === String([].concat(b[k]).sort()))
+const top = (root, name) => name.startsWith('/') ? name.slice(1) : root ? `${root}/${name}` : name
+
+/** Folders of a place that hold a project, programs first: [{ root, program }] */
+export async function projects(place, root = '') { const m = await load('storage'), seen = await place.list(root); return { seen, list: m.call('projects', { paths: seen.paths }) } }
+export const address = async text => (await load('storage')).call('address', { text })
+export const branchProblem = async name => (await load('storage')).call('branch', { name })
+
+export class Storage {
+  constructor(place, root = '', name = 'Project') { this.place = place; this.root = root; this.name = name }
+
+  /** Reads the project -> { project, base, settings, notes, … }. base is what the place holds, for later comparisons. */
+  async open() {
+    const m = await load('storage'), seen = await this.place.list(this.root), paths = seen.paths, got = await this.place.read(m.call('wanted', { paths, root: this.root }), seen)
+    const r = m.call('read', { paths, root: this.root, name: this.name, ...got, boards: BOARDS, profiles: PROFILES.map(p => p.id), ignore: IGNORE })
+    const raw = r.docs, docs = Object.fromEntries(Object.entries(raw).map(([id, t]) => [id, t.replace(/\r\n/g, '\n')])), project = projectOf(r.name, docs, r.settings)
+    return { project, base: { ...docs }, settings: settingsOf(project), notes: r.notes, raw, paths: r.paths, sources: r.sources, exists: paths, seen: { ...seen, files: got.files } }
+  }
+
+  /** What another program or person has changed since `base` was read -> what open() returns, or null. */
+  async moved(base, settings, now = null) {
+    now ||= await this.open(); const a = canonical(base), b = canonical(now.base)
+    if (Object.keys(a).length && !Object.keys(b).length) throw new StoreProblem('missing', 'The packages of this project are gone from where it is stored. Nothing was changed there, and the draft stays in this browser.')      // no merge that empties the project
+    return Object.keys({ ...a, ...b }).some(id => a[id] !== b[id]) || !sameSettings(settings, now.settings) ? now : null
+  }
+
+  /** What storing the project would write: [{ path, action, text }]. base is null for a project that is not stored here yet. */
+  async changes(project, base, settings, now) {
+    const m = await load('storage'), mine = settingsOf(project), was = base ? { ...project, targets: settings.targets, profile: settings.runtime, crates: settings.crates } : null
+    const derived = derive(project), before = was ? derive(was) : {}, there = await this.place.read([...new Set([...Object.keys(derived), ...Object.keys(before)].map(n => top(this.root, n)))], now.seen)
+    Object.assign(now.seen.files, there.files)
+    const r = m.call('plan', { root: this.root, sources: base ? now.sources : 'src', paths: base ? now.paths : {}, now: canonical(project.docs), base: base ? canonical(base) : {}, raw: now.raw, stored: base ? there.files : {}, exists: [...new Set([...now.exists, ...Object.keys(there.files), ...there.unreadable])], derived, was: before, settings: mine, before: settings || mine, needs: needs(mine), needed: settings ? needs(settings) : [] })
+    if (r.problem) throw new StoreProblem('other', `${r.problem.slice(0, 3).join(', ')} ${r.problem.length > 1 ? 'are' : 'is'} there already. Nothing was written. ${base ? 'Rename the package, or remove the file.' : 'Open the project that is there, or choose an empty place.'}`)
+    return r.files
+  }
+
+  /** Stores the project -> { files, head }, or { moved } with the other version if that has to be merged first. Nothing is ever overwritten unseen. */
+  async commit(project, base, settings, { message, branch } = {}) {
+    for (let turn = 1; ; turn++) {
+      const now = await this.open(), moved = base && await this.moved(base, settings, now); if (moved) return { moved }
+      const files = await this.changes(project, base, settings, now); if (!files.length) return { files, head: now.seen.head }
+      try { return { files, ...await this.place.write(files, { message, branch }, now.seen) } } catch (e) { if (e.kind !== 'moved' || turn === 3) throw e }
+    }
+  }
+}
+
+/** Three versions become one -> { project, conflicts, theirs }. choices: { key of a conflict: 'ours' | 'theirs' } */
+export async function merge(project, base, settings, theirs, choices = {}) {
+  const m = await load('storage'), a = canonical(base), b = canonical(project.docs), c = canonical(theirs.base), at = (o, id) => o[id] ?? null
+  const r = m.call('merge', { docs: [...new Set([...Object.keys(b), ...Object.keys(a), ...Object.keys(c)])].map(id => ({ id, base: at(a, id), ours: at(b, id), theirs: at(c, id) })), settings: { base: settings, ours: settingsOf(project), theirs: theirs.settings }, choices })
+  return { project: projectOf(project.name, r.docs, r.settings), conflicts: r.conflicts, theirs: r.theirs }
+}

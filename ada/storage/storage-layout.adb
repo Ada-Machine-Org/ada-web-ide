@@ -1,0 +1,418 @@
+--  SPDX-License-Identifier: AGPL-3.0-or-later
+with Storage.Manifests;
+with Storage.Strings; use Storage.Strings;
+
+package body Storage.Layout is
+
+   Manifest : constant String := "alire.toml";
+
+   function Is_Ada (Path : String) return Boolean is (Ends (Lower (Path), ".ads") or else Ends (Lower (Path), ".adb"));
+
+   function Inside (Path, Root : String) return Boolean is (Root = "" or else Starts (Path, Root & "/"));
+   function Relative (Path, Root : String) return String is
+     (if Root = "" then Path else Path (Path'First + Root'Length + 1 .. Path'Last));
+
+   --  File names follow GNAT: "-" stands for the dot, "~" too after a single letter that the runtime uses.
+   function Doc_Of (File, Board : String) return String is
+      Name : String := Lower (File (File'First .. File'Last - 4));
+   begin
+      for C of Name loop
+         if C in '-' | '~' then
+            C := '.';
+         end if;
+      end loop;
+      return Name & (if Board = "" then "" else "@" & Board) & (if Ends (Lower (File), "s") then "#spec" else "#body");
+   end Doc_Of;
+
+   function File_Of (Doc : String) return String is
+      Hash : constant Positive := Find (Doc, "#", Doc'First);
+      Mark : constant Natural := Find (Doc, "@", Doc'First);
+      Name : String := Doc (Doc'First .. (if Mark = 0 then Hash else Mark) - 1);
+   begin
+      for C of Name loop
+         if C = '.' then
+            C := '-';
+         end if;
+      end loop;
+      if Name'Length > 2 and then Name (Name'First + 1) = '-' and then Name (Name'First) in 'a' | 'g' | 'i' | 's' then
+         Name (Name'First + 1) := '~';
+      end if;
+      return Name & (if Doc (Hash .. Doc'Last) = "#spec" then ".ads" else ".adb");
+   end File_Of;
+
+   function Board_Of (Doc : String) return String is
+      Mark : constant Natural := Find (Doc, "@", Doc'First);
+   begin
+      return (if Mark = 0 then "" else Doc (Mark + 1 .. Find (Doc, "#", Mark) - 1));
+   end Board_Of;
+
+   function Is_Document (File : String) return Boolean is
+     (Is_Ada (File) and then File'Length > 4
+      and then (for all C of File (File'First .. File'Last - 4) =>
+                  C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '~' | Character'Val (128) .. Character'Val (255)));
+
+   function Sources_Of (Paths : String_Vectors.Vector; Root : String) return String is
+     (if (for some P of Paths => Is_Ada (P) and then Inside (P, Join (Root, "src")))
+        or else not (for some P of Paths => Is_Ada (P) and then Folder (P) = Root) then "src" else "");
+
+   function Projects (Args : JSON.Value) return JSON.Value is
+      Paths : constant String_Vectors.Vector := To_Vector (Args.Get ("paths"));
+      Have  : constant String_Sets.Set := To_Set (Paths);
+
+      --  boards/<target>/ belongs to the crate above it.
+      function Part_Of_Another (Root : String) return Boolean is
+        (File (Folder (Root)) = "boards" and then Have.Contains (Join (Folder (Folder (Root)), Manifest)));
+
+      function Is_Program (Root : String) return Boolean is
+        (for some P of Paths => Folder (P) = Join (Root, Sources_Of (Paths, Root))
+           and then (Lower (File (P)) = "main.adb" or else (Root /= "" and then Lower (File (P)) = Lower (File (Root)) & ".adb"
+                              and then not (for some Q of Paths => Q = Without (P, ".adb") & ".ads"))));
+
+      function Entry_For (Root : String; Program : Boolean) return JSON.Value is
+      begin
+         return R : constant JSON.Value := JSON.New_Object do
+            R.Set ("root", Root);
+            R.Set ("program", Program);
+         end return;
+      end Entry_For;
+
+      R : constant JSON.Value := JSON.New_Array;
+   begin
+      for Program in reverse Boolean loop
+         for P of Paths loop
+            if File (P) = Manifest and then not Part_Of_Another (Folder (P)) and then Is_Program (Folder (P)) = Program then
+               R.Append (Entry_For (Folder (P), Program));
+            end if;
+         end loop;
+      end loop;
+      if R.Length = 0 and then (for some P of Paths => Is_Ada (P) and then Folder (P) in "" | "src") then
+         R.Append (Entry_For ("", Is_Program ("")));
+      end if;
+      return R;
+   end Projects;
+
+   --  A source of the project: in its source folder, or a variant of Board
+   function Belongs (Path, Root, Sources : String) return Boolean is
+   begin
+      if not Inside (Path, Root) or else not Is_Document (File (Path)) then
+         return False;
+      end if;
+      declare
+         R : constant String := Relative (Path, Root);
+      begin
+         if Starts (R, "boards/") then
+            return Folder (R) /= "boards" and then Lower (File (R)) in "board.ads" | "board.adb";
+         end if;
+         return (if Sources = "" then Folder (R) = "" else Starts (R, Sources & "/"));
+      end;
+   end Belongs;
+
+   function Wanted (Args : JSON.Value) return JSON.Value is
+      Paths   : constant String_Vectors.Vector := To_Vector (Args.Get ("paths"));
+      Root    : constant String := Args.Str ("root");
+      Sources : constant String := Sources_Of (Paths, Root);
+      R       : String_Vectors.Vector;
+   begin
+      for P of Paths loop
+         if P = Join (Root, Manifest) or else Belongs (P, Root, Sources) then
+            R.Append (P);
+         end if;
+      end loop;
+      return To_JSON (R);
+   end Wanted;
+
+   function Identifier (Name : String) return String is
+      R : String (1 .. Name'Length + 1);
+      N : Natural := 0;
+   begin
+      for C of Name loop
+         if C in 'a' .. 'z' | 'A' .. 'Z' or else (C in '0' .. '9' and then N > 0) then
+            N := N + 1;
+            R (N) := C;
+         elsif N > 0 and then R (N) /= '_' then
+            N := N + 1;
+            R (N) := '_';
+         end if;
+      end loop;
+      while N > 0 and then R (N) = '_' loop
+         N := N - 1;
+      end loop;
+      return (if N = 0 then "Project" else Unit_Case (R (1 .. N)));
+   end Identifier;
+
+   function Read (Args : JSON.Value) return JSON.Value is
+      Paths      : constant String_Vectors.Vector := To_Vector (Args.Get ("paths"));
+      Files      : constant String_Maps.Map := To_Map (Args.Get ("files"));
+      Unreadable : constant String_Sets.Set := To_Set (Args.Get ("unreadable"));
+      Ignore     : constant String_Sets.Set := To_Set (Args.Get ("ignore"));
+      Boards     : constant JSON.Value := Args.Get ("boards");
+      Root       : constant String := Args.Str ("root");
+      Sources    : constant String := Sources_Of (Paths, Root);
+      Toml       : constant String :=
+        (if Files.Contains (Join (Root, Manifest)) then Files (Join (Root, Manifest)) else "");
+      Name       : constant String := Manifests.Crate_Name (Toml);
+      Targets    : String_Vectors.Vector;
+      Known      : Boolean := False;
+      Hals       : String_Vectors.Vector;                   --  the targets whose HAL the crate uses
+      Crates     : String_Vectors.Vector;
+      Docs       : String_Maps.Map;
+      Places     : String_Maps.Map;
+      Notes      : String_Vectors.Vector;
+
+      function Board (I : Positive) return String is (Boards.Item (I).Str ("id"));
+      function Is_Board (Id : String) return Boolean is (for some I in 1 .. Boards.Length => Board (I) = Id);
+
+      procedure Take (Path, Doc : String) is
+      begin
+         if Unreadable.Contains (Path) then
+            Notes.Append (Path & " is not UTF-8 text. It was not opened and stays as it is.");
+         elsif Files.Contains (Path) then
+            if Docs.Contains (Doc) then
+               Notes.Append (Path & " was not opened, because " & Places (Doc) & " holds the same unit.");
+            else
+               Docs.Insert (Doc, Files (Path));
+               Places.Insert (Doc, Path);
+            end if;
+         end if;
+      end Take;
+
+      function Has_Variant (Id : String) return Boolean is
+        (for some P of Paths => Inside (P, Root) and then Starts (Relative (P, Root), "boards/" & Id & "/"));
+
+   begin
+      for Dependency of Manifests.Dependencies (Toml) loop
+         for I in 1 .. Boards.Length loop
+            if Boards.Item (I).Str ("hal") = Dependency then
+               Hals.Append (Board (I));
+            end if;
+         end loop;
+         if not Ignore.Contains (Dependency) and then not Crates.Contains (Dependency) then
+            Crates.Append (Dependency);
+         end if;
+      end loop;
+
+      --  Targets: as written by the IDE, else those with a variant of Board, else those whose HAL is used
+      for Id of Manifests.Targets (Toml) loop
+         if Is_Board (Id) and then not Targets.Contains (Id) then
+            Targets.Append (Id);
+            Known := True;
+         elsif not Is_Board (Id) then
+            Notes.Append ("This version does not know the target """ & Id & """.");
+         end if;
+      end loop;
+      if Targets.Is_Empty then
+         for I in 1 .. Boards.Length loop
+            if Has_Variant (Board (I)) then
+               Targets.Append (Board (I));
+            end if;
+         end loop;
+      end if;
+      if Targets.Is_Empty then
+         Targets := Hals;
+      end if;
+      if Targets.Is_Empty then
+         Targets.Append (Board (1));
+         Notes.Append ("The project does not say what it runs on. Choose the targets in the top bar.");
+      end if;
+
+      for P of Paths loop                                   --  variants first: they win over a Board among the sources
+         if Belongs (P, Root, Sources) and then Starts (Relative (P, Root), "boards/") then
+            declare
+               R  : constant String := Relative (P, Root);
+               Id : constant String := Split (R, '/') (2);
+            begin
+               if Is_Board (Id) then
+                  Take (P, Doc_Of (File (P), Id));
+               end if;
+            end;
+         end if;
+      end loop;
+      for P of Paths loop
+         if Belongs (P, Root, Sources) and then not Starts (Relative (P, Root), "boards/") then
+            if Lower (File (P)) not in "board.ads" | "board.adb" then
+               Take (P, Doc_Of (File (P), ""));
+            elsif Natural (Hals.Length) = 1 or else Natural (Targets.Length) = 1 then
+               Take (P, Doc_Of (File (P), (if Natural (Hals.Length) = 1 then Hals (1) else Targets (1))));
+            else
+               Notes.Append (P & " was not opened: it is not clear for which target it is. Move it to boards/<target>/.");
+            end if;
+         end if;
+      end loop;
+
+      return R : constant JSON.Value := JSON.New_Object do
+         R.Set ("name", (if Name = "" then Identifier (Args.Str ("name")) else Identifier (Name)));
+         R.Set ("docs", To_JSON (Docs));
+         R.Set ("paths", To_JSON (Places));
+         R.Set ("sources", Sources);
+         R.Set ("known", Known);
+         R.Set ("notes", To_JSON (Notes));
+         declare
+            S        : constant JSON.Value := JSON.New_Object;
+            Profiles : constant String_Sets.Set := To_Set (Args.Get ("profiles"));
+            Runtime  : constant String := Manifests.Runtime (Toml);
+         begin
+            S.Set ("targets", To_JSON (Targets));
+            S.Set ("runtime",
+                   (if Profiles.Contains (Runtime) then Runtime
+                    elsif Manifests.Dependencies (Toml).Contains ("machine_tasking") and then Profiles.Contains ("light-tasking")
+                    then "light-tasking" else "light"));
+            S.Set ("crates", To_JSON (Crates));
+            R.Set ("settings", S);
+         end;
+      end return;
+   end Read;
+
+   function Plan (Args : JSON.Value) return JSON.Value is
+      Root    : constant String := Args.Str ("root");
+      Sources : constant String := Args.Str ("sources");
+      Paths   : String_Maps.Map := To_Map (Args.Get ("paths"));
+      Now     : constant String_Maps.Map := To_Map (Args.Get ("now"));
+      Base    : constant String_Maps.Map := To_Map (Args.Get ("base"));
+      Raw     : constant String_Maps.Map := To_Map (Args.Get ("raw"));         --  as it stands in the file
+      Stored  : constant String_Maps.Map := To_Map (Args.Get ("stored"));      --  derived files that are there
+      Exists  : constant String_Sets.Set := To_Set (Args.Get ("exists"));
+      Derived : constant JSON.Value := Args.Get ("derived");
+      Was     : constant JSON.Value := Args.Get ("was");
+      Files   : constant JSON.Value := JSON.New_Array;
+      Taken   : String_Vectors.Vector;                      --  files in the way that are not the project's
+
+      procedure Write (Path, Action, Text, Doc : String) is
+         F : constant JSON.Value := JSON.New_Object;
+      begin
+         F.Set ("path", Path);
+         F.Set ("action", Action);
+         if Action /= "delete" then
+            F.Set ("text", Text);
+         end if;
+         if Doc /= "" then
+            F.Set ("doc", Doc);
+         end if;
+         Files.Append (F);
+      end Write;
+
+      function With_Line_Ends (Text, Like : String) return String is
+         N : Natural := 0;
+      begin
+         if Find (Like, CR & LF, Like'First) = 0 or else Find (Text, [1 => CR], Text'First) > 0 then
+            return Text;
+         end if;
+         for C of Text loop
+            N := N + (if C = LF then 2 else 1);
+         end loop;
+         return R : String (1 .. N) do
+            N := 0;
+            for C of Text loop
+               if C = LF then
+                  N := N + 1;
+                  R (N) := CR;
+               end if;
+               N := N + 1;
+               R (N) := C;
+            end loop;
+         end return;
+      end With_Line_Ends;
+
+      function Settings_Differ return Boolean is (JSON.Image (Args.Get ("settings")) /= JSON.Image (Args.Get ("before")));
+
+      --  { path : text } or { path : { text, always } }; a path that starts with "/" counts from the top of the repository.
+      function Text_Of (Entries : JSON.Value; Name : String) return String is
+        (if Entries.Is_Null or else Entries.Get (Name).Is_Null then ""
+         elsif Entries.Get (Name).Kind in JSON.String_Kind then Entries.Get (Name).Str else Entries.Get (Name).Str ("text"));
+      function Always (Entries : JSON.Value; Name : String) return Boolean is
+        (Entries.Get (Name).Kind in JSON.Object_Kind and then Entries.Get (Name).Bool ("always"));
+      function Place (Name : String) return String is
+        (if Starts (Name, "/") then Name (Name'First + 1 .. Name'Last) else Join (Root, Name));
+
+   begin
+      for C in Now.Iterate loop
+         declare
+            Doc  : constant String := String_Maps.Key (C);
+            Text : constant String := String_Maps.Element (C);
+         begin
+            if not Base.Contains (Doc) then
+               declare
+                  Board : constant String := Board_Of (Doc);
+                  Path  : constant String :=
+                    Join (Root, Join ((if Board = "" then Sources else "boards/" & Board), File_Of (Doc)));
+               begin
+                  if Exists.Contains (Path) then
+                     Taken.Append (Path);
+                  end if;
+                  Paths.Include (Doc, Path);
+                  Write (Path, "create", Text, Doc);
+               end;
+            elsif Base (Doc) /= Text then
+               Write (Paths (Doc), "update", With_Line_Ends (Text, (if Raw.Contains (Doc) then Raw (Doc) else "")), Doc);
+            end if;
+         end;
+      end loop;
+      for C in Base.Iterate loop
+         if not Now.Contains (String_Maps.Key (C)) and then Paths.Contains (String_Maps.Key (C)) then
+            Write (Paths (String_Maps.Key (C)), "delete", "", String_Maps.Key (C));
+            Paths.Delete (String_Maps.Key (C));
+         end if;
+      end loop;
+
+      for I in 1 .. (if Derived.Is_Null then 0 else Derived.Length) loop
+         declare
+            Name : constant String := Derived.Name (I);
+            Path : constant String := Place (Name);
+            Text : constant String := Text_Of (Derived, Name);
+         begin
+            if not Stored.Contains (Path) then
+               if Exists.Contains (Path) then
+                  Taken.Append (Path);
+               end if;
+               Write (Path, "create", Text, "");
+            elsif Stored (Path) = Text then
+               null;
+            elsif Always (Derived, Name) or else (Text_Of (Was, Name) /= "" and then Stored (Path) = Text_Of (Was, Name)) then
+               Write (Path, "update", Text, "");
+            elsif Name = Manifest and then Settings_Differ then
+               --  Somebody else wrote this manifest, or added to it: only what the IDE is responsible for changes.
+               declare
+                  Needs  : constant String_Vectors.Vector := To_Vector (Args.Get ("needs"));
+                  Needed : constant String_Vectors.Vector := To_Vector (Args.Get ("needed"));
+                  Add    : String_Vectors.Vector;
+                  Remove : String_Vectors.Vector;
+               begin
+                  for N of Needs loop
+                     if not Needed.Contains (N) then
+                        Add.Append (N);
+                     end if;
+                  end loop;
+                  for N of Needed loop
+                     if not Needs.Contains (N) then
+                        Remove.Append (N);
+                     end if;
+                  end loop;
+                  Write (Path, "update",
+                         Manifests.Changed (Stored (Path), To_Vector (Args.Get ("settings").Get ("targets")),
+                                            Args.Get ("settings").Str ("runtime"), Add, Remove), "");
+               end;
+            end if;                                         --  changed by hand: it stays
+         end;
+      end loop;
+      for I in 1 .. (if Was.Is_Null then 0 else Was.Length) loop      --  no longer derived, and nobody has changed it
+         declare
+            Path : constant String := Place (Was.Name (I));
+         begin
+            if (Derived.Is_Null or else not Derived.Has (Was.Name (I))) and then Stored.Contains (Path)
+              and then Stored (Path) = Text_Of (Was, Was.Name (I))
+            then
+               Write (Path, "delete", "", "");
+            end if;
+         end;
+      end loop;
+
+      return R : constant JSON.Value := JSON.New_Object do
+         if Taken.Is_Empty then
+            R.Set ("files", Files);
+            R.Set ("paths", To_JSON (Paths));
+         else
+            R.Set ("problem", To_JSON (Taken));
+         end if;
+      end return;
+   end Plan;
+
+end Storage.Layout;

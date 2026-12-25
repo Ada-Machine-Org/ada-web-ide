@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { project, library } from './helpers.mjs'
+import { Repo, FakeGitHub, FakeGitLab, FakeFolder, install } from './fake-hosts.mjs'
+import { load } from '../src/core/ada.js'
+import { format } from '../src/ada/format.js'
+import { lex } from '../src/ada/syntax.js'
+import { Storage, merge, projects, setDerived, address, branchProblem } from '../src/storage/storage.js'
+import { HOSTS, setToken } from '../src/storage/hosts.js'
+import { Folder } from '../src/storage/folder.js'
+import { manifest, importProject } from '../src/platform/project.js'
+
+const ada = await load('storage')
+const three = (base, ours, theirs, choices) => { const r = ada.call('merge', { docs: [{ id: 'a#body', base, ours, theirs }], settings: { base: null, ours: { targets: ['pico'], runtime: 'light', crates: [] }, theirs: { targets: ['pico'], runtime: 'light', crates: [] } }, choices }); return { text: r.docs['a#body'], conflicts: r.conflicts, theirs: r.theirs } }
+const words = s => lex(s).toks.map(t => t.s).join(' ')
+/** The sample project stored in a folder, as path: text */
+const stored = async (p = project('climate_station')) => { const f = new FakeFolder(); await new Storage(new Folder(f)).commit(p, null, null); return f.all() }
+const opened = async place => { const s = new Storage(place), o = await s.open(); return { s, o, p: { ...o.project, docs: { ...o.project.docs } } } }
+
+test('an address may be pasted in any usual form', async () => {
+  for (const [text, host, repo, rest = ''] of [['https://github.com/a/b', 'github.com', 'a/b'], [' github.com/a/b.git ', 'github.com', 'a/b'], ['git@github.com:a/b.git', 'github.com', 'a/b'], ['a/b', 'github.com', 'a/b'], ['https://github.com/a/b/tree/main/x/y?tab=1#l', 'github.com', 'a/b', 'main/x/y'], ['https://www.github.com/a/b/issues/3', 'github.com', 'a/b'],
+    ['https://gitlab.com/g/sub/p', 'gitlab.com', 'g/sub/p'], ['https://gitlab.com/g/p/-/tree/feature/x', 'gitlab.com', 'g/p', 'feature/x'], ['git@gitlab.com:g/s/p.git', 'gitlab.com', 'g/s/p']]) assert.deepEqual(await address(text), { host, repo, rest }, text)
+  for (const bad of ['', 'x', 'https://example.org/a/b', 'https://github.com/a', 'https://gitlab.com/', 'https://github.com/a/b c', 'https://github.com/../..', 'https://user:secret@github.com/a/b']) assert.ok((await address(bad)).error, bad)
+  for (const ok of ['main', 'feature/x-1', 'ä']) assert.equal(await branchProblem(ok), ''); for (const bad of ['', 'a b', '-x', 'x/', 'a..b', 'a.lock', '/x', 'x~1', '@', 'a//b', '.a']) assert.ok(await branchProblem(bad), bad)
+})
+test('declarations that differ are merged, wherever they are', () => {
+  const b = 'package body A is\n\n   X : Integer := 1;\n   Y : Integer := 2;\n\n   procedure P is\n   begin\n      X := 1;\n   end P;\n\n   procedure Q is\n   begin\n      Y := 1;\n   end Q;\n\nend A;\n'
+  const r = three(b, b.replace('X : Integer := 1', 'X : Integer := 7'), b.replace('Y : Integer := 2', 'Y : Integer := 8')); assert.deepEqual(r.conflicts, []); assert.match(r.text, /X : Integer := 7;\n {3}Y : Integer := 8;/, 'neighbouring lines')
+  const add = (s, n) => s.replace('\nend A;', `\n   procedure ${n} is\n   begin\n      null;\n   end ${n};\n\nend A;`), two = three(b, add(b, 'R'), add(b, 'S')); assert.deepEqual(two.conflicts, []); assert.equal(two.text, add(add(b, 'R'), 'S'), 'both added at the same place')
+  const cut = b.replace(/ {3}procedure P is[^]*?end P;\n\n/, ''); assert.equal(three(b, cut, b.replace('Y := 1', 'Y := 5')).text, cut.replace('Y := 1', 'Y := 5')); assert.equal(three(b, b, cut).text, cut); assert.deepEqual(three(b, b, cut).theirs, ['a#body'])
+  const swap = b.replace(/( {3}procedure P[^]*?end P;\n\n)( {3}procedure Q[^]*?end Q;\n\n)/, '$2$1'); assert.equal(three(b, b.replace('X := 1;', 'X := 3;'), swap).text, swap.replace('X := 1;', 'X := 3;')); assert.equal(three(b, swap, b.replace('X := 1;', 'X := 3;')).text, swap.replace('X := 1;', 'X := 3;'))
+})
+test('the same declaration changed twice is a conflict that names it, and the choice decides', () => {
+  const b = 'package A is\n\n   Threshold : constant := 1;\n\n   type T is private;\n\nprivate\n\n   type T is new Integer;\n\nend A;\n', o = b.replace(':= 1', ':= 2'), t = b.replace(':= 1', ':= 3').replace('new Integer', 'new Natural')
+  const r = three(b, o, t); assert.deepEqual(r.conflicts.map(c => [c.key, c.name, c.ours.trim(), c.theirs.trim()]), [['a#body/1', 'Threshold', 'Threshold : constant := 2;', 'Threshold : constant := 3;']])
+  assert.equal(three(b, o, t, { 'a#body/1': 'ours' }).text, o.replace('new Integer', 'new Natural')); const x = three(b, o, t, { 'a#body/1': 'theirs' }); assert.equal(x.text, t); assert.deepEqual(x.conflicts, [])
+  const gone = three(b, b.replace('   Threshold : constant := 1;\n\n', ''), t); assert.equal(gone.conflicts[0].name, 'Threshold'); assert.equal(gone.conflicts[0].ours, '')
+  assert.equal(three(b, null, b).text, undefined); assert.deepEqual(three(b, null, t).conflicts.map(c => [c.key, c.ours]), [['a#body', null]]); assert.equal(three(null, null, b).text, b); assert.equal(three(null, b, b).text, b); assert.equal(three(null, o, t).conflicts.length, 1)
+})
+test('overloads, literals and odd shapes do not confuse the merge', () => {
+  const b = `package A is\n   function "+" (L : T; R : U) return T is (L);\n   procedure P (X : Integer := Character'Pos ('('));\n   procedure P (X : Boolean);\n   Q : constant Character := '"';\n   type R (D : Boolean := (if A then B else C)) is record\n      case D is\n         when True => X : Integer;\n         when others => null;\n      end case;\n   end record;\n   generic\n      type E is private;\n      with procedure Do_It (X : E) is <>;\n   package G is\n      Z : E;\n   end G;\n   task type W;\nend A;\n`
+  const o = b.replace('   procedure P (X : Boolean);\n', '   procedure P (X : Float);\n   procedure P (X : Boolean);\n'), t = b.replace("'\"'", "''''").replace('Z : E;', 'Z, Y : E;').replace('task type W;', 'task type W (N : Integer);'), r = three(b, o, t)
+  assert.deepEqual(r.conflicts, []); assert.equal(words(r.text), words(t.replace('   procedure P (X : Boolean);\n', '   procedure P (X : Float);\n   procedure P (X : Boolean);\n')))
+  // Statements have no names, so lines decide; a text that is no unit is compared by lines as a whole.
+  const m = 'with Board;\nprocedure Main is\n   X : Integer;\nbegin\n   Board.Setup;\n   X := 1;\n   X := 2;\n   X := 3;\nend Main;\n'; const s = three(m, m.replace('Board.Setup;', 'Board.Go;').replace('with Board;', 'with Board;\nwith Data;'), m.replace('X := 3;', 'X := 4;').replace('with Board;', 'with Board;\nwith Events;')); assert.deepEqual(s.conflicts, []); assert.match(s.text, /with Data;\nwith Events;[^]*Board\.Go;[^]*X := 4;/)
+  assert.equal(three(m, m.replace('X := 1', 'X := 5'), m.replace('X := 1', 'X := 6')).conflicts.length, 1); assert.equal(three('a (\nb\nc\nd', 'x (\nb\nc\nd', 'a (\nb\nc\ny').text, 'x (\nb\nc\ny'); assert.equal(three('', 'a', 'a').text, 'a')
+})
+test('every source of the samples and crates is cut and put together again without loss', () => {
+  const all = [...library.crates.flatMap(c => Object.values(c.specs)), ...library.projects.flatMap(p => Object.values(importProject(p)))]; let cut = 0
+  for (const src of all) {
+    const s = format(src), note = '--  Read this first.\n' + s, end = s.replace(/\nend ([\w.]+);\n$/, '\n   Zz_New : Integer;\n\nend $1;\n'); assert.equal(three(s, note, s).text, note); assert.equal(three(s, s, note).text, note)
+    if (!/^package (?!body)/m.test(s) || end === s) continue
+    const r = three(s, end, end.replace('Zz_New', 'Zz_Other')); assert.equal(r.conflicts.length, 0, s.slice(0, 200)); assert.match(r.text, /Zz_New : Integer;\n[^]*Zz_Other : Integer;/); cut++
+  }
+  assert.ok(cut > 15, `${cut}`)
+})
+test('settings are merged one by one', async () => {
+  const p = project('climate_station'), base = { targets: ['pico', 'uno'], runtime: 'light', crates: ['bme280'] }, theirs = { base: p.docs, settings: { targets: ['pico', 'uno', 'esp32c3'], runtime: 'light', crates: [] } }
+  const r = await merge({ ...p, targets: ['pico'], profile: 'embedded', crates: ['bme280', 'cobs'] }, p.docs, base, theirs); assert.deepEqual([r.project.targets, r.project.profile, r.project.crates, r.conflicts], [['pico', 'esp32c3'], 'embedded', ['cobs'], []])
+  theirs.settings.runtime = 'light-tasking'; const c = await merge({ ...p, profile: 'embedded' }, p.docs, base, theirs); assert.deepEqual(c.conflicts.map(x => [x.name, x.ours, x.theirs]), [['Runtime', 'embedded', 'light-tasking']]); assert.equal((await merge({ ...p, profile: 'embedded' }, p.docs, base, theirs, { runtime: 'theirs' })).project.profile, 'light-tasking')
+})
+test('a project comes back from a folder as it was, settings included', async () => {
+  const p = project('climate_station'), files = await stored(p); assert.deepEqual(Object.keys(files).filter(f => !f.endsWith('.adb')).sort(), ['alire.toml', 'boards/esp32c3/board.ads', 'boards/pico/board.ads', 'boards/uno/board.ads', 'src/climate-alarm.ads', 'src/climate.ads', 'src/events.ads', 'src/signals.ads'])
+  const { o } = await opened(new Folder(new FakeFolder(files))); assert.deepEqual({ ...o.project, docs: 0 }, { ...p, docs: 0 }); for (const [id, t] of Object.entries(p.docs)) assert.equal(o.project.docs[id], format(t)); assert.deepEqual(o.notes, [])
+  const t = { ...project('two_tasks', ['pico', 'esp32c3'], 'light-tasking'), crates: ['cobs'] }, q = (await opened(new Folder(new FakeFolder(await stored(t))))).o; assert.deepEqual([q.project.targets, q.project.profile, q.project.crates], [t.targets, t.profile, t.crates])
+})
+test('only what changed is written, and nothing else is touched', async () => {
+  const f = new FakeFolder({ ...await stored(), 'README.md': 'mine', 'src/notes.txt': 'also mine', 'boards/pico/link.ld': 'x', '.git/config': 'x', 'obj/main.o': 'x' }), { s, o, p } = await opened(new Folder(f)), before = f.all()
+  p.docs['climate.alarm#spec'] = p.docs['climate.alarm#spec'].replace('28.0', '30.0'); p.docs['climate.filter#spec'] = 'package Climate.Filter is\nend Climate.Filter;\n'; delete p.docs['signals#spec']; delete p.docs['signals#body']
+  p.docs['main#body'] = p.docs['main#body'].replace(/\n/g, '\n   ')       // white space only
+  const r = await s.commit(p, o.base, o.settings); assert.deepEqual(r.files.map(x => `${x.action} ${x.path}`).sort(), ['create src/climate-filter.ads', 'delete src/signals.adb', 'delete src/signals.ads', 'update src/climate-alarm.ads'])
+  const after = f.all(); for (const k of Object.keys(before)) if (!/alarm\.ads|signals/.test(k)) assert.equal(after[k], before[k], k); assert.match(after['src/climate-alarm.ads'], /30\.0/); assert.equal(after['src/signals.ads'], undefined)
+  assert.deepEqual((await s.commit(p, p.docs, o.settings)).files, [])
+})
+test('a manifest written by the IDE follows the settings, one edited by hand keeps everything else', async () => {
+  const f = new FakeFolder(await stored()), a = await opened(new Folder(f)); a.p.targets = ['pico']; a.p.profile = 'light-tasking'; a.p.crates = ['bme280', 'cobs']; await a.s.commit(a.p, a.o.base, a.o.settings); assert.equal(f.all()['alire.toml'], manifest(a.p))
+  const own = '# My crate\r\nname = "climate_station"\r\nversion = "1.2.0"   # keep\r\n\r\n[[depends-on]]\r\nmachine = "*"\r\nbme280 = "~0.1"\r\n\r\n[[pins]]\r\nmachine = { path = "../machine" }\r\n'
+  f.put('alire.toml', own); f.at.get('boards').at.delete('esp32c3'); const b = await opened(new Folder(f)); assert.deepEqual(b.o.settings, { targets: ['pico', 'uno'], runtime: 'light', crates: ['bme280'] }, 'as far as the files tell'); assert.deepEqual((await b.s.commit(b.p, b.o.base, b.o.settings)).files, [])
+  b.p.targets = ['pico']; b.p.profile = 'light-tasking'; b.p.crates = ['cobs']; await b.s.commit(b.p, b.o.base, b.o.settings)
+  assert.equal(f.all()['alire.toml'], own.replace('bme280 = "~0.1"\r\n', 'machine_tasking = "*"\r\ncobs = "*"\r\n') + '\r\n# Read by the IDE only\r\n# targets = ["pico"]\r\n# runtime = "light-tasking"\r\n'); assert.deepEqual((await b.s.open()).settings, { targets: ['pico'], runtime: 'light-tasking', crates: ['cobs'] })
+})
+test('further derived files are stored, unless somebody edited them', async () => {
+  try {
+    setDerived(p => ({ 'alire.toml': manifest(p), 'climate_station.gpr': `for ${p.targets}`, '/.github/workflows/build.yml': `on ${p.targets}`, ...Object.fromEntries(p.targets.map(t => [`boards/${t}/alire.toml`, `name = "${t}"`])), 'log.txt': { text: `${p.targets}`, always: true } }))
+    const f = new FakeFolder(await stored()), { s, o, p } = await opened(new Folder(f)); assert.equal(f.all()['.github/workflows/build.yml'], 'on pico,uno'); f.put('climate_station.gpr', 'by hand'); f.put('log.txt', 'by hand'); p.targets = ['pico']
+    const r = await s.commit(p, o.base, o.settings); assert.deepEqual(r.files.map(x => `${x.action} ${x.path}`).sort(), ['delete boards/uno/alire.toml', 'update .github/workflows/build.yml', 'update alire.toml', 'update log.txt']); assert.equal(f.all()['climate_station.gpr'], 'by hand')
+  } finally { setDerived(p => ({ 'alire.toml': manifest(p) })) }
+})
+test('crates that were not made with the IDE open too', async () => {
+  const src = Object.fromEntries(Object.entries(library.projects.find(p => p.name === 'spike1_pico').src).map(([f, t]) => [`spikes/spike1_pico/src/${f}`, t])), board = library.projects.find(p => p.name === 'spike1_pico').boards.pico
+  const toml = 'name = "spike1_pico"\n\n[[depends-on]]\nmachine = "*"\nbme280 = "*"\nrp2040_hal = "*"\nlight_rp2040 = "*"\n', f = new FakeFolder({ ...src, 'spikes/spike1_pico/src/board.ads': board['board.ads'], 'spikes/spike1_pico/src/board.adb': board['board.adb'], 'spikes/spike1_pico/alire.toml': toml, 'spikes/bme280/alire.toml': 'name = "bme280"\n', 'spikes/bme280/src/bme280.ads': 'package BME280 is\nend BME280;\n' })
+  const place = new Folder(f); assert.deepEqual((await projects(place)).list, [{ root: 'spikes/spike1_pico', program: true }, { root: 'spikes/bme280', program: false }])
+  const s = new Storage(place, 'spikes/spike1_pico'), o = await s.open(); assert.deepEqual(o.settings, { targets: ['pico'], runtime: 'light', crates: ['bme280'] }); assert.equal(o.paths['board@pico#spec'], 'spikes/spike1_pico/src/board.ads'); assert.equal(o.project.name, 'Spike1_Pico')
+  o.project.docs['board@pico#spec'] = o.project.docs['board@pico#spec'].replace('package Board', '--  Changed\npackage Board'); assert.deepEqual((await s.commit(o.project, o.base, o.settings)).files.map(x => x.path), ['spikes/spike1_pico/src/board.ads'], 'where it was')
+  const odd = await opened(new Folder(new FakeFolder({ 'main.adb': 'procedure Main is\nbegin\n   null;\nend Main;\n', 'a/x.ads': 'package X is end X;' }, 'x'))); assert.deepEqual([Object.keys(odd.p.docs), odd.p.targets, odd.o.notes.length], [['main#body'], ['pico'], 1])
+  const more = (await opened(new Folder(new FakeFolder({ ...await stored(), 'src/latin.ads': new Uint8Array([0x2d, 0x2d, 0xe4]), 'src/sub/events.ads': 'package Events is end Events;', 'boards/nucleo/board.ads': 'package Board is end Board;' })))).o; assert.equal(more.notes.length, 2); assert.match(more.notes.join(), /latin\.ads is not UTF-8.*sub\/events\.ads was not opened/); assert.equal(more.project.docs['board@nucleo#spec'], undefined)
+})
+test('line ends of a file stay as they are', async () => {
+  const files = await stored(), k = 'src/events.ads'; files[k] = files[k].replace(/\n/g, '\r\n'); const f = new FakeFolder(files), { s, o, p } = await opened(new Folder(f)); assert.ok(!p.docs['events#spec'].includes('\r')); assert.equal(await s.moved(o.base, o.settings), null)
+  p.docs['events#spec'] = p.docs['events#spec'].replace(/end Events;/, '   Zz : Integer;\nend Events;'); await s.commit(p, o.base, o.settings); assert.ok(f.all()[k].split('\n').slice(0, -1).every(l => l.endsWith('\r')))
+})
+test('changes made outside are found, merged and never overwritten', async () => {
+  const f = new FakeFolder(await stored()), { s, o, p } = await opened(new Folder(f)), outside = f.all()['src/climate.ads'].replace('end Climate;', '   Outside : Integer;\n\nend Climate;'); f.put('src/climate.ads', outside)
+  p.docs['climate.alarm#spec'] = p.docs['climate.alarm#spec'].replace('28.0', '30.0'); f.log.length = 0; const r = await s.commit(p, o.base, o.settings); assert.ok(r.moved); assert.deepEqual(f.log, []); assert.equal(f.all()['src/climate.ads'], outside)
+  const m = await merge(p, o.base, o.settings, r.moved); assert.deepEqual([m.conflicts, m.theirs], [[], ['climate#spec']]); assert.match(m.project.docs['climate#spec'], /Outside/); assert.match(m.project.docs['climate.alarm#spec'], /30\.0/); assert.deepEqual((await s.commit(m.project, r.moved.base, r.moved.settings)).files.map(x => x.path), ['src/climate-alarm.ads'])
+  const none = new Storage(new Folder(new FakeFolder({ 'README.md': 'x' }))); await assert.rejects(none.commit(p, o.base, o.settings), /gone from where it is stored/)
+  // White space changed by another editor is no change; a file changed between reading and writing stops everything.
+  f.put('src/signals.ads', f.all()['src/signals.ads'].replace(/\n +/g, '\n ')); assert.equal(await s.moved(m.project.docs, m.project && r.moved.settings), null)
+  const now = await s.open(), plan = await s.changes({ ...m.project, docs: { ...m.project.docs, 'events#spec': 'package Events is\nend Events;\n', 'signals#spec': 'package Signals is\nend Signals;\n' } }, now.base, now.settings, now); f.put('src/signals.ads', 'other'); f.log.length = 0
+  await assert.rejects(new Folder(f).write(plan, {}, now.seen), e => e.kind === 'moved' && /signals\.ads/.test(e.message)); assert.deepEqual(f.log, [])
+})
+test('a folder in use by another project is not taken over', async () => {
+  const f = new FakeFolder({ 'README.md': 'x', 'alire.toml': 'name = "other"\n' }), was = f.all(); await assert.rejects(new Storage(new Folder(f)).commit(project('blink'), null, null), /alire\.toml is there already\. Nothing was written/); assert.deepEqual(f.all(), was)
+  f.put('alire.toml', null); f.put('src/main.adb', 'x'); await assert.rejects(new Storage(new Folder(f)).commit(project('blink'), null, null), /src\/main\.adb/)
+  f.put('src/main.adb', null); f.onWrite = null; await new Storage(new Folder(f)).commit(project('blink'), null, null); assert.equal(f.all()['README.md'], 'x')
+  const away = new FakeFolder(); away.entries = () => { throw Object.assign(new Error('x'), { name: 'NotAllowedError' }) }; await assert.rejects(new Storage(new Folder(away)).open(), e => e.kind === 'away' && /Reconnect/.test(e.message))
+})
+
+for (const [name, Fake] of [['github.com', FakeGitHub], ['gitlab.com', FakeGitLab]]) {
+  const Host = HOSTS[name], set = async (more = {}) => { const repo = new Repo({ ...await stored(), 'README.md': 'x', ...more.files }, more), host = new Fake({ 'me/station': repo }, { good: { repos: { 'me/station': 'write' }, workflows: more.workflows }, reader: { repos: { 'me/station': 'read' } } }); install(host); setToken(name, more.token ?? 'good'); return { repo, host, place: new Host('me/station', 'main') } }
+  const edit = p => { p.docs['climate.alarm#spec'] = p.docs['climate.alarm#spec'].replace('28.0', '30.0') }
+  test(`${name}: read without a token, commit with one`, async () => {
+    const { repo, host, place } = await set({ token: '' }), { s, o, p } = await opened(place); assert.equal(p.name, 'Climate_Station'); assert.equal((await place.info()).branch, 'main'); edit(p); p.docs['new_one#spec'] = 'package New_One is\nend New_One;\n'; delete p.docs['signals#body']
+    await assert.rejects(s.commit(p, o.base, o.settings, { message: 'x' }), e => e.kind === 'token' && /does not accept/.test(e.message)); setToken(name, 'good'); const was = repo.branches.main, r = await s.commit(p, o.base, o.settings, { message: 'Grüße "x"\n\nmore' })
+    assert.equal(repo.branches.main, r.head); assert.equal(repo.commits[r.head].parent, was); assert.equal(repo.commits[r.head].message, 'Grüße "x"\n\nmore'); assert.match(repo.files()['src/climate-alarm.ads'], /30\.0/); assert.ok(repo.files()['src/new_one.ads']); assert.equal(repo.files()['src/signals.adb'], undefined); assert.equal(repo.files()['README.md'], 'x'); assert.equal(Object.keys(repo.files()).length, Object.keys(repo.commits[was].files).length)
+    assert.ok(host.log.every(l => !/good|token/i.test(l.url)), 'no token in an address'); assert.ok(host.log.some(l => l.given === 'good'))
+  })
+  test(`${name}: a branch that moved is merged, also while the commit is on its way`, async () => {
+    const { repo, host, place } = await set(), { s, o, p } = await opened(place); edit(p); repo.push({ 'src/climate.ads': repo.files()['src/climate.ads'].replace('end Climate;', '   Other : Integer;\n\nend Climate;') }); const r = await s.commit(p, o.base, o.settings, { message: 'x' }); assert.ok(r.moved); const m = await merge(p, o.base, o.settings, r.moved); assert.deepEqual(m.conflicts, [])
+    await s.commit(m.project, r.moved.base, r.moved.settings, { message: 'Merged' }); assert.match(repo.files()['src/climate.ads'], /Other/); assert.match(repo.files()['src/climate-alarm.ads'], /30\.0/)
+    // Files of others do not matter; the commit goes on top of theirs.
+    const a = await opened(place); a.p.docs['main#body'] = a.p.docs['main#body'].replace('Board.Setup;', 'Board.Setup; null;'); let once = true; host.before = (m, path) => { if (once && /PATCH|POST/.test(m) && /refs|commits$/.test(path) && !/git\/commits/.test(path)) { once = false; repo.push({ 'README.md': 'theirs' }) } }
+    await a.s.commit(a.p, a.o.base, a.o.settings, { message: 'On top' }); assert.equal(once, false); assert.equal(repo.files()['README.md'], 'theirs'); assert.match(repo.files()['src/main.adb'], /null;/)
+    // The same file: nothing is overwritten, the other version comes back for merging.
+    const b = await opened(place); b.p.docs['events#spec'] = b.p.docs['events#spec'].replace('end Events;', '   Mine : Integer;\nend Events;'); once = true; host.before = (m, path) => { if (once && /PATCH|POST/.test(m) && /refs|commits$/.test(path) && !/git\/commits/.test(path)) { once = false; repo.push({ 'src/events.ads': repo.files()['src/events.ads'].replace('end Events;', '   Yours : Integer;\nend Events;') }) } }
+    const c = await b.s.commit(b.p, b.o.base, b.o.settings, { message: 'x' }); assert.ok(c.moved); assert.match(repo.files()['src/events.ads'], /Yours/); assert.doesNotMatch(repo.files()['src/events.ads'], /Mine/)
+  })
+  test(`${name}: new branch, first commit, many branches`, async () => {
+    const { repo, place } = await set(), { s, o, p } = await opened(place), main = repo.branches.main; edit(p); await s.commit(p, o.base, o.settings, { message: 'x', branch: 'try/it' }); assert.equal(repo.branches.main, main); assert.match(repo.files('try/it')['src/climate-alarm.ads'], /30\.0/)
+    await assert.rejects(s.commit(p, o.base, o.settings, { message: 'x', branch: 'try/it' }), /branch try\/it already/); for (let i = 0; i < 230; i++) repo.branches[`b${i}`] = main; assert.equal((await place.branches()).length, 232)
+    const empty = new Repo(null), host = new Fake({ 'me/new': empty }, { good: { repos: { 'me/new': 'write' } } }); install(host); const n = new Storage(new Host('me/new', 'main')); assert.deepEqual((await projects(n.place)).list, []); await n.commit(project('blink'), null, null, { message: 'First' }); assert.ok(empty.files()['alire.toml'] && empty.files()['boards/uno/board.adb']); assert.deepEqual((await n.place.repositories()).map(r => r.repo), ['me/new'])
+  })
+  test(`${name}: what goes wrong is said plainly`, async () => {
+    const { repo, host, place } = await set({ private: true, token: '' }), s = new Storage(place), says = (kind, re) => e => { assert.equal(e.kind, kind, e.stack); assert.match(e.message, re); assert.doesNotMatch(e.message, /reader|good/); return true }
+    await assert.rejects(s.open(), says('missing', /no public repository me\/station.*needs an access token/)); setToken(name, 'wrong'); await assert.rejects(s.open(), says('token', /mistyped, expired or revoked/)); setToken(name, 'reader'); const o = await s.open(); edit(o.project)
+    await assert.rejects(s.commit(o.project, o.base, o.settings, { message: 'x' }), says('rights', name === 'github.com' ? /Contents: Read and write/ : /scope api/)); setToken(name, 'good'); repo.protected = ['main']; await assert.rejects(s.commit(o.project, o.base, o.settings, { message: 'x' }), says('rights', /new branch/)); assert.equal(Object.values(repo.branches).length, 1)
+    await assert.rejects(new Storage(new Host('me/station', 'nope')).open(), says('missing', /no branch nope/)); host.left = 0; await assert.rejects(s.open(), says('limit', name === 'github.com' ? /Try again after \d/ : /Try again in 1 min/)); globalThis.fetch = async () => { throw new TypeError('Failed to fetch') }; await assert.rejects(s.open(), says('offline', /cannot be reached/))
+  })
+}
+test('github.com: a list of files that is cut off, and workflows', async () => {
+  const files = Object.fromEntries(Object.entries(await stored()).map(([p, t]) => [`ide/station/${p}`, t])), repo = new Repo(files, { truncated: true }), host = new FakeGitHub({ 'me/big': repo }, { good: { repos: { 'me/big': 'write' } } }); install(host); setToken('github.com', 'good')
+  const place = new HOSTS['github.com']('me/big', 'main'); await assert.rejects(projects(place), /too many files.*\/tree\/branch\/folder/); const s = new Storage(place, 'ide/station'), o = await s.open(); assert.equal(o.project.name, 'Climate_Station'); assert.ok(o.paths['main#body'].startsWith('ide/station/src/'))
+  repo.truncated = false; try { setDerived(p => ({ 'alire.toml': manifest(p), '/.github/workflows/build.yml': 'x' })); await assert.rejects(s.commit(o.project, o.base, o.settings, { message: 'x' }), e => /Workflows: Read and write/.test(e.message)) } finally { setDerived(p => ({ 'alire.toml': manifest(p) })) }
+})
+test('tokens stay out of storage and messages', () => {
+  for (const f of ['hosts.js', 'storage.js', 'folder.js']) { const s = fs.readFileSync(new URL(`../src/storage/${f}`, import.meta.url), 'utf8'); assert.doesNotMatch(s, /localStorage|sessionStorage|console\./, f) } assert.doesNotMatch(fs.readFileSync(new URL('../src/storage/folder.js', import.meta.url), 'utf8'), /token/i)
+})
