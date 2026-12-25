@@ -187,6 +187,7 @@ function conflicts(app, list, theirs, then) {
 }
 /** Fetch what others have changed, without storing anything */
 export const pull = tell(app => once(async () => {
+  if (app.session?.refuses('store')) return
   if (app.storage.kind === 'browser') return toast('This project is only in this browser so far.'); const p = app.project, s = await store(app), theirs = await s.moved(app.base, app.baseSettings); if (app.project !== p) return
   if (!theirs) return toast(`Nothing new in ${where(app.storage)}.`); await take(app, theirs, () => {})
 }))

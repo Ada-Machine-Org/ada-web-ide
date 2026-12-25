@@ -28,6 +28,7 @@ export function keepFocus(el, draw, fallback) {
 const ICONS = {
   check: 'M4 10.5 8.2 15 16 5.5', upload: 'M4 10h11M10.5 5l5 5-5 5', plus: 'M10 4v12M4 10h12', close: 'M5 5l10 10M15 5 5 15',
   save: 'M10 3.500V12.500M6.500 9.500l3.500 3.500 3.500-3.500M4 16.500h12', chevron: 'M7 5l5 5-5 5', down: 'M5 7.5l5 5 5-5', search: 'M9 4a5 5 0 1 0 0 10A5 5 0 0 0 9 4zM12.7 12.7 17 17', usb: 'M10 17V4M7.5 6.5 10 3.5l2.500 3M10 13 6 10.500V8M10 11l4-2V6.500',
+  people: 'M7.500 9.500a2.700 2.700 0 1 0 0-5.400 2.700 2.700 0 0 0 0 5.400zM2.500 16c0-3 2-4.500 5-4.500s5 1.500 5 4.500M13 9.200a2.300 2.300 0 1 0-1-4.400M14.500 11.700c2 .4 3 1.800 3 4.300',
   menu: 'M3 5.500h14M3 10h14M3 14.500h14', monitor: 'M3 4h14v9H3zM7 16.500h6', branch: 'M6 4v12M6 12c0-4 8-2 8-7M4.500 4h3M4.500 16h3M12.500 5h3', folder: 'M3 5h5l2 2h7v9H3z', back: 'M12 4 6 10l6 6', fwd: 'M8 4l6 6-6 6', dots: 'M5 10h.01M10 10h.01M15 10h.01', wand: 'M4 16 13 7M12 3v3M17 8h-3M15.500 4.500 14 6',
 }
 export function icon(name, size = 18) {

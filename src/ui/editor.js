@@ -11,6 +11,7 @@ import {
 import { lex, parse, KEYWORDS } from '../ada/syntax.js'
 import { formatEdits, applyEdits } from '../ada/format.js'
 import { World, declare, signature, docOf } from '../ada/model.js'
+import { others } from './others.js'
 
 export const reflow = Annotation.define()
 const setNames = StateEffect.define()
@@ -86,7 +87,7 @@ export class Editor {
     const app = this.app
     return [
       history(), keepLayout, made, drawSelection(), highlightActiveLine(), bracketMatching({ brackets: '()' }), closeBrackets(), indentUnit.of('   '), EditorState.tabSize.of(3), search({ top: true }),
-      EditorView.lineWrapping, colours, sameSymbol, tooltips({ position: 'fixed' }),
+      EditorView.lineWrapping, colours, sameSymbol, others, tooltips({ position: 'fixed' }),
       EditorState.languageData.of(() => [{ commentTokens: { line: '--' }, closeBrackets: { brackets: ['('] } }]),
       // A parenthesis in a comment or in '(' stands alone.
       Prec.high(EditorView.inputHandler.of((v, from, to, s) => { if (s !== '(' || (!inComment(v.state.doc.toString(), from) && !/(^|[^\w])'$/.test(v.state.sliceDoc(Math.max(0, from - 2), from)))) return false; v.dispatch(v.state.update({ changes: { from, to, insert: s }, selection: { anchor: from + 1 }, userEvent: 'input.type' })); return true })),

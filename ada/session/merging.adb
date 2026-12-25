@@ -103,7 +103,11 @@ package body Merging is
          end loop;
       end Check_List;
    begin
-      Need (S.Kind = JSON.Object_Kind and then S.Length = 4, "impossible settings");
+      Need (S.Kind = JSON.Object_Kind and then S.Length = (if S.Has ("lock") then 5 else 4), "impossible settings");
+      if S.Has ("lock") then                                --  releases of crates; the page looks at them before it uses one
+         Need (S.Get ("lock").Kind = JSON.Array_Kind and then S.Get ("lock").Length <= 200
+               and then JSON.Image (S.Get ("lock"))'Length <= 400_000, "impossible settings");
+      end if;
       Need (S.Str ("name")'Length in 1 .. 200
             and then S.Str ("name") (1) in 'A' .. 'Z' | 'a' .. 'z' | Character'Val (128) .. Character'Val (255)
             and then (for all C of String'(S.Str ("name")) => C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_'

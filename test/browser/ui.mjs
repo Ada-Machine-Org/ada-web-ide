@@ -24,6 +24,7 @@ async function scene(name, { quiet, ...opt }, f) {
     cursor: (doc, needle, off = 0, len = 0) => page.evaluate(([doc, needle, off, len]) => { const a = adaIde.app; if (doc) a.open(doc); const i = a.editor.text.indexOf(needle); if (i < 0) throw new Error('not found: ' + needle); a.editor.select(i + off, i + off + len) }, [doc, needle, off, len]),
     sel: () => page.evaluate(() => { const s = adaIde.app.editor.view.state; return s.sliceDoc(s.selection.main.from, s.selection.main.to) }),
     built: () => page.waitForFunction(() => { const b = [...adaIde.app.builds.values()]; return b.length === adaIde.app.project.targets.length && b.every(x => x.state !== 'run') }, null, { timeout: 90000 }),
+    watch: g => { g.on('pageerror', e => bad.push('guest: ' + e.stack.slice(0, 500))); g.on('console', m => m.type() === 'error' && !quiet?.test(m.text()) && bad.push('guest: ' + m.text())) },
     clean: async () => assert.deepEqual(await page.evaluate(() => adaIde.app.errors().map(p => p.doc + ': ' + p.msg)), []),
   }
   try { await page.goto(`http://localhost:${PORT}/`); await page.waitForFunction(() => window.adaIde); await t.app(() => adaIde.setSpeed(0.1)); await t.wait(150); await f(t, page); assert.deepEqual(bad, []); results.push(['ok', name]) } catch (e) { results.push(['FAIL', name, (e.stack || e).toString().slice(0, 900), ...bad]); await page.screenshot({ path: `${shots || '/tmp'}/fail-${name.replace(/\W+/g, '-').slice(0, 40)}.png` }).catch(() => {}) }
@@ -72,6 +73,22 @@ async function fakeGitHub(p) {
   await p.route(/^https:/, async r => { const u = r.request().url(); g.asked.push(u); if (g.slow) await new Promise(ok => setTimeout(ok, g.slow)); if (g.down) return r.abort(); const a = answer(u); return r.fulfill({ status: a.status, body: a.body, headers: { 'access-control-allow-origin': '*' } }) }); return g
 }
 const adding = (p, name, how = 'Add') => p.getByRole('button', { name: `${how} ${name}`, exact: true })
+/** Shared sessions: the page p shares its project, each guest is a browser of its own. The browsers connect over WebRTC, on this machine. */
+const button = (p, name) => p.locator('dialog[open] footer button', { hasText: name }).last().click()
+async function share(t, p, name = 'Ada') { await p.click('#more'); await p.locator('text=Share session…').click(); await p.fill('#share-name', name); await button(p, 'Start session'); await p.waitForSelector('#share-link') }
+async function visit(t, link, name, width = 1280) {
+  const ctx = await browser.newContext({ viewport: { width, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] }), g = await ctx.newPage(); t.watch(g); g.done = () => ctx.close(); await g.goto(link); await g.waitForSelector('#share-name'); g.text = await g.locator('dialog').innerText()
+  if (name) { await g.fill('#share-name', name); await button(g, 'Join'); await g.waitForSelector('#share-code') } return g
+}
+async function connect(t, p, name, { width, may = 'edit' } = {}) {
+  if (!await p.locator('#share-link').count()) { await p.click('#session'); await p.locator('.pop button', { hasText: 'Invite' }).click(); await p.waitForSelector('#share-link') }
+  const g = await visit(t, await p.inputValue('#share-link'), name, width); await p.fill('#share-reply', await g.inputValue('#share-code')); await p.selectOption('#share-may', may); await button(p, 'Connect'); await p.locator('h2', { hasText: `${name} wants to join` }).waitFor()
+  await g.waitForSelector('.code'); g.code = await g.locator('.code').innerText(); assert.match(g.code, /^\w{4}-\w{4}-\w{4}$/); assert.equal(await p.locator('.code').innerText(), g.code, 'both see the same code'); return g
+}
+const admit = async (p, g) => { await button(p, 'Let in'); await g.waitForFunction(() => adaIde.app.session?.s) }
+const stored = p => p.evaluate(() => JSON.stringify(adaIde.app.canonicalProject().docs)), put = (p, doc, needle, off = 0) => p.evaluate(([doc, needle, off]) => { const a = adaIde.app; a.open(doc); const i = a.editor.text.indexOf(needle); if (i < 0) throw new Error('not found: ' + needle); a.editor.select(i + off) }, [doc, needle, off])
+async function agree(...pages) { let l; for (let i = 0; i < 40; i++) { l = await Promise.all(pages.map(stored)); if (l.every(x => x === l[0])) { await pages[0].waitForTimeout(350); l = await Promise.all(pages.map(stored)); if (l.every(x => x === l[0])) return JSON.parse(l[0]) } await pages[0].waitForTimeout(150) } for (const x of l) assert.deepEqual(JSON.parse(x), JSON.parse(l[0])) }
+
 const scenes = [
   ['ESP32-C3: a program without tasks is compiled, saved and uploaded', {}, async (t, p) => {
     await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['esp32c3']; a.load(P, { kind: 'browser' }) }); await fakeEsp(p); await t.clean(); await t.key('Control+u'); await t.wait(60); await t.built(); const body = () => p.locator('#panel-body').innerText()
@@ -586,6 +603,70 @@ const scenes = [
     await t.app(() => { const c = adaIde.app.project.ci; c['.gitlab-ci.yml'] = c['.gitlab-ci.yml'].replace('pico:', 'my_pico:'); adaIde.app.save() }); await t.wait(700); await p.reload(); await p.waitForFunction(() => window.adaIde); await t.wait(300)
     await open(); assert.match(await file.locator('summary').innerText(), /edited by hand/); assert.match(await file.locator('.pre').textContent(), /^my_pico:/m); await file.locator('summary').click(); await file.scrollIntoViewIfNeeded(); await t.shot('ci-edited')
     await p.locator('button[aria-label="Remove .gitlab-ci.yml"]').click(); await t.wait(300); assert.deepEqual(await ci(), {}); await p.waitForSelector('dialog .file .pre'); assert.equal(await file.count(), 0); await t.clean()
+  }],
+  // ---- shared sessions ----
+  ['session: a guest joins with link and reply code', {}, async (t, p) => {
+    await p.click('#more'); await p.locator('text=Share session…').click(); const says = await p.locator('dialog').innerText(); assert.match(says, /IP address.*name.*source.*cursor/s); assert.match(says, /need not be real/); assert.match(says, /one network only/); await button(p, 'Start session'); await p.waitForTimeout(400); assert.match(await p.locator('dialog .bad').innerText(), /Type a name/); await t.shot('share-start'); await t.key('Escape')
+    await share(t, p); const link = await p.inputValue('#share-link'); assert.match(link, /\/#join=/); await t.shot('share-invite')
+    // Something the link does not fit to
+    await p.fill('#share-reply', 'nonsense'); await button(p, 'Connect'); await p.locator('dialog .bad', { hasText: 'not the reply to this link' }).waitFor()
+    const g = await connect(t, p, 'Grace', { width: 880 }); await t.shot('share-ask'); assert.match(g.text, /host sees your IP address/); assert.equal(new URL(g.url()).hash, '', 'the secret leaves the address')
+    // The guest has work of his own, which the session must not replace.
+    const draft = await g.evaluate(() => { const a = adaIde.app; a.project.name = 'Own_Work'; a.save(); a.flush(); return localStorage.getItem('ada-web-ide/1') }); assert.match(draft, /Own_Work/); await admit(p, g); await p.waitForTimeout(300)
+    await put(p, 'climate#body', 'Average', 3); await g.locator('#tree [data-key="p:climate"] .here-too').waitFor(); await g.click('#session'); await g.locator('.people .link', { hasText: 'Climate.Average' }).click(); await g.waitForSelector('.other.p0'); assert.equal(await g.evaluate(() => adaIde.app.doc), 'climate#body'); assert.equal(await g.locator('.other').getAttribute('title'), 'Ada')
+    await g.waitForTimeout(200); if (shots) await g.screenshot({ path: `${shots}/share-guest.png` })
+    // At different widths the cursor stands at the same letter.
+    assert.equal(await g.evaluate(() => { const c = adaIde.app.session.seen[0], x = adaIde.app.editor.text; return x.slice(c.head - 3, c.head + 4) }), 'Average'); assert.notEqual(await g.evaluate(() => adaIde.app.editor.width), await p.evaluate(() => adaIde.app.editor.width))
+    // What is the host's
+    const say = async (what, text) => { await what(); await g.waitForTimeout(80); assert.match(await g.locator('#toast').innerText(), text) }
+    await say(() => g.click('#upload'), /Only the host uploads/); await say(() => g.keyboard.press('Control+s'), /Only the host saves/); await say(() => g.evaluate(() => adaIde.app.setTargets(['pico'])), /Only the host changes targets/); assert.ok(await g.locator('#commit').isHidden())
+    await p.evaluate(() => adaIde.app.setTargets(['pico'])); await g.waitForFunction(() => adaIde.app.project.targets.length === 1); assert.equal(await g.evaluate(() => localStorage.getItem('ada-web-ide/1')), draft, 'the draft of the guest is not touched')
+    assert.deepEqual(await g.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => !n.startsWith(location.origin))), [])
+    await p.click('#session'); await p.waitForTimeout(100); await t.shot('share-people'); await p.locator('.pop button', { hasText: 'End session' }).click(); await g.locator('h2', { hasText: 'The session has ended' }).waitFor(); assert.ok(await p.locator('#session').isHidden())
+    if (shots) await g.screenshot({ path: `${shots}/share-ended.png` }); assert.equal(await g.evaluate(() => localStorage.getItem('ada-web-ide/1')), draft); assert.match(await g.locator('dialog').innerText(), /Back to Own_Work/); await button(g, 'Keep a copy'); await g.waitForTimeout(300); assert.equal(await stored(g), await stored(p)); assert.ok(await g.locator('#session').isHidden()); await g.waitForTimeout(500); assert.match(await g.evaluate(() => localStorage.getItem('ada-web-ide/1')), /"kind":"browser"/); await g.done()
+  }],
+  ['session: three people type at once, at three widths', {}, async (t, p) => {
+    await share(t, p); const g = await connect(t, p, 'Grace', { width: 620 }); await admit(p, g); await p.waitForTimeout(200); const l = await connect(t, p, 'Lovelace', { width: 1500 }); await admit(p, l); await agree(p, g, l); const start = await stored(p)
+    const all = [p, g, l], lines = i => [`Climate.Start (Healthy);`, `Signals.Blink (${i + 1});`, `--  typed by number ${i + 1}`, `Board.Report (Events.Sensor_Lost);`]
+    await Promise.all(all.map(async (x, i) => { await put(x, 'main#body', 'Board.Setup;', 12); await x.keyboard.press('Enter'); for (const s of lines(i)) { await x.keyboard.type(s, { delay: 35 + 9 * i }); await x.keyboard.press('Escape'); if (s !== lines(i).at(-1)) await x.keyboard.press('Enter'); if (s[0] === '-') await x.keyboard.press('Enter') } }))
+    const docs = await agree(p, g, l), main = words(docs['main#body']); if (shots) await g.screenshot({ path: `${shots}/share-typing.png` })
+    for (const i of [0, 1, 2]) assert.ok(main.includes(words(lines(i).filter(x => x[0] !== '-').join(' '))), `person ${i} finds everything in one piece: ${docs['main#body']}`), assert.ok(docs['main#body'].includes(`--  typed by number ${i + 1}\n`)); for (const x of all) assert.deepEqual(await x.evaluate(() => adaIde.app.errors().map(e => e.msg)), [])
+    // Everybody takes back what is his own, until nothing is left of it.
+    await g.waitForTimeout(900); for (let i = 0; i < 15; i++) await g.keyboard.press('Control+z'); const two = words((await agree(p, g, l))['main#body']); assert.ok(!two.includes('Signals . Blink ( 2 )')); assert.ok(two.includes('Signals . Blink ( 1 )') && two.includes('Signals . Blink ( 3 )'))
+    for (const x of [l, p]) for (let i = 0; i < 15; i++) await x.keyboard.press('Control+z'); assert.deepEqual(await agree(p, g, l), JSON.parse(start)); await g.done(); await l.done()
+  }],
+  ['session: a rename while somebody types', {}, async (t, p) => {
+    await share(t, p); const g = await connect(t, p, 'Grace', { width: 700 }); await admit(p, g); await agree(p, g)
+    await put(g, 'main#body', 'Board.Setup;', 12); await g.keyboard.press('Enter'); const typing = g.keyboard.type('Signals.Blink (4); Signals.Blink (5); Signals.Blink (6); null; null; null;', { delay: 45 })
+    await t.cursor('climate#spec', 'package Climate', 8); await t.key('F2'); await p.locator('#ask').fill('Weather'); await p.waitForTimeout(500); await t.key('Enter'); await typing; const docs = await agree(p, g)
+    assert.ok(docs['weather#body'] && !docs['climate#body']); assert.match(docs['main#body'], /Weather\.Measure/); assert.ok(words(docs['main#body']).includes('Signals . Blink ( 4 ) ; Signals . Blink ( 5 ) ; Signals . Blink ( 6 ) ; null ; null ; null ;')); assert.match(await g.locator('#tree').textContent(), /Weather/)
+    // Undo of the host takes the rename back everywhere, and leaves what the guest typed.
+    await t.key('Control+z'); const back = await agree(p, g); assert.ok(back['climate#body'] && !back['weather#body']); assert.match(back['main#body'], /Climate\.Measure/); assert.match(back['main#body'], /Signals\.Blink \(6\)/)
+    // A guest's refactoring, in a package that the host is looking at
+    await put(g, 'signals#spec', 'procedure Blink', 10); await t.cursor('signals#body', 'Blink'); await g.keyboard.press('F2'); await g.locator('#ask').fill('Flash'); await g.waitForTimeout(500); await g.keyboard.press('Enter'); const f = await agree(p, g); assert.match(f['signals#body'], /procedure Flash/); assert.match(await t.text(), /procedure Flash/); await t.clean()
+    await g.keyboard.press('Control+z'); assert.match((await agree(p, g))['signals#body'], /procedure Blink/); await g.done(); await p.waitForFunction(() => adaIde.app.session.s.people.length === 1, null, { timeout: 40000 }); assert.match(await p.locator('#session').innerText(), /nobody/)
+  }],
+  ['session: reading only, changed rights, refused, removed', {}, async (t, p) => {
+    await share(t, p); const no = await connect(t, p, 'Mallory'); await button(p, 'Refuse'); await no.locator('#share-wait', { hasText: 'did not let you in' }).waitFor(); assert.equal(await no.evaluate(() => adaIde.app.session), null); await no.done()
+    await p.click('#session'); await p.locator('.pop button', { hasText: 'Invite' }).click(); await p.waitForSelector('#share-link'); const old = await p.inputValue('#share-link'); await p.locator('text=Make this link invalid').click(); await p.waitForFunction(o => document.querySelector('#share-link') && document.querySelector('#share-link').value !== o, old)
+    const g = await connect(t, p, 'Grace', { may: 'read' }); await admit(p, g); const before = await agree(p, g); await put(g, 'main#body', 'Board.Setup;', 12); await g.keyboard.type(' null;'); await g.waitForTimeout(400); assert.deepEqual(await agree(p, g), before)
+    await g.keyboard.press('F2'); await g.waitForTimeout(100); await g.keyboard.press('Escape'); await g.evaluate(() => adaIde.app.newPackage('Mine')); assert.match(await g.locator('#toast').innerText(), /only read/); assert.deepEqual(await agree(p, g), before)
+    await p.click('#session'); await p.selectOption('.people select', 'edit'); await g.locator('#toast', { hasText: 'may edit now' }).waitFor(); await put(g, 'main#body', 'Board.Setup;', 12); await g.keyboard.type(' null;'); assert.match((await agree(p, g))['main#body'], /Setup;\n\s+null;/)
+    if (!await p.locator('.people').count()) await p.click('#session'); await p.locator('.people button', { hasText: 'Remove' }).click(); await g.locator('h2', { hasText: 'The session has ended' }).waitFor(); assert.match(await g.locator('dialog').innerText(), /removed you/); await t.clean()
+    await g.keyboard.press('Escape'); await g.waitForTimeout(100); await g.locator('.cm-content').click(); await g.keyboard.type('x'); assert.equal(await stored(g), await stored(p)); await g.click('#session'); await button(g, 'Back to'); await g.waitForTimeout(300); assert.equal(await g.evaluate(() => adaIde.app.storage.kind), 'browser'); assert.ok(await g.locator('#commit').isVisible()); await g.done()
+  }],
+  ['session: the host disappears', {}, async (t, p) => {
+    const ctx = await browser.newContext(), host = await ctx.newPage(); t.watch(host); await host.goto(`http://localhost:${PORT}/`); await host.waitForFunction(() => window.adaIde); await share(t, host, 'Host'); const link = await host.inputValue('#share-link')
+    // The guest is this page: it is open already, and the link is pasted into its address.
+    await p.goto(link); await p.waitForSelector('#share-name'); await p.fill('#share-name', 'Grace'); await button(p, 'Join'); await p.waitForSelector('#share-code'); await host.fill('#share-reply', await p.inputValue('#share-code')); await button(host, 'Connect'); await host.locator('h2', { hasText: 'wants to join' }).waitFor(); await admit(host, p)
+    await agree(host, p); await ctx.close(); await p.locator('h2', { hasText: 'The session has ended' }).waitFor({ timeout: 45000 }); await button(p, 'Back to'); await t.wait(300); assert.ok(await p.locator('#session').isHidden()); await t.clean()
+  }],
+  ['session: a guest gets the plan of the crates, and loads their sources with a click', {}, async (t, p) => {
+    await fakeGitHub(p); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await p.click('#add-crate'); await p.locator('#crate-q').fill('bits'); await adding(p, 'bits').click(); await adding(p, 'bits', 'Added').waitFor(); await t.key('Escape')
+    await share(t, p); const g = await connect(t, p, 'Grace'), asked = (await fakeGitHub(g)).asked; await admit(p, g); await g.locator('#crates', { hasText: 'no sources' }).waitFor(); assert.deepEqual(asked, [], 'nobody is asked before a click')
+    await g.locator('#crates button', { hasText: 'bits' }).click(); assert.match(await g.locator('.menu').innerText(), /GitHub then sees your IP address/); await g.locator('text=Load sources from GitHub').click(); await g.waitForFunction(() => !/no sources/.test(document.getElementById('crates').innerText)); assert.ok(asked.length)
+    await g.click('#add-crate'); await g.waitForTimeout(80); assert.match(await g.locator('#toast').innerText(), /Only the host changes/)
+    await p.locator('#crates button', { hasText: 'bits' }).click(); await p.locator('.menu >> text=Remove crate').click(); await g.waitForFunction(() => !/bits/.test(document.getElementById('crates').innerText)); await agree(p, g)
   }],
 ]
 const mine = scenes.filter(s => new RegExp(process.env.ONLY || '').test(s[0])).filter((_, i) => i % parts === part - 1)

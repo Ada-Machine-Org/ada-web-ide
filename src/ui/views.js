@@ -59,6 +59,7 @@ export class Tree {
     fill(this.el, rows)
     const all = [...this.el.querySelectorAll('[role=treeitem]')], f = all.find(r => r.dataset.key === this.focusKey) || all.find(r => r.classList.contains('here')) || all[0]
     if (f) { f.tabIndex = 0; if (had) f.focus({ preventScroll: true }) }
+    app.session?.tree(this.el)
     if (variant !== null) [...this.el.querySelectorAll('.variants button')].find(b => b.textContent === variant)?.focus({ preventScroll: true })
   }
   key(e) {
@@ -113,7 +114,7 @@ export function status(app) {
   fill($('st-storage'), icon(s.kind === 'git' ? 'branch' : 'folder', 15), s.kind === 'git' ? `${s.repo.replace(/^https:\/\//, '')} (${s.branch})` : s.kind === 'disk' ? s.folder + (app.away ? ', not connected' : '') : 'Not stored yet', n ? h('b', `${n} changed`) : h('span.dim', s.kind === 'browser' ? '' : 'up to date'))
   $('st-saved').textContent = app.apart ? 'Not saved: another tab changed the draft' : app.saved === false ? 'This browser blocks saving' : 'Draft kept in this browser'
   $('commit').textContent = s.kind === 'git' ? 'Commit' : s.kind === 'disk' ? (app.away ? 'Reconnect' : 'Save') : 'Store'; const off = !n && s.kind !== 'browser' && !app.away; if (off && document.activeElement === $('commit')) $('st-storage').focus()
-  $('commit').disabled = off
+  $('commit').disabled = off; $('commit').hidden = !!app.session?.guest; $('session').hidden = !app.session; app.session?.status()
 }
 
 // ---- panel -------------------------------------------------------------------

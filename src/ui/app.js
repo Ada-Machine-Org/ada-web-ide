@@ -13,7 +13,7 @@ import { Editor, undoDepth } from './editor.js'
 import { h, plural } from './dom.js'
 import { lines as costLines } from './costs.js'
 
-const STORE = 'ada-web-ide/1'
+export const STORE = 'ada-web-ide/1'
 /** All of a draft that another tab must not lose: everything but its mark and the shown document */
 const content = ({ project, wanted, storage, base, settings }) => JSON.stringify({ project, wanted, storage, base, settings })
 export const unitCase = n => n.replace(/(^|[._])([a-z])/g, (m, a, b) => a + b.toUpperCase())
@@ -32,6 +32,7 @@ export class App {
   constructor(library) {
     this.library = library; this.listeners = new Set()
     this.states = new Map(); this.nav = []; this.navAt = -1; this.undoStack = []; this.redoStack = []
+    this.session = null                          // while the project is shared: Shared in share.js
     this.stale = false; this.builds = new Map(); this.costs = new Map(); this.devices = new Map(); this.paused = false
   }
   on(f) { this.listeners.add(f) }
@@ -93,6 +94,7 @@ export class App {
     }
   }
   save() {
+    if (this.session?.guest) return               // the draft here is the guest's own project
     clearTimeout(this.saving)
     this.saving = setTimeout(() => this.flush(), 400)
   }
@@ -146,7 +148,7 @@ export class App {
     if (this.readOnly(id)) return
     this.project.docs[id] = text; this.dirty = true
     if (!own) { if (!undone) this.redoStack = []; this.stale = true; this.save() }
-    clearTimeout(this.pending); this.pending = setTimeout(() => this.refresh(), own ? 30 : 160)
+    clearTimeout(this.pending); this.pending = setTimeout(() => this.refresh(), own ? 30 : 160); this.session?.edited(id)
   }
   refresh() {
     clearTimeout(this.pending); const an = this.analysis()
@@ -214,7 +216,7 @@ export class App {
       const board = docInfoSafe(id)?.board; if (board) this.board = board
       this.doc = id
       let st = this.states.get(id)
-      if (!st) st = this.editor.make(this.textOf(id), { readOnly: this.readOnly(id) })
+      if (!st) st = this.editor.make(this.textOf(id), { readOnly: this.readOnly(id) || this.session?.frozen })
       this.editor.show(id, st)
       // Layout may just have moved the text: names are looked up by position, so both have to agree.
       if (!this.readOnly(id) && this.project.docs[id] !== this.editor.text) { this.project.docs[id] = this.editor.text; this.dirty = true }
@@ -271,7 +273,7 @@ export class App {
     this.refs = { name: full[0].name, sig: signature(full[0]), list: r.list.map(o => { const u = an.units.get(o.doc), T = u.tree.toks; return { ...o, tok: T.findIndex(t => t.from === o.from), where: whereIs(u, o.from), text: excerpt(T, o.from) } }) }
     this.emit('refs')
   }
-  cursor() { clearTimeout(this.curT); this.curT = setTimeout(() => { if (!this.dirty) { this.markSame(); this.emit('cursor') } }, 60) }
+  cursor() { this.session?.cursor(); clearTimeout(this.curT); this.curT = setTimeout(() => { if (!this.dirty) { this.markSame(); this.emit('cursor') } }, 60) }
   markSame() {
     const id = this.doc; if (!id || this.dirty || this.readOnly(id)) return
     const r = this.symsAt(); if (!r.length) return this.editor.marks([])
@@ -293,6 +295,7 @@ export class App {
   apply(plan) {
     if (!plan) return false
     if (plan.error) { this.toast(plan.error, 'error'); return false }
+    if (this.session?.refuses('edit', plan)) return false
     const before = this.snapshot(), old = this.project.docs, pos = this.place(), still = !plan.focus?.doc && sameDocs(old, plan.next.docs)
     if (still) this.setCrates(plan.next.crates, plan.next.lock); else this.replaceDocs(plan.next.docs, plan.next.crates, plan.next.lock)
     const id = plan.focus?.doc && this.project.docs[plan.focus.doc] !== undefined ? plan.focus.doc : this.project.docs[before.doc] !== undefined ? before.doc : this.mainDoc()
@@ -303,7 +306,7 @@ export class App {
     const after = this.snapshot(), touched = Object.keys(this.project.docs).filter(d => old[d] !== this.project.docs[d]).length + Object.keys(old).filter(d => this.project.docs[d] === undefined).length
     this.undoStack.push({ title: plan.title, before, after, docs: this.canonicalProject().docs, still }); this.redoStack = []
     this.toast(plan.said || !touched ? plan.said || `${plan.title}.` : `${plan.title}. ${plan.count ? plural(plan.count, 'place') : 'Changes'} in ${plural(new Set([...Object.keys(this.project.docs), ...Object.keys(old)].filter(d => old[d] !== this.project.docs[d]).map(d => docInfo(d).name)).size || touched, 'package')}.`, 'ok', { label: 'Undo', run: () => this.undoProject() })
-    this.stale = true; this.save(); if (cratesOf(before) !== cratesOf(after)) this.emit('project'); return true
+    this.stale = true; this.save(); this.session?.project(plan.rename); if (cratesOf(before) !== cratesOf(after)) this.emit('project'); return true
   }
   replaceDocs(docs, crates, lock) {
     this.project.docs = { ...docs }; if (crates) this.project.crates = [...crates]; if (lock !== undefined) this.project.lock = lock
@@ -317,10 +320,10 @@ export class App {
   }
   /** A step that left the text alone goes back before what was typed earlier, and after what was typed since. */
   typed(e) { const s = e.before.states.get(this.doc); return undoDepth(this.editor.view.state) - (s ? undoDepth(s) : 0) }
-  undo() { const e = this.undoStack.at(-1); if ((e?.still && this.typed(e) <= 0) || !this.editor.undo()) this.undoProject() }
-  redo() { const e = this.redoStack.at(-1); if ((e?.still && this.typed(e) >= 0) || !this.editor.redo()) this.redoProject() }
-  undoProject() { this.stepProject(this.undoStack, this.redoStack, 'before') }
-  redoProject() { this.stepProject(this.redoStack, this.undoStack, 'after') }
+  undo() { if (this.session) return this.session.undo(false); const e = this.undoStack.at(-1); if ((e?.still && this.typed(e) <= 0) || !this.editor.undo()) this.undoProject() }
+  redo() { if (this.session) return this.session.undo(true); const e = this.redoStack.at(-1); if ((e?.still && this.typed(e) >= 0) || !this.editor.redo()) this.redoProject() }
+  undoProject() { if (this.session) return this.session.undo(false); this.stepProject(this.undoStack, this.redoStack, 'before') }
+  redoProject() { if (this.session) return this.session.undo(true); this.stepProject(this.redoStack, this.undoStack, 'after') }
   stepProject(from, to, side) {
     const e = from.at(-1); if (!e) return this.toast(side === 'before' ? 'Nothing to undo.' : 'Nothing to redo.')
     const now = this.canonicalProject().docs, want = side === 'before' ? e.docs : Object.fromEntries(Object.entries(e.before.docs).map(([k, v]) => [k, format(v)]))
@@ -364,6 +367,7 @@ export class App {
 
   // ---- targets, runtime, crates -------------------------------------------
   setTargets(ids) {
+    if (this.session?.refuses('settings')) return
     if (!ids.length) return this.toast('At least one target stays selected.', 'error')
     const was = this.project.profile, order = TARGETS.map(t => t.id).filter(t => ids.includes(t)); let made = null
     if (Object.keys(this.project.docs).some(d => d.startsWith('board@'))) for (const t of order) if (this.project.docs[docId('board', 'spec', t)] === undefined) {
@@ -378,7 +382,7 @@ export class App {
     else if (made) this.toast(`Package Board now has a starting variant for ${made}.`)
     this.stale = true; this.refresh(); this.emit('project'); this.save()
   }
-  setProfile(p) { this.wanted = p; this.project.profile = clampProfile(p, this.project.targets); this.dirty = true; this.stale = true; this.refresh(); this.emit('project'); this.save() }
+  setProfile(p) { if (this.session?.refuses('settings')) return; this.wanted = p; this.project.profile = clampProfile(p, this.project.targets); this.dirty = true; this.stale = true; this.refresh(); this.emit('project'); this.save() }
 
   toast(...a) { this.onToast?.(...a) }
   get hasUndo() { return undoDepth(this.editor.view.state) > 0 || this.undoStack.length > 0 }

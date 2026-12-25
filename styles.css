@@ -127,3 +127,17 @@ a { color: inherit; text-underline-offset: 2px; }
 a:hover { text-decoration-thickness: 2px; }
 .costs { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); font-size: 13px } .hover .costs p { margin-top: 2px } .costs.old { color: var(--dim) } .about-name { width: auto; max-width: min(520px, calc(100vw - 16px)); padding: 3px 4px }
 .cost { border-collapse: collapse; font-variant-numeric: tabular-nums } .cost th { text-align: left; font-weight: 500; font-size: 13px; color: var(--dim); white-space: nowrap } .cost td, .cost th { padding: 2px 18px 2px 2px; vertical-align: baseline } .cost .n { text-align: right; white-space: nowrap } .cost td .link { font: 13.5px/1.5 var(--code); text-align: left }
+
+/* Shared sessions: one colour per person, always together with the name or its first letter */
+:root { --p0: #9a5b00; --p1: #0b6e99; --p2: #a3307e; --p3: #3a7a2e; --p4: #6a45b8 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --p0: #f0b45c; --p1: #5cc4ee; --p2: #f08acb; --p3: #8ed07f; --p4: #b9a0ff } }
+:root[data-theme=dark] { --p0: #f0b45c; --p1: #5cc4ee; --p2: #f08acb; --p3: #8ed07f; --p4: #b9a0ff }
+.p0 { --who: var(--p0) } .p1 { --who: var(--p1) } .p2 { --who: var(--p2) } .p3 { --who: var(--p3) } .p4 { --who: var(--p4) }
+.other { position: relative; border-left: 2px solid var(--who); margin: 0 -1px; pointer-events: auto } .other-sel { background: color-mix(in srgb, var(--who) 22%, transparent) }
+.other .flag { position: absolute; left: -2px; bottom: 100%; z-index: 5; padding: 0 6px; border-radius: 4px 4px 4px 0; background: var(--who); color: var(--paper); font: 600 12px/1.5 var(--ui); white-space: nowrap; pointer-events: none; opacity: 0; animation: flag 4s } .other:hover .flag { opacity: 1 }
+@keyframes flag { 0%, 80% { opacity: 1 } 100% { opacity: 0 } }
+.here-too { display: inline-flex; gap: 3px; flex: none } .here-too i, .people i { display: grid; place-items: center; flex: none; min-width: 17px; height: 17px; border-radius: 9px; background: var(--who); color: var(--paper); font: 600 11px/1 var(--ui); text-transform: uppercase }
+#session { flex: none } #session.live { font-weight: 600 } .people li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line) } .people i { width: 24px; height: 24px; border-radius: 12px; font-size: 13px }
+.people .who { flex: 1; min-width: 0; display: grid } .people .who > * { overflow: hidden; text-overflow: ellipsis } .people small, .steps small { color: var(--dim); font-size: 13px } .people .link { font: 13px var(--code); display: block } .people select { width: auto; padding: 4px 6px; font-size: 13px } .people button:not(.link) { font-size: 13px; padding: 4px 9px }
+.pop .does { justify-content: flex-end; margin-top: 10px } .steps { display: grid; gap: 14px; margin: 0; padding: 0 0 0 20px } .steps small { display: block; margin-top: 4px } .steps .link { font: inherit; display: inline; text-decoration: underline }
+.sheet footer { flex-wrap: wrap } .copyrow { display: flex; gap: 8px; align-items: end } .copyrow .field { flex: 1; min-width: 0 } .copyrow input { font: 13px var(--code) } .code { font: 600 22px/1.4 var(--code); letter-spacing: .04em; text-align: center; font-variant-ligatures: none }
