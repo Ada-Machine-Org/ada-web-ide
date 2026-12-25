@@ -1,0 +1,69 @@
+--  SPDX-License-Identifier: AGPL-3.0-or-later
+with Bridge; use Bridge;
+with JSON;
+with Layout;
+with Output;
+with Syntax;
+with Tokens;
+
+package body Language is
+
+   Current : Syntax.Tree;                         --  of the text of this call
+
+   procedure Read (Data : Bytes) is
+      Text : String (1 .. Data'Length) with Import, Address => Data'Address;
+   begin
+      Tokens.Read (Current.Source, (if Data'Length = 0 then "" else Text));
+   end Read;
+
+   Edits : Layout.Edits;
+
+   --  The edits as numbers, three for each, and what they insert as one string; null if the text has a syntax error
+   function Format (Args : JSON.Value) return JSON.Value is
+   begin
+      Syntax.Parse (Current);
+      if not Layout.Can_Format (Current) then
+         return JSON.Null_Value;
+      end if;
+      Layout.Format (Current, Args.Item (1).Int, Args.Item (2).Int, Edits);
+      for I in 0 .. Edits.List.Count - 1 loop
+         Output.Put (Edits.List.Data (I).From_Unit);
+         Output.Put (Edits.List.Data (I).To_Unit);
+         Output.Put (Edits.List.Data (I).Length);
+      end loop;
+      Output.Send;
+      declare
+         Inserted : String (1 .. Edits.Inserted.Count) with Import, Address => Edits.Inserted.Data (0)'Address;
+      begin
+         return JSON."+" (Inserted);
+      end;
+   end Format;
+
+   function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
+   begin
+      if Name = "keywords" then
+         return List : constant JSON.Value := JSON.New_Array do
+            for W in Tokens.Keywords loop
+               List.Append (JSON."+" (Tokens.Image (W)));
+            end loop;
+         end return;
+      elsif Name = "lex" then
+         Read (Data);
+         Output.Put (Current.Source);
+      elsif Name = "parse" then
+         Read (Data);
+         Syntax.Parse (Current);
+         Output.Put (Current);
+      elsif Name = "format" then
+         Read (Data);
+         return Format (Args);
+      else
+         raise Constraint_Error with "no call " & Name;
+      end if;
+      Output.Send;
+      return Output.Problems (Current.Source);
+   end Handle;
+
+begin
+   Handler := Handle'Access;
+end Language;

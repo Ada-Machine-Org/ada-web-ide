@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Writes ada/language/unicode_tables.ads: what String.toLowerCase knows, so that Ada and JavaScript agree on names beyond ASCII.
+// Usage: node tools/build-unicode.mjs > ada/language/unicode_tables.ads
+const ranges = f => { const r = []; for (let c = 0x80; c < 0x110000; c++) { if (c >= 0xd800 && c < 0xe000) continue; const on = f(String.fromCodePoint(c)), l = r.at(-1); if (on) l && l[1] === c - 1 ? l[1] = c : r.push([c, c]) } return r }
+const lower = []
+for (let c = 0x80; c < 0x110000; c++) {
+  if (c >= 0xd800 && c < 0xe000) continue
+  const s = String.fromCodePoint(c).toLowerCase(), d = s.codePointAt(0) - c; if (!d || s.length > String.fromCodePoint(s.codePointAt(0)).length) continue      // U+0130 becomes two characters
+  const l = lower.at(-1), step = l && c - l[1]
+  if (l && l[3] === d && (step === 1 || step === 2) && (l[2] === step || l[0] === l[1])) { l[1] = c; l[2] = step } else lower.push([c, c, 1, d])
+}
+const list = (l, per) => { const t = l.map(x => `(${x.join(', ')})`), o = []; for (let i = 0; i < t.length; i += per) o.push('      ' + t.slice(i, i + per).join(', ')); return o.join(',\n') }
+const table = (name, l) => `   ${name} : constant Range_List :=\n     [\n${list(l, 6)}];\n`
+console.log(`--  SPDX-License-Identifier: AGPL-3.0-or-later
+--  Written by tools/build-unicode.mjs from Unicode ${process.versions.unicode}. Not edited by hand.
+package Unicode_Tables is
+
+   pragma Style_Checks (Off);
+
+   type Range_Of is record
+      First, Last : Natural;
+   end record;
+   type Range_List is array (Positive range <>) of Range_Of;
+
+   type Mapping is record
+      First, Last, Step : Natural;
+      Offset : Integer;
+   end record;
+   type Mapping_List is array (Positive range <>) of Mapping;
+
+   Lower : constant Mapping_List :=
+     [
+${list(lower, 5)}];
+
+${table('Cased', ranges(c => /\p{Cased}/u.test(c)))}
+${table('Case_Ignorable', ranges(c => /\p{Case_Ignorable}/u.test(c)))}
+end Unicode_Tables;`)
