@@ -54,6 +54,8 @@ WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool,
 
 The first three replace the text repairs of experiment 1. All but the last belong upstream.
 
+GNAT-LLVM numbers the alias tags of a type anew in every unit (`Get_TBAA_Name`). When the linker compares the tags of two units, a store in one and a load in the other look unrelated, and the store can be lost: found with the crate xoshiro, whose `Reset` had no effect. The linker therefore ignores the tags (`-enable-tbaa=false` in `driver.js`), which also covers the prebuilt runtime. This belongs upstream too.
+
 The tasking runtime for the Pico needed three changes in its inline assembler, which `pack.mjs` makes: two instructions in a spelling LLVM does not accept, and one access to a register the Pico does not have, in code that is never called there. The Uno's runtime got the third parameter that GNAT-LLVM passes to the secondary stack; without it, functions returning `String` and tagged types stopped the compiler. The heap was changed on the Uno (`free`) and on the Pico with tasking, which has no compare-and-swap.
 
 ## Not covered

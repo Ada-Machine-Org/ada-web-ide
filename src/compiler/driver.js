@@ -109,7 +109,8 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   use(main + '.adb')
   // Sorted: units finish in any order, and the image must not depend on it.
   step('Link'); const t2 = performance.now()
-  const elf = (await blame(tool('ld.lld', ['--gc-sections', ...b.link, '--lto-O2', '-mllvm', '-stack-size-section', `-plugin-opt=mcpu=${b.cpu}`, ...b.start, ...[...used].sort(), '--start-group', ...b.libs, '--end-group', '-o', '/main.elf'], Object.fromEntries([...objects].filter(([f]) => used.has(f))), ['/main.elf']))).files['/main.elf']
+  // GNAT LLVM numbers the alias tags of a type anew in every unit. Compared across units they say that a store and a load of one object are unrelated, and the store is lost.
+  const elf = (await blame(tool('ld.lld', ['--gc-sections', ...b.link, '--lto-O2', '-mllvm', '-enable-tbaa=false', '-mllvm', '-stack-size-section', `-plugin-opt=mcpu=${b.cpu}`, ...b.start, ...[...used].sort(), '--start-group', ...b.libs, '--end-group', '-o', '/main.elf'], Object.fromEntries([...objects].filter(([f]) => used.has(f))), ['/main.elf']))).files['/main.elf']
   times.link = performance.now() - t2; times.all = performance.now() - t0
   const segs = segments(elf), image = flat(segs)
   if (board === 'pico' && !checkBoot2(image)) throw new Error('boot2 checksum is wrong: the Pico would not start this image')
