@@ -1,4 +1,4 @@
-# Ada web IDE: plan
+# Ada Machine IDE: plan
 
 An IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine) that needs nothing but Chrome: open a project, press Upload, and the same program runs on every board you selected.
 

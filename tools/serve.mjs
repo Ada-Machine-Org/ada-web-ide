@@ -11,4 +11,4 @@ http.createServer((q, r) => {
   const f = path.join(root, name.endsWith('/') ? name + 'index.html' : name)
   if (!f.startsWith(root + path.sep) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { r.writeHead(404).end('Not found'); return }
   r.writeHead(200, { 'content-type': (TYPES[path.extname(f)] || 'text/plain') + '; charset=utf-8', 'cache-control': 'no-store' }); fs.createReadStream(f).pipe(r)
-}).listen(port, '127.0.0.1', () => console.log(`Ada web IDE: http://localhost:${port}/`))
+}).listen(port, '127.0.0.1', () => console.log(`Ada Machine IDE: http://localhost:${port}/`))

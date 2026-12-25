@@ -8,7 +8,7 @@
 | `fonts/` | SIL Open Font License 1.1, texts in `fonts/` |
 | `assets/logo.png` | Logo of the [Ada Machine organisation](https://github.com/Ada-Machine-Org), cropped and scaled. All rights reserved, see [Name and logo](#name-and-logo) |
 
-Copyright (C) 2026 the Ada web IDE authors, except where a file says otherwise.
+Copyright (C) 2026 the Ada Machine IDE authors, except where a file says otherwise.
 `data/library.json` contains package specs and a sample project from [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), under the same licence as the rest of `data/`.
 
 ## Name and logo

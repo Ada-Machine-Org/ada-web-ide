@@ -1,6 +1,6 @@
 <img src="assets/logo.png" alt="Ada Machine" width="96">
 
-# Ada web IDE (click dummy)
+# Ada Machine IDE (click dummy)
 
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
 
