@@ -12,9 +12,12 @@ const here = path.resolve(import.meta.dirname, '..'), spikes = path.join(am, 'ad
 const read = f => fs.readFileSync(f, 'utf8')
 const dir = (d, re) => Object.fromEntries(fs.readdirSync(d).filter(f => re.test(f)).sort().map(f => [f, format(read(path.join(d, f)))]))
 
+// What a crate lacks and the IDE brings along, see data/crates
+const added = name => { const d = path.join(here, 'data/crates', name); return fs.existsSync(d) ? dir(d, /^(?!.*_pac).*\.ads$/) : {} }
+
 const crates = ['machine', 'machine_blocking', 'machine_async', 'machine_tasking', 'machine_regmap', 'bme280',
   'rp2040_hal', 'atmega328p_hal', 'esp32c3_hal'].map(name => ({
-  name, description: /^description = "(.*)"/m.exec(read(path.join(spikes, name, 'alire.toml')))[1], specs: dir(path.join(spikes, name, 'src'), /\.ads$/) }))
+  name, description: /^description = "(.*)"/m.exec(read(path.join(spikes, name, 'alire.toml')))[1], specs: { ...dir(path.join(spikes, name, 'src'), /\.ads$/), ...added(name) } }))
 
 const P = path.join(here, 'data/projects')
 const projects = fs.readdirSync(P).sort().map(name => ({

@@ -8,12 +8,13 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 
 | Download, gzip | MB |
 |---|---|
-| Compiler and linker, ARM and AVR, in one file (35.2 MB unpacked) | 12.1 |
+| Compiler and linker, ARM, AVR and RISC-V, in one file (45.0 MB unpacked; 35.2 without RISC-V) | 13.9 (12.1) |
 | Binder | 0.2 |
 | Pico: runtime, HAL, crates, C library | 1.8 |
 | Uno: the same | 0.4 |
 | Pico with tasking | 2.1 |
-| **Everything, once** | **16.6** |
+| ESP32-C3, see [experiment 3](../esp32c3/README.md) | 1.8 |
+| **Everything, once** | **20.2** |
 
 - **Time** in headless Chromium on 4 cores, files from this computer: 2.7 s for the first program including loading, then 0.4 to 1.3 s per program. A first visit also needs the time to download.
 - **Memory:** at most 43 MB per step, with up to four steps at once.
@@ -63,7 +64,7 @@ The tasking runtime for the Pico needed three changes in its inline assembler, w
 - **Real boards**, except Blink and Two Tasks on the Pico: the Uno, and UART and I2C on the Pico. Browsers other than Chromium.
 - Interface types on the Uno: the compiler stops on them.
 - Stack use is checked for each subprogram on its own, not for calls together, nor for variables whose size depends on data. The stack of a task is not compared with what the task needs.
-- The embedded runtime, the ESP32-C3 and other crates than the ones used here.
+- The embedded runtime, and other crates than the ones used here. The ESP32-C3 has [its own experiment](../esp32c3/README.md).
 - `driver.js` is JavaScript. In the product, build logic is to be Ada.
 - `setup.sh` puts together steps that were run one by one. Generating, building, packing and testing were run as scripts; `setup.sh` itself was not run from start to end.
 

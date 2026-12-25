@@ -7,4 +7,5 @@ if [ ! -d "$WORK/tasking" ]; then       # the tasking runtime for the Pico; not 
   mkdir "$WORK/tasking.part"; (cd "$WORK/tasking.part" && ALIRE_SETTINGS_DIR=$WORK/alire "$WORK/tc/alr/bin/alr" -n get light_tasking_rp2040=16.1.0); mv "$WORK/tasking.part" "$WORK/tasking"
 fi
 for k in pico pico-tasking uno; do node pack.mjs $k "$WC/dist" "$WC/dist/$k.pack.gz"; done
-cp "$WC"/dist/{gnat1.wasm,gnatbind.wasm,pico.pack,pico-tasking.pack,uno.pack}.gz $out/
+../esp32c3/setup.sh "$WORK"; OBJCOPY="$WC/sdk/bin/llvm-objcopy" node ../esp32c3/pack.mjs "$WC/dist" "$WC/dist/esp32c3.pack.gz"
+cp "$WC"/dist/{gnat1.wasm,gnatbind.wasm,pico.pack,pico-tasking.pack,uno.pack,esp32c3.pack}.gz $out/

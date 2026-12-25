@@ -28,9 +28,9 @@ for x in wasi-sdk:sdk binaryen:binaryen; do [ -d ${x#*:} ] || { mkdir ${x#*:}; t
 common="-DCMAKE_BUILD_TYPE=MinSizeRel -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_RUNTIMES=OFF"
 [ -f nat/build.ninja ] || cmake -G Ninja -B nat -S llvm/llvm $common -DLLVM_TARGETS_TO_BUILD=ARM -DLLVM_ENABLE_PROJECTS=clang -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > log/nat-configure.txt
 ninja -C nat llvm-min-tblgen llvm-tblgen clang-tblgen > log/nat.txt
-[ -f lw/build.ninja ] || cmake -G Ninja -B lw -S llvm/llvm $common -DCMAKE_TOOLCHAIN_FILE="$HERE/wasi.cmake" -DLLVM_NATIVE_TOOL_DIR="$WC/nat/bin" -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TARGETS_TO_BUILD="ARM;AVR" -DLLVM_DEFAULT_TARGET_TRIPLE=thumbv6m-none-eabi \
+[ -f lw/build.ninja ] || cmake -G Ninja -B lw -S llvm/llvm $common -DCMAKE_TOOLCHAIN_FILE="$HERE/wasi.cmake" -DLLVM_NATIVE_TOOL_DIR="$WC/nat/bin" -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TARGETS_TO_BUILD="ARM;AVR;RISCV" -DLLVM_DEFAULT_TARGET_TRIPLE=thumbv6m-none-eabi \
   -DLLVM_ENABLE_THREADS=OFF -DLLVM_ENABLE_PIC=OFF -DLLVM_BUILD_STATIC=ON -DLLVM_BUILD_TOOLS=OFF -DLLVM_INCLUDE_UTILS=OFF -DCLANG_BUILD_TOOLS=OFF -DLLD_BUILD_TOOLS=OFF -DLLVM_TOOL_LTO_BUILD=OFF -DLLVM_TOOL_GOLD_BUILD=OFF > log/llvm-configure.txt
-ninja -C lw clang-tablegen-targets lib/libLLVM{LTO,Passes,ARMCodeGen,ARMAsmParser,AVRCodeGen,AVRAsmParser}.a lib/libclangBasic.a lib/liblld{ELF,Common}.a > log/llvm.txt
+ninja -C lw clang-tablegen-targets lib/libLLVM{LTO,Passes,ARMCodeGen,ARMAsmParser,AVRCodeGen,AVRAsmParser,RISCVCodeGen,RISCVAsmParser}.a lib/libclangBasic.a lib/liblld{ELF,Common}.a > log/llvm.txt
 
 # ---- GNAT ----
 [ -f gnl/llvm-interface/obj/sinfo-nodes.ads ] || "$HERE/generate.sh" > log/generate.txt

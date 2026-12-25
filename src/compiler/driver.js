@@ -4,6 +4,7 @@
 // This is glue. In the product, build logic is to be Ada like the rest of the business logic (see PLAN.md).
 import { stackFrames, segments, flat, uf2, hex, checkBoot2 } from './image.js'
 import { fileName } from '../platform/names.js'
+import { load } from '../core/ada.js'
 
 // 32-bit loads and stores are atomic on this core, which LLVM assumes only when told so.
 const PICO = {
@@ -22,9 +23,14 @@ export const KITS = {
     rtsFlags: ['-Os', '-gnatp', '-gnatVn', '-gnatn2', '-gnateDMCU=atmega328p', '-gnatec=/rts/gnat.adc'],
     link: ['-T/ld/avr5.ld'], start: ['/ld/crtatmega328p.o', '/ld/ada_u32_img.o', '/ld/sei.o'], libs: ['/ld/libgnat.a', '/ld/libgcc.a', '/ld/libc.a', '/ld/libm.a', '/ld/libatmega328p.a'],
   },
+  // The boot ROM loads the whole program into RAM (experiments/esp32c3). Its core has no atomic instructions; plain loads and stores are atomic there.
+  esp32c3: {
+    board: 'esp32c3', triple: 'riscv32-unknown-none-elf', cpu: 'generic-rv32', features: ['-mm', '-mc', '-mforced-atomics'], flags: ['-Os'], rtsFlags: ['-O2', '-gnatp', '-gnatn2'],
+    stack: 8192, link: ['-T/ld/esp32c3-ram.ld'], start: ['/ld/start.o'], libs: ['/ld/libgnat.a', '/ld/libgcc.a'],
+  },
 }
 /** The kit for a target of the IDE under a runtime profile, or null: the compiler has no runtime for the others yet. */
-export const kitFor = (target, profile) => ({ 'pico/light': 'pico', 'pico/light-tasking': 'pico-tasking', 'uno/light': 'uno' })[`${target}/${profile}`] || null
+export const kitFor = (target, profile) => ({ 'pico/light': 'pico', 'pico/light-tasking': 'pico-tasking', 'uno/light': 'uno', 'esp32c3/light': 'esp32c3' })[`${target}/${profile}`] || null
 const dec = new TextDecoder()
 export const compileArgs = (b, flags, path) => [`--target=${b.triple}`, `-mcpu=${b.cpu}`, ...(b.features || []), '-c', '-emit-llvm', ...flags, '-nostdinc', '-I/app', '-I/lib', '-I/rts', path]
 /** Units an .ali file says are used: names of the files to compile for them. */
@@ -113,8 +119,10 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   // GNAT LLVM numbers the alias tags of a type anew in every unit. Compared across units they say that a store and a load of one object are unrelated, and the store is lost.
   const elf = (await blame(tool('ld.lld', ['--gc-sections', ...b.link, '--lto-O2', '-mllvm', '-enable-tbaa=false', '-mllvm', '-stack-size-section', `-plugin-opt=mcpu=${b.cpu}`, ...b.start, ...[...used].sort(), '--start-group', ...b.libs, '--end-group', '-o', '/main.elf'], Object.fromEntries([...objects].filter(([f]) => used.has(f))), ['/main.elf']))).files['/main.elf']
   times.link = performance.now() - t2; times.all = performance.now() - t0
-  const segs = segments(elf), image = flat(segs)
+  const segs = segments(elf), done = { elf, frames: stackFrames(elf), stack: b.stack ?? null, tasks: !!b.tasks, units: used.size, times, memory, problems }
+  if (board === 'esp32c3') { const image = (await load('esp')).exchange('image', null, elf).data; return { ...done, image, file: image, name: 'main.bin', flash: image.length, ram: segs.reduce((s, x) => s + x.memsz, 0) } }
+  const image = flat(segs)
   if (board === 'pico' && !checkBoot2(image)) throw new Error('boot2 checksum is wrong: the Pico would not start this image')
   const flash = segs.reduce((s, x) => s + x.data.length, 0), ram = segs.filter(x => board === 'pico' ? x.vaddr >= 0x20000000 : x.vaddr >= 0x800000).reduce((s, x) => s + x.memsz, 0)
-  return { elf, image, file: board === 'pico' ? uf2(image) : hex(image), name: board === 'pico' ? 'main.uf2' : 'main.hex', flash, ram, frames: stackFrames(elf), stack: b.stack ?? null, tasks: !!b.tasks, units: used.size, times, memory, problems }
+  return { ...done, image, file: board === 'pico' ? uf2(image) : hex(image), name: board === 'pico' ? 'main.uf2' : 'main.hex', flash, ram }
 }

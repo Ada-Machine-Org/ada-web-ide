@@ -1,0 +1,54 @@
+--- a/ada-machine-spikes/esp32c3_hal/src/esp32c3-uart0.adb
++++ b/ada-machine-spikes/esp32c3_hal/src/esp32c3-uart0.adb
+@@ -7,19 +7,22 @@
+ 
+    use Machine.UART;
+ 
+-   --  Simplified: assumes UART0's clock source is already running at
+-   --  APB clock (the ROM bootloader's own default for the console
+-   --  UART, §9's "native configuration, not part of the portable
+-   --  contract" -- same simplification as RP2040.UART0's Sys_Clock_Hz).
+-   Uart_Clk_Hz : constant := 80_000_000;
++   --  Modified for the Ada Machine IDE in December 2026: the boot ROM leaves the UART on the 40 MHz crystal
++   --  clock, not on an 80 MHz APB clock. For 115200 baud it sets the divider to 347 3/16, as this now does.
++   Uart_Clk_Hz : constant := 40_000_000;
+ 
+    procedure Enable (Cfg : Config := (others => <>)) is
+-      Clkdiv : constant Unsigned_32 :=
+-        Uart_Clk_Hz / Unsigned_32 (Cfg.Baud_Hz);
++      --  Bits 0 .. 11: whole part, bits 20 .. 23: sixteenths
++      Sixteenths : constant Unsigned_32 :=
++        Uart_Clk_Hz * 16 / Unsigned_32 (Cfg.Baud_Hz);
++      Clkdiv     : constant Unsigned_32 :=
++        Sixteenths / 16 or Shift_Left (Sixteenths mod 16, 20);
+    begin
+       UART_CLKDIV := Clkdiv;
+       UART_CONF0  := UART_CONF0_BIT_NUM_8 or UART_CONF0_STOP_BIT_1
+                      or UART_CONF0_RXFIFO_RST or UART_CONF0_TXFIFO_RST;
++      --  The FIFOs stay empty until these two bits are cleared again.
++      UART_CONF0  := UART_CONF0_BIT_NUM_8 or UART_CONF0_STOP_BIT_1;
+    end Enable;
+ 
+    function Is_Tx_Ready return Boolean is
+--- a/ada-machine-spikes/esp32c3_pac/src/esp32c3_pac-uart0.ads
++++ b/ada-machine-spikes/esp32c3_pac/src/esp32c3_pac-uart0.ads
+@@ -29,14 +29,15 @@
+    UART_CLKDIV : Unsigned_32
+      with Volatile, Async_Readers, Async_Writers, Address => Base + 16#14#;
+ 
+-   --  UART_STATUS_REG (0x1C) -- read-only, no side effect: RXFIFO_CNT
+-   --  [23:16], TXFIFO_CNT [7:0] (Is_Rx_Ready / Is_Tx_Ready, §6.2).
++   --  UART_STATUS_REG (0x1C) -- read-only, no side effect: TXFIFO_CNT
++   --  [23:16], RXFIFO_CNT [7:0] (Is_Tx_Ready / Is_Rx_Ready, §6.2).
++   --  Modified for the Ada Machine IDE in December 2026: the two were the other way round.
+    UART_STATUS : Unsigned_32
+      with Volatile, Async_Writers, Effective_Writes => False,
+           Address => Base + 16#1C#;
+-   UART_STATUS_TXFIFO_CNT_SHIFT : constant := 0;
++   UART_STATUS_TXFIFO_CNT_SHIFT : constant := 16;
+    UART_STATUS_TXFIFO_CNT_MASK  : constant := 16#FF#;
+-   UART_STATUS_RXFIFO_CNT_SHIFT : constant := 16;
++   UART_STATUS_RXFIFO_CNT_SHIFT : constant := 0;
+    UART_STATUS_RXFIFO_CNT_MASK  : constant := 16#FF#;
+    UART_TXFIFO_DEPTH            : constant := 128;
+ 

@@ -31,10 +31,12 @@ export const TARGETS = [
   },
   {
     id: 'esp32c3', name: 'ESP32-C3 DevKit', short: 'ESP32-C3', mcu: 'ESP32-C3', core: 'RV32IMC', hal: 'esp32c3_hal', root: 'ESP32C3',
-    flash: 4096 * 1024, ram: 400 * 1024, max: 'light-tasking', compiler: 'gnat_riscv64_elf 16.1.0', why: 'its only runtime is Jorvik on ESP-IDF', experimental: true,
+    flash: 4096 * 1024, ram: 256 * 1024, max: 'light-tasking', compiler: 'gnat_riscv64_elf 16.1.0', why: 'its only runtime with tasks is Jorvik on ESP-IDF', experimental: true,
     fixed: 'light-tasking',                      // the same tasking runtime under every profile
-    runtimes: { light: 'espidf_gnat_runtime 0.3.0', 'light-tasking': 'espidf_gnat_runtime 0.3.0' }, serial: 'USB',
-    link: { api: 'Web Serial', how: 'esptool', usb: '303a:1001', device: 'USB JTAG/serial debug unit', hint: 'Plug in the board through its USB port.' },
+    runtimes: { light: 'espidf_gnat_runtime 0.3.0', 'light-tasking': 'espidf_gnat_runtime 0.3.0' }, serial: 'UART0 (GPIO20 and GPIO21)',
+    // Without tasks a program needs no ESP-IDF: the boot ROM loads it into RAM, code and all, where it has 256 of the 400 KB (experiments/esp32c3).
+    bare: 'light-rv32im 16.1.0', image: { type: 'BIN', how: 'Saved $. Write it with: esptool --chip esp32c3 write-flash 0x0 $' },
+    link: { real: true, api: 'Web Serial', how: 'ROM loader', usb: '303a:1001', device: 'USB JTAG/serial debug unit', hint: 'Plug in the board through its USB port.' },
     sim: { flash: 168000, ram: 21000, perToken: 8, start: 25.3, phase: 0, steps: ['Connect to ROM loader', 'Erase', 'Write', 'Reset'] },
   },
 ]

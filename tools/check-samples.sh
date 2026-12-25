@@ -20,7 +20,7 @@ A
 cp "$am"/avrada_rts/gnat/s-gccbui.ad? "$tmp/cfg/" 2>/dev/null || printf 'package System.GCC_Builtins is\n   procedure Sei with Import, Convention => Intrinsic, External_Name => "__builtin_avr_sei";\nend System.GCC_Builtins;\n' > "$tmp/cfg/s-gccbui.ads"
 # GNAT 13 (Debian/Ubuntu) rejects some of the HALs' SPARK Global contracts that GNAT 15 accepts,
 # so the check runs on a copy with SPARK_Mode switched off. Ada legality is unaffected.
-mkdir "$tmp/am" "$tmp/projects"; cp -r "$am"/machine*/ "$am"/bme280 "$am"/rp2040_* "$am"/atmega328p_* "$am"/esp32c3_hal "$am"/esp32c3_pac "$tmp/am/"; cp -r "$here"/data/projects/* "$tmp/projects/"
+mkdir "$tmp/am" "$tmp/projects"; cp -r "$am"/machine*/ "$am"/bme280 "$am"/rp2040_* "$am"/atmega328p_* "$am"/esp32c3_hal "$am"/esp32c3_pac "$tmp/am/"; cp "$here"/data/crates/esp32c3_hal/* "$tmp/am/esp32c3_hal/src/"; cp -r "$here"/data/projects/* "$tmp/projects/"
 find "$tmp/am" "$tmp/projects" -name '*.ad[sb]' -exec perl -pi -e 's/SPARK_Mode(?!\s*(=>|\(|;))/SPARK_Mode => Off/ unless /^\s*--/' {} +
 inc=$(for d in "$tmp"/am/*/src; do printf ' -I%s' "$d"; done)
 fail=0
