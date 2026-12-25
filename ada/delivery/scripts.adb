@@ -36,7 +36,7 @@ package body Scripts is
       C   : constant String := "bin/" & Crate (P);
    begin
       Line (T, "#!/bin/sh");
-      Line (T, "# Written by the Ada Machine IDE. Changes are lost.");
+      Line (T, "# Written by the Ada Machine IDE. Once edited by hand it stays as it is.");
       Line (T, "# Builds this project outside the IDE; the CI templates call it too. Needs Linux or macOS, git, Alire 2.1"
                & (if Set (Pico) then " and python3." else "."));
       Line (T, "#   sh ada-machine.sh            build for every target: " & Ids (P));
@@ -130,6 +130,16 @@ package body Scripts is
      (if On_GitHub then "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
       else "https://github.com/actions/upload-artifact@c6a3b2bd78b3985e4b2f15397fec357f0fd808de # v3.2.2-node20");
 
+   --  CI files stand at the top of the repository, the project perhaps in a folder of it.
+   function Under (P : Project; Path : String) return String is
+     (if P.Str ("folder") = "" then Path else P.Str ("folder") & "/" & Path);
+   function Run (P : Project) return String is
+      Path : constant String := Under (P, "ada-machine.sh");
+   begin
+      return "sh " & (if (for all C of Path => C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '/' | '-') then Path
+                      else "'" & Path & "'") & " ";
+   end Run;
+
    function Label (P : Project; B : Boards) return String is
      (Fact (P, B, "name") & " (" & Profile (P) & (if Has_Image (P, B) then ")" else ", sources only, no image)"));
 
@@ -168,7 +178,7 @@ package body Scripts is
          Line (T, "        run: |");
          Install_Alire (T, "          ");
          Line (T, "          echo ""$HOME/alr/bin"" >> ""$GITHUB_PATH""");
-         Line (T, "      - run: sh ada-machine.sh " & Id);
+         Line (T, "      - run: " & Run (P) & Id);
       end Job;
 
       procedure Keep (Name, Condition : String) is
@@ -202,14 +212,14 @@ package body Scripts is
             if Has_Image (P, B) then
                Keep (Crate (P, B), "");
                Line (T, "          path: |");
-               Line (T, "            boards/" & Id (B) & "/bin/" & Image_Name (P, B));
-               Line (T, "            boards/" & Id (B) & "/bin/" & Crate (P) & ".elf");
+               Line (T, "            " & Under (P, "boards/") & Id (B) & "/bin/" & Image_Name (P, B));
+               Line (T, "            " & Under (P, "boards/") & Id (B) & "/bin/" & Crate (P) & ".elf");
             end if;
          end if;
       end loop;
       Job ("prove", "GNATprove", "60");
       Keep ("gnatprove", "always()");
-      Line (T, "          path: boards/*/obj/gnatprove/gnatprove.out");
+      Line (T, "          path: " & Under (P, "boards/*/obj/gnatprove/gnatprove.out"));
       return To_String (T);
    end Actions;
 
@@ -228,24 +238,24 @@ package body Scripts is
             Line (T);
             Line (T, "# " & Label (P, B));
             Line (T, Id (B) & ":");
-            Line (T, "  script: sh ada-machine.sh " & Id (B));
+            Line (T, "  script: " & Run (P) & Id (B));
             if Has_Image (P, B) then
                Line (T, "  artifacts:");
                Line (T, "    name: " & Crate (P, B));
                Line (T, "    paths:");
-               Line (T, "      - boards/" & Id (B) & "/bin/" & Image_Name (P, B));
-               Line (T, "      - boards/" & Id (B) & "/bin/" & Crate (P) & ".elf");
+               Line (T, "      - " & Under (P, "boards/") & Id (B) & "/bin/" & Image_Name (P, B));
+               Line (T, "      - " & Under (P, "boards/") & Id (B) & "/bin/" & Crate (P) & ".elf");
             end if;
          end if;
       end loop;
       Line (T);
       Line (T, "prove:");
-      Line (T, "  script: sh ada-machine.sh prove");
+      Line (T, "  script: " & Run (P) & "prove");
       Line (T, "  artifacts:");
       Line (T, "    name: gnatprove");
       Line (T, "    when: always");
       Line (T, "    paths:");
-      Line (T, "      - boards/*/obj/gnatprove/gnatprove.out");
+      Line (T, "      - " & Under (P, "boards/*/obj/gnatprove/gnatprove.out"));
       return To_String (T);
    end GitLab_CI;
 

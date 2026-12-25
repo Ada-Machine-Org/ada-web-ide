@@ -127,9 +127,9 @@ function first(app) {
     storage = { v: 1, root: '', ...storage }
     await once(async () => {
       job.stop(); if (app.storage.kind !== 'browser') throw new StoreProblem('other', `${p.name} is stored in ${where(app.storage)} already.`)
-      const s = new Storage(place, '', p.name), mine = app.canonicalProject(); await s.commit(mine, null, null, { message, begin: () => job.begin(`Storing ${p.name} in ${where(storage)}`) }); toast(`${p.name} is stored in ${where(storage)}.`)
+      const s = new Storage(place, '', p.name), mine = app.canonicalProject(), { ci } = await s.commit(mine, null, null, { message, begin: () => job.begin(`Storing ${p.name} in ${where(storage)}`) }); toast(`${p.name} is stored in ${where(storage)}.`)
       if (app.project !== p) return             // another project was opened meanwhile
-      app.storage = storage; adopt(app, storage, s); app.stored(mine.docs, app.settingsOf(mine)); if (storage.key) await folder.keep(storage.key, place.handle).catch(() => {})
+      p.ci = ci; delete p.folder; app.storage = storage; adopt(app, storage, s); app.stored(mine.docs, { ...app.settingsOf(mine), ci: { ...ci } }); if (storage.key) await folder.keep(storage.key, place.handle).catch(() => {})
     })
   }) }]); dlg.addEventListener('change', turn); turn()
 }
@@ -137,9 +137,9 @@ const VISIBLE = 'Commits carry the name and e-mail address of your account at th
 
 function commit(app, message = null, branchName = app.storage.branch) {
   const s = app.storage, by = new Map(), set = app.settingsChanged(); for (const c of app.changes()) { const n = docInfo(c.id).name; (by.get(n) || by.set(n, []).get(n)).push(c) }
-  const names = [...[...by.keys()].map(unitCase), ...set], [msg, field] = text('commit-msg', 'Message', message ?? `Update ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' and others' : ''}`), [branch, f2] = text('commit-branch', 'Branch', branchName), token = tokenField(() => s.host)
+  const names = [...[...by.keys()].map(unitCase), ...set.map(k => k === 'ci' ? 'CI' : k)], [msg, field] = text('commit-msg', 'Message', message ?? `Update ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' and others' : ''}`), [branch, f2] = text('commit-branch', 'Branch', branchName), token = tokenField(() => s.host)
   dialog(`Commit to ${s.name}`, () => [field, h('ul', [...by].map(([n, l]) => h('li', h('b', unitCase(n)), ' ', h('span.dim', l.every(x => x.state === 'new') ? 'new' : l.every(x => x.state === 'removed') ? 'removed' : [...new Map(l.flatMap(x => x.symbols).map(s => [s.name, s.state === 'changed' ? s.name : `${s.name} (${s.state})`])).values()].join(', ') || 'context'))),
-    set.length > 0 && h('li', h('b', 'Project settings'), ' ', h('span.dim', set.map(k => `${k}: ${[].concat(app.settingsOf()[k]).join(', ') || 'none'}`).join('; ')))), f2, h('p.dim.fine', 'A new name creates a branch, starting from this one.'), hasToken(s.host) ? h('details', h('summary', 'Use another access token'), h('div.stack', token.box)) : token.box, h('p.dim.fine', VISIBLE)],
+    set.length > 0 && h('li', h('b', 'Project settings'), ' ', h('span.dim', set.map(k => `${k === 'ci' ? 'CI' : k}: ${[].concat(k === 'ci' ? Object.keys(app.settingsOf().ci) : app.settingsOf()[k]).join(', ') || 'none'}`).join('; ')))), f2, h('p.dim.fine', 'A new name creates a branch, starting from this one.'), hasToken(s.host) ? h('details', h('summary', 'Use another access token'), h('div.stack', token.box)) : token.box, h('p.dim.fine', VISIBLE)],
     [{ label: 'Cancel' }, { label: 'Commit', primary: true, run: inside(async (fail, job) => {
       const m = msg.value.trim(), b = branch.value.trim(), bad = await branchProblem(b); if (!m) return fail('Say in a few words what changed.'); if (bad) return fail(bad)
       token.use(); if (!hasToken(s.host)) return fail(`To commit to ${s.host}, an access token is needed.`); await once(() => { job.stop(); return send(app, { message: m, branch: b }, job) })
@@ -149,11 +149,11 @@ function commit(app, message = null, branchName = app.storage.branch) {
 async function send(app, how = {}, job = null) {
   const p = app.project, s = await store(app)
   for (let turn = 0; turn < 3; turn++) {
-    const mine = app.canonicalProject(), settings = app.settingsOf(), what = app.changeText(), to = `${app.storage.kind === 'git' ? `committed to ${how.branch || app.storage.branch}` : 'saved'}.`
+    const mine = app.canonicalProject(), what = app.changeText(), to = `${app.storage.kind === 'git' ? `committed to ${how.branch || app.storage.branch}` : 'saved'}.`
     const r = await s.commit(mine, app.base, app.baseSettings, { ...how, begin: () => job?.begin(`Committing to ${where({ ...app.storage, branch: how.branch })}`) }); if (app.project !== p) return r.moved ? undefined : toast(`${p.name}: ${what || 'changes'} ${to}`)
     if (r.moved) job?.stop(); else {
       if (how.branch && how.branch !== app.storage.branch) { app.storage = { ...app.storage, branch: how.branch }; s.place.branch = how.branch; adopt(app, app.storage, s) }
-      app.stored(mine.docs, settings); return toast(r.files.length || what ? `${cap(what || 'changes')} ${to}` : 'The other version is the same as yours.')
+      p.ci = r.ci; app.stored(mine.docs, { ...app.settingsOf(mine), ci: { ...r.ci } }); return toast(r.files.length || what ? `${cap(what || 'changes')} ${to}` : 'The other version is the same as yours.')
     }
     if (!await take(app, r.moved, () => tell(once)(() => send(app, how)))) return
     if (!app.changeText()) return toast(`Everything you changed is in ${where(app.storage)} already.`)
@@ -170,7 +170,7 @@ async function take(app, theirs, then) {
 }
 function use(app, m, theirs) {
   const count = () => app.errors().length, before = count(), at = app.place(), P = app.project, had = new Set(app.changes().map(c => c.id))
-  P.targets = m.project.targets; P.profile = app.wanted = clampProfile(m.project.profile, P.targets); if (!P.targets.includes(app.board)) app.board = P.targets[0]
+  P.targets = m.project.targets; P.ci = m.project.ci || {}; P.profile = app.wanted = clampProfile(m.project.profile, P.targets); if (!P.targets.includes(app.board)) app.board = P.targets[0]
   app.replaceDocs(m.project.docs, m.project.crates); app.undoStack = []; app.redoStack = []      // Undo would take back the work of others.
   app.base = { ...theirs.base }; app.baseSettings = theirs.settings; app.stale = true
   const b = docInfo(at.doc.startsWith('crate:') ? 'x#spec' : at.doc).board, there = P.docs[at.doc] !== undefined && (!b || P.targets.includes(b)); app.open(there ? at.doc : app.mainDoc() || Object.keys(P.docs)[0], there ? at.tok : null, { history: false, focus: false, length: false }); app.emit('project'); app.save()

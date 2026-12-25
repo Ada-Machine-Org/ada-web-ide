@@ -5,6 +5,8 @@ with Storage.Strings; use Storage.Strings;
 package body Storage.Layout is
 
    Manifest : constant String := "alire.toml";
+   Script   : constant String := "ada-machine.sh";          --  see ada/delivery: every project made here has it
+   Ignored  : constant String := ".gitignore";
 
    function Is_Ada (Path : String) return Boolean is (Ends (Lower (Path), ".ads") or else Ends (Lower (Path), ".adb"));
 
@@ -364,6 +366,23 @@ package body Storage.Layout is
       function Place (Name : String) return String is
         (if Starts (Name, "/") then Name (Name'First + 1 .. Name'Last) else Join (Root, Name));
 
+      --  A crate that was not made here gets none of the derived files with its first change, only once a CI file is added.
+      function Made_Here return Boolean is
+      begin
+         if Args.Get ("base").Is_Null or else Base.Is_Empty or else Stored.Contains (Place (Script))
+           or else (Stored.Contains (Place (Manifest)) and then Stored (Place (Manifest)) = Text_Of (Was, Manifest))
+         then
+            return True;
+         end if;
+         for I in 1 .. (if Derived.Is_Null then 0 else Derived.Length) loop
+            if Starts (Derived.Name (I), "/") and then not Stored.Contains (Place (Derived.Name (I))) then
+               return True;
+            end if;
+         end loop;
+         return False;
+      end Made_Here;
+      Complete : constant Boolean := Made_Here;
+
    begin
       for C in Now.Iterate loop
          declare
@@ -408,7 +427,11 @@ package body Storage.Layout is
             Text : constant String := Text_Of (Derived, Name);
          begin
             if not Stored.Contains (Path) then
-               Create (Path, Text, "");
+               if Name = Ignored and then Exists.Contains (Path) then
+                  null;                                     --  the repository came with one
+               elsif Complete or else Name = Manifest or else Starts (Name, "/") then
+                  Create (Path, Text, "");
+               end if;
             elsif Stored (Path) = Text then
                null;
             elsif Always (Derived, Name) or else (Text_Of (Was, Name) /= "" and then Stored (Path) = Text_Of (Was, Name)) then

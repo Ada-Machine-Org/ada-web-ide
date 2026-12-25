@@ -25,7 +25,7 @@ package body Manifests is
 
    procedure Head (T : in out Text; Name, About : String) is
    begin
-      Line (T, "# Written by the Ada Machine IDE. Changes are lost: it follows from targets, runtime and crates.");
+      Line (T, "# Written by the Ada Machine IDE from targets, runtime and crates. Once edited by hand it stays as it is.");
       Line (T, "name = """ & Name & """");
       Line (T, "version = ""0.1.0-dev""");
       Line (T, "description = """ & Description (About) & """");
@@ -125,7 +125,7 @@ package body Manifests is
          end if;
       end Other;
    begin
-      Line (T, "--  Written by the Ada Machine IDE. Changes are lost.");
+      Line (T, "--  Written by the Ada Machine IDE. Once edited by hand it stays as it is.");
       Line (T, "--  What all targets share. It builds nothing itself, because the packages need a Board:");
       Line (T, "--  build the crates in boards/, or call ada-machine.sh.");
       For_Own (P, Own'Access);
@@ -261,7 +261,7 @@ package body Manifests is
          end if;
       end Only_Here;
    begin
-      Line (T, "--  Written by the Ada Machine IDE. Changes are lost.");
+      Line (T, "--  Written by the Ada Machine IDE. Once edited by hand it stays as it is.");
       if B = ESP32C3 then
          Line (T, "--  Ada Machine cannot link programs for the ESP32-C3 yet. The compiler of your computer stands in for the");
          Line (T, "--  board's: it checks all sources against the same crates, but there is no image and no board's runtime.");

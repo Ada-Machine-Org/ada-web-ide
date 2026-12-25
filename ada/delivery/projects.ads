@@ -16,7 +16,7 @@ package Projects is
    type Board_Set is array (Boards) of Boolean;
 
    --  The page passes: name, profile, docs (their ids), crates (name, version, only),
-   --  targets (id, name, hal, compiler, runtime), ci (path => text)
+   --  targets (id, name, hal, compiler, runtime), ci (path => text), folder (within its repository, "" for the top)
    subtype Project is JSON.Value;
 
    function Title (P : Project) return String is (P.Str ("name"));

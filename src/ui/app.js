@@ -59,7 +59,7 @@ export class App {
     this.emit('project')
     this.open(this.mainDoc() || Object.keys(project.docs)[0], null, { focus: false }); this.save()
   }
-  settingsOf(p = this.project) { return { targets: [...p.targets], runtime: p.profile, crates: [...p.crates], CI: Object.keys(p.ci || {}) } }
+  settingsOf(p = this.project) { return { targets: [...p.targets], runtime: p.profile, crates: [...p.crates], ci: { ...p.ci } } }
   /** The repository or folder now holds what is on screen. */
   stored(docs = this.canonicalProject().docs, settings = this.settingsOf()) { this.base = docs; this.baseSettings = settings; this.save(); this.emit('project') }
   /** Boards this version no longer knows leave a stored draft without taking it along. */
@@ -128,9 +128,9 @@ export class App {
   }
 
   /** Which of targets, runtime, crates and CI files differ from what is stored. */
-  settingsChanged() { const a = this.baseSettings, b = this.settingsOf(); return a ? Object.keys(b).filter(k => String([].concat(a[k]).sort()) !== String([].concat(b[k]).sort())) : [] }
+  settingsChanged() { const a = this.baseSettings, b = this.settingsOf(); const same = v => JSON.stringify(Array.isArray(v) ? [...v].sort() : v && typeof v === 'object' ? Object.entries(v).sort() : v ?? {}); return a ? Object.keys(b).filter(k => same(a[k]) !== same(b[k])) : [] }
   /** For people: "2 packages and the targets". */
-  changeText() { const n = new Set(this.changes().map(c => docInfo(c.id).name)).size, s = this.settingsChanged(); return [n && plural(n, 'package'), s.length && s.join(', ')].filter(Boolean).join(' and ') }
+  changeText() { const n = new Set(this.changes().map(c => docInfo(c.id).name)).size, s = this.settingsChanged(); return [n && plural(n, 'package'), s.length && s.map(k => k === 'ci' ? 'CI' : k).join(', ')].filter(Boolean).join(' and ') }
 
   // ---- analysis ---------------------------------------------------------
   analysis() {
