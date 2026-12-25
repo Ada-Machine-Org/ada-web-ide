@@ -4,20 +4,23 @@
 import { lex } from '../ada/syntax.js'
 import { format } from '../ada/format.js'
 import { docInfo, fileName } from './project.js'
+import { loaded } from './alire.js'
 
-/** -> { app: { file: text }, main, docs: { file: document } }; the text is the stored one, not the one on screen. */
-export function program(project, tid) {
+/** -> { app: { file: text }, main, docs: { file: document }, crates, absent }; the text is the stored one, not the one on screen. library: for crates from Alire; absent: those known by name only. */
+export function program(project, tid, library = { crates: [] }) {
   const app = {}, docs = {}; let main = null
   for (const [id, text] of Object.entries(project.docs)) {
     const i = docInfo(id); if (i.board && i.board !== tid) continue
     const f = fileName(i.name, i.part); app[f] = format(text); docs[f] = id
     if (i.part === 'body' && (i.name === 'main' || (!main && i.name === project.name.toLowerCase()))) main = f.slice(0, -4)
   }
-  return { app, main, docs }
+  const crates = loaded(project, library), absent = project.crates.filter(n => ![...crates, ...library.crates].some(c => c.name === n))
+  return { app, main, docs, crates, absent }
 }
 /** A message of the compiler -> a problem of the IDE; null for a warning about something outside the project. */
 export function place(prog, m, tid) {
-  const p = { severity: m.severity, msg: m.msg, code: 'compiler', targets: [tid] }
+  const gone = prog.absent?.length && /^file "\S+" not found$/.test(m.msg), p = { severity: m.severity, msg: gone ? `${m.msg}. The sources of ${prog.absent.join(', ')} are not here` : m.msg, code: 'compiler', targets: [tid] }
+  if (m.crate) return m.severity === 'error' ? { ...p, msg: `crate ${m.crate}: ${m.msg}`, code: 'crate-source', crate: m.crate, ...usedAt(prog, m.crate) } : null
   if (!prog.docs[m.file]) return m.severity === 'error' ? { ...p, msg: `${m.file}:${m.line}: ${m.msg}`, doc: prog.docs[prog.main + '.adb'], tok: 0 } : null
   const text = prog.app[m.file], lines = text.split('\n'), line = lines[m.line - 1] || ''
   // With -gnatW8 GNAT counts characters; JavaScript counts those beyond U+FFFF twice.
@@ -30,6 +33,12 @@ export const tasking = prog => Object.values(prog.app).some(text => {
   const w = lex(text).toks.map(t => t.s.toLowerCase())
   return w.some((x, i) => ['task', 'protected', 'delay', 'entry', 'select'].includes(x) || (w[i + 1] === '.' && ({ ada: ['real_time', 'interrupts', 'synchronous_task_control', 'execution_time', 'task_identification'], machine: ['tasking'] })[x]?.includes(w[i + 2])))
 })
+/** Where the project names a unit of this crate, or of one that needs it. */
+function usedAt(prog, crate) {
+  const files = prog.crates.filter(c => c.name === crate || c.requires.includes(crate)).flatMap(c => Object.keys(c.specs))
+  for (const [f, text] of Object.entries(prog.app)) { const T = lex(text).toks; for (let i = 0; i < T.length; i++) if (T[i].v === 'with') { let n = '', k = i + 1; while (T[k] && !/^[;,]$/.test(T[k].v)) n += T[k++].v; if (files.includes(fileName(n, 'spec'))) return { doc: prog.docs[f], tok: i + 1 } } }
+  return { doc: prog.docs[prog.main + '.adb'], tok: 0 }
+}
 /** The same finding for several targets is one problem. */
 export function merge(list, p) {
   const same = list.find(x => x.doc === p.doc && x.tok === p.tok && x.msg === p.msg && x.severity === p.severity)

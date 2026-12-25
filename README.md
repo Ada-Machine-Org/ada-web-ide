@@ -56,6 +56,7 @@ Open Blink, choose the target ESP32-C3, press Upload and then Connect ESP32-C3. 
 node tools/build-data.mjs <ada-machine checkout>      # package specs and samples
 tools/check-samples.sh <ada-machine checkout>         # samples against a native GNAT
 tools/vendor-codemirror.sh                            # editor bundle
+node tools/build-catalogue.mjs <alire-index checkout> <ada-machine-index checkout>      # what "Add crate" searches in, and the commits it reads manifests at
 ```
 
 ## Change the Ada modules
@@ -76,7 +77,7 @@ npm test
 
 ## Privacy
 
-Your source is compiled in the browser and stays there until you store the project elsewhere. GitHub or GitLab are contacted only when you open or commit something there. They then see your IP address, and commits show your name and e-mail address. Access tokens are kept in memory until the page is closed. The site is hosted on GitHub Pages: GitHub [logs the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection), under [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+Your source is compiled in the browser and stays there until you store the project elsewhere. GitHub or GitLab are contacted only when you open or commit something there. They then see your IP address, and commits show your name and e-mail address. Access tokens are kept in memory until the page is closed. Searching for crates asks nobody. When you add a crate from Alire, its manifest and sources are loaded from raw.githubusercontent.com and api.github.com: GitHub then sees your IP address and which crate it is. The sources are kept in this browser. The site is hosted on GitHub Pages: GitHub [logs the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection), under [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Licences
 

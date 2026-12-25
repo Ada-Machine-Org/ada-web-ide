@@ -3,6 +3,8 @@
 import { h, $, fill, icon, kb, plural, keyLabel, keepFocus } from './dom.js'
 import { docId, docInfo } from '../platform/project.js'
 import { target, presetCrates, PROFILES } from '../platform/targets.js'
+import { planned } from '../platform/alire.js'
+import { crateNote } from './crates.js'
 import { signature } from '../ada/model.js'
 import { label, mainNames } from '../ada/refactor.js'
 import { unitCase, docInfoSafe } from './app.js'
@@ -81,9 +83,9 @@ export class Tree {
   }
 }
 export function crates(el, app, act) {
-  const an = app.analysis(), preset = new Set(presetCrates(app.project.targets, app.project.profile)), list = [...app.project.crates, ...preset].filter((x, i, a) => a.indexOf(x) === i)
+  const an = app.analysis(), preset = new Set(presetCrates(app.project.targets, app.project.profile)), list = [...app.project.crates, ...planned(app.project).map(r => r.name), ...preset].filter((x, i, a) => a.indexOf(x) === i)
   keepFocus(el, () => fill(el, list.map(n => { const c = app.library.crates.find(x => x.name === n), used = c && [...an.units.values()].some(u => u.withs.some(w => Object.keys(c.specs).some(f => f.replace(/\.ads$/, '').replace(/-/g, '.') === w.name.toLowerCase())))
-    return h('div.crate', h('button.link', { onclick: e => act.crate(e.currentTarget, n, c, preset.has(n)), title: c?.description || '' }, n), h('span.dim', preset.has(n) ? (used ? 'preset' : 'preset, unused') : used || !c ? '' : 'unused')) })))
+    return h('div.crate', h('button.link', { onclick: e => act.crate(e.currentTarget, n, c, preset.has(n)), title: c?.description || '' }, n), (x => x && h(x.bad ? 'span.bad' : 'span.dim', x.text))(crateNote(app, n)) || h('span.dim', preset.has(n) ? (used ? 'preset' : 'preset, unused') : used || !c ? '' : 'unused')) })))
 }
 
 // ---- header and status --------------------------------------------------------

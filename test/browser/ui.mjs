@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { lex } from '../../src/ada/syntax.js'
 import { FakeGitHub, FakeGitLab, Repo } from '../fake-hosts.mjs'
+import { answer, catalogue } from '../fake-github.mjs'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const shots = process.argv[2], [part, parts] = (process.env.PART || '1/1').split('/').map(Number), PORT = (+process.env.PORT || 8138) + part, root = fileURLToPath(new URL('../..', import.meta.url))
 const server = spawn('node', ['tools/serve.mjs', PORT], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => server.stdout.once('data', r))
@@ -64,6 +65,13 @@ const disk = (p, name, path, text) => p.evaluate(async ([name, path, text]) => {
   let d = await (await navigator.storage.getDirectory()).getDirectoryHandle(name, { create: true }); const parts = path.split('/'), f = parts.pop(); for (const x of parts) d = await d.getDirectoryHandle(x, { create: true })
   if (text === undefined) return (await (await d.getFileHandle(f)).getFile()).text(); const w = await (await d.getFileHandle(f, { create: true })).createWritable(); await w.write(text); await w.close()
 }, [name, path, text])
+/** Puts a pretended GitHub and a small index in the place of the real ones. -> { asked: [address], down } */
+async function fakeGitHub(p) {
+  const g = { asked: [], down: false }
+  await p.route('**/data/crates.json', r => r.fulfill({ json: catalogue }))
+  await p.route(/^https:/, r => { const u = r.request().url(); g.asked.push(u); if (g.down) return r.abort(); const a = answer(u); return r.fulfill({ status: a.status, body: a.body, headers: { 'access-control-allow-origin': '*' } }) }); return g
+}
+const adding = (p, name, how = 'Add') => p.getByRole('button', { name: `${how} ${name}`, exact: true })
 const scenes = [
   ['ESP32-C3: a program without tasks is compiled, saved and uploaded', {}, async (t, p) => {
     await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['esp32c3']; a.load(P, { kind: 'browser' }) }); await fakeEsp(p); await t.clean(); await t.key('Control+u'); await t.wait(60); await t.built(); const body = () => p.locator('#panel-body').innerText()
@@ -224,8 +232,29 @@ const scenes = [
     await p.addInitScript(() => { const k = 'ada-web-ide/1', s = JSON.parse(localStorage.getItem(k)); if (s) { s.storage = { kind: 'git', repo: 'https://github.com/example/climate-station', branch: 'main' }; localStorage.setItem(k, JSON.stringify(s)) } }); await t.cursor('climate.alarm#spec', '28.0', 0, 4); await p.keyboard.type('30.0'); await t.wait(700); await p.reload(); await p.waitForFunction(() => window.adaIde); assert.match(await p.locator('#st-storage').innerText(), /Not stored yet/); assert.match(await t.text(), /30\.0/)
   }],
   ['crates from Alire', {}, async (t, p) => {
-    await p.click('#add-crate'); assert.match(await p.locator('dialog').innerText(), /Not for Uno: Cortex-M only/); await t.shot('crates'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.key('Escape'); await t.wait(100); assert.match(await p.locator('#crates').innerText(), /littlefs/)
-    await p.click('#project'); await p.locator('text=Derived files').click(); await p.waitForSelector('dialog .file .pre'); assert.match(await p.locator('dialog').innerText(), /littlefs = "=1\.0\.0"/)
+    const g = await fakeGitHub(p); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico', 'uno']; a.load(P, { kind: 'browser' }) }); await p.click('#add-crate'); await adding(p, 'littlefs').waitFor(); assert.match(await p.locator('dialog').innerText(), /Not for Uno: Cortex-M only/); assert.match(await p.locator('dialog').innerText(), /GitHub then sees your IP address/)
+    await p.locator('#crate-q').fill('with'); await adding(p, 'with_c').waitFor(); assert.deepEqual(g.asked, [], 'searching asks nobody'); await p.locator('#crate-q').fill('littl'); await adding(p, 'littlefs').click(); await adding(p, 'littlefs', 'Added').waitFor(); await t.shot('crates'); assert.ok(g.asked.every(u => /^https:\/\/(raw\.githubusercontent|api\.github)\.com\//.test(u)) && g.asked.length); await t.key('Escape')
+    await t.wait(100); assert.match(await p.locator('#crates').innerText(), /littlefs[^]*bits\s+for littlefs/)
+    const main = await t.app(() => adaIde.app.mainDoc()); await t.cursor(main, 'with Board;'); await p.keyboard.type('with Littlefs;'); await t.key('Enter'); await t.wait(200); await t.cursor(main, 'Board.Setup;', 12); await t.key('Enter'); await p.keyboard.type('Littlefs.'); await p.waitForSelector('.cm-tooltip-autocomplete'); assert.match(await p.locator('.cm-tooltip-autocomplete').innerText(), /Blocks/); await t.shot('crate-complete')
+    await t.key('Escape'); for (let i = 0; i < 9; i++) await t.key('Backspace'); await p.keyboard.type('pragma Assert (Littlefs.Blocks (513) = 2);'); await t.wait(300); await t.clean()
+    await t.cursor(main, 'Blocks', 2); await t.key('F12'); await t.wait(200); assert.match(await t.doc(), /^crate:littlefs/); assert.match(await t.text(), /Counts the blocks/); await t.shot('crate-spec')
+    await t.app(d => adaIde.app.open(d), main); await t.key('Control+r'); await t.built(); assert.deepEqual(await t.app(() => [...adaIde.app.builds.values()].map(b => b.state)), ['done', 'done'], await p.locator('#panel-body').innerText()); await t.shot('crate-built')
+    await p.click('#project'); await p.locator('text=Derived files').click(); await p.waitForSelector('dialog .file .pre'); await p.locator('summary', { hasText: 'Crates from Alire' }).click(); const files = await p.locator('dialog').innerText(); assert.match(files, /littlefs = "=1\.0\.0"/); assert.match(files, /bits 1\.2\.0\s+https:\/\/github\.com\/made-up\/bits/); await p.locator('summary', { hasText: 'Crates from Alire' }).scrollIntoViewIfNeeded(); await t.shot('crate-plan'); await t.key('Escape')
+    g.down = true; const n = g.asked.length; await p.reload(); await p.waitForFunction(() => window.adaIde); await p.waitForFunction(() => adaIde.app.library.crates.filter(c => c.index).length === 2); await t.wait(200); assert.equal(g.asked.length, n, 'kept in this browser'); assert.doesNotMatch(await p.locator('#crates').innerText(), /no sources/); await t.clean()
+    await p.locator('#crates button', { hasText: 'littlefs' }).click(); assert.match(await p.locator('.menu').innerText(), /Version 1\.0\.0, MIT/); await t.shot('crate-menu'); await p.locator('.menu >> text=Remove crate').click(); await t.wait(200); assert.doesNotMatch(await p.locator('#crates').innerText(), /littlefs|bits/); await t.app(() => adaIde.app.undoProject()); await t.wait(200); assert.match(await p.locator('#crates').innerText(), /littlefs[^]*bits/); await t.clean()
+  }],
+  ['crates that cannot be used say why', { quiet: /ERR_FAILED/ }, async (t, p) => {
+    const g = await fakeGitHub(p); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await p.click('#add-crate'); g.down = true
+    await p.locator('#crate-q').fill('with_c'); await adding(p, 'with_c').click(); await p.locator('text=GitHub cannot be reached').waitFor(); g.down = false; await p.locator('.card button', { hasText: 'Try again' }).or(adding(p, 'with_c')).first().click(); await p.locator('text=parts in C or assembler').waitFor(); await t.shot('crate-refused')
+    await p.getByRole('button', { name: 'Add with_c by name only' }).focus(); await t.key('Enter'); await t.wait(100); assert.match(await t.toast(), /by name only/); await p.locator('#crate-q').fill('old'); await adding(p, 'old_friend').click(); await adding(p, 'old_friend', 'Added').waitFor(); await p.locator('#crate-q').fill('littlefs'); await adding(p, 'littlefs').click(); await p.locator('.card .bad', { hasText: 'bits' }).waitFor(); await t.shot('crate-conflict')
+    await p.locator('#crate-q').fill('streamer'); await adding(p, 'streamer').click(); await adding(p, 'streamer', 'Added').waitFor(); await t.key('Escape'); await t.wait(100); assert.match(await p.locator('#crates').innerText(), /with_c\s+no sources/)
+    const main = await t.app(() => adaIde.app.mainDoc()); await t.cursor(main, 'with Board;'); await p.keyboard.type('with Streamer;'); await t.key('Enter'); await t.wait(200); await t.clean(); await t.key('Control+r'); await t.built(); await t.wait(200); assert.match(await p.locator('#crates').innerText(), /streamer\s+fails on Pico/)
+    await p.locator('#panel button', { hasText: 'Show' }).first().click(); await t.wait(200); assert.match(await p.locator('#panel-body').innerText(), /crate streamer: the runtime of this board has no Ada\.Streams/i); await t.shot('crate-fails')
+  }],
+  ['sources that are gone from the browser are loaded again after a click', {}, async (t, p) => {
+    const g = await fakeGitHub(p); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await p.click('#add-crate'); await p.locator('#crate-q').fill('bits'); await adding(p, 'bits').click(); await adding(p, 'bits', 'Added').waitFor(); await t.wait(600); const n = g.asked.length
+    await p.goto(`http://localhost:${PORT}/data/library.json`); await p.evaluate(() => new Promise((ok, no) => { const r = indexedDB.deleteDatabase('ada-web-ide-crates'); r.onsuccess = ok; r.onerror = r.onblocked = no })); await p.goto(`http://localhost:${PORT}/`); await p.waitForFunction(() => window.adaIde); await t.wait(400); assert.match(await p.locator('#crates').innerText(), /bits\s+no sources/); assert.equal(g.asked.length, n)
+    await t.key('Control+r'); assert.match(await t.toast(), /not in this browser.*IP address/s); await t.shot('crate-missing'); await p.locator('#toast button', { hasText: 'Load from GitHub' }).click(); await t.built(); assert.ok(g.asked.length > n); assert.deepEqual(await t.app(() => [...adaIde.app.builds.values()].map(b => b.state)), ['done'])
   }],
   ['ligatures: symbols are joined, text and widths stay', {}, async (t, p) => {
     await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; P.docs['main#body'] = '--  a <= b => c, T ≤ 5 → Größe ≠ Ω·µ ─ Ж\nwith Board;\nprocedure Main is\n   type A is array (1 .. 3) of Integer;\n   X : A := (1 => 2 ** 2, others => 0);\nbegin\n   Board.Setup;\n   if X (1) <= 2 and then X (2) /= 0 then\n      X (3) := 1;\n   end if;\nend Main;\n'; a.load(P, { kind: 'browser' }) }); await t.wait(300); await p.evaluate(() => document.fonts.ready); await t.wait(200)
@@ -367,7 +396,7 @@ const scenes = [
     await p.click('#runtime'); await p.click('#runtime'); assert.equal(await p.locator('.pop').count(), 0); await p.click('#more'); await p.click('#more'); assert.equal(await p.locator('.menu').count(), 0)
     await p.locator('#tree [data-key="p:climate"]').focus(); await t.key('F2'); await p.locator('#ask').waitFor(); await t.key('Escape'); await t.wait(80); assert.equal(await active(), 'p:climate')
     await t.key('F6'); assert.match(await t.toast(), /not available for Climate/); await t.key('ArrowRight'); await t.wait(80); await p.locator('#tree .row', { hasText: 'Measure' }).first().focus(); await t.key('Shift+F12'); await t.wait(150); assert.match(await p.locator('#panel-body').innerText(), /Measure/)
-    await p.click('#add-crate'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').focus(); await t.key('Enter'); await t.wait(80); assert.notEqual(await p.evaluate(() => document.activeElement.tagName), 'BODY')
+    await fakeGitHub(p); await p.click('#add-crate'); await adding(p, 'littlefs').focus(); await t.key('Enter'); await t.wait(80); assert.notEqual(await p.evaluate(() => document.activeElement.tagName), 'BODY')
   }],
   ['the package list as a drawer', { viewport: { width: 700, height: 900 } }, async (t, p) => {
     await t.key('Alt+1'); await t.wait(250); assert.ok(await p.evaluate(() => !!document.activeElement.closest('#tree'))); assert.equal(await p.getAttribute('#nav-toggle', 'aria-expanded'), 'true'); await t.key('Escape'); assert.equal(await p.getAttribute('#nav-toggle', 'aria-expanded'), 'false')
@@ -472,7 +501,7 @@ const scenes = [
   ['events in Board, derived files, messages above dialogs', {}, async (t, p) => {
     await t.app(() => { adaIde.app.load(adaIde.app.sample('spike1_pico'), { kind: 'browser' }); adaIde.app.project.profile = 'embedded'; adaIde.app.refresh() }); await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await p.locator('dialog button.primary').click(); await p.waitForSelector('#log tbody tr', { timeout: 8000 }); await p.locator('#log td button').first().click(); await t.wait(150); assert.match(await t.doc(), /^board@pico/)
     await p.click('#project'); await p.locator('text=Derived files').click(); await p.waitForSelector('dialog .file .pre'); assert.ok(await p.evaluate(() => [...document.querySelectorAll('dialog .pre')].every(e => e.clientHeight >= Math.min(200, e.scrollHeight)))); await t.shot('derived'); await t.key('Escape')
-    await p.click('#add-crate'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.wait(100); assert.ok(await p.evaluate(() => document.getElementById('toast').matches(':popover-open')), 'in the top layer'); await t.shot('toast')
+    await fakeGitHub(p); await p.click('#add-crate'); await adding(p, 'littlefs').click(); await adding(p, 'littlefs', 'Added').waitFor(); assert.ok(await p.evaluate(() => document.getElementById('toast').matches(':popover-open')), 'in the top layer'); await t.shot('toast')
   }],
   ['costs of subprograms on hover, by keyboard and as a list', {}, async (t, p) => {
     const shown = async (doc, needle, off) => { await t.cursor(doc, needle, off); await t.key('Control+i'); await p.waitForSelector('.about-name'); const s = await p.locator('.about-name').innerText(); return s }, close = async () => { await t.key('Escape'); assert.equal(await p.locator('.about-name').count(), 0); assert.ok(await p.evaluate(() => adaIde.app.editor.view.hasFocus)) }

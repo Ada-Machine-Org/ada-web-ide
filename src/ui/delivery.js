@@ -5,6 +5,7 @@ import { dialog, toast } from './overlays.js'
 import { cards, picked } from './dialogs.js'
 import { ciFile, derive, hosters, sourceFiles, zip } from '../platform/delivery.js'
 import { target } from '../platform/targets.js'
+import { planText } from './crates.js'
 
 const save = (name, data) => { const a = h('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000) }
 const copy = async (path, text) => { try { await navigator.clipboard.writeText(text); toast(`${path} copied.`) } catch { toast('The browser did not allow copying. Select the text and press Ctrl+C, or download the file.', 'error') } }
@@ -29,7 +30,8 @@ export function derived(app) {
   ready.catch(e => fill(list, h('p.bad', { role: 'alert' }, lost(e))))
   dialog('Derived files', () => [
     h('p', 'You work on packages. These files follow from them and from targets, runtime and crates, so that Alire and CI can build the project too: ', h('code', 'sh ada-machine.sh'), '.'),
-    h('p.dim.fine', `One shared crate, plus one for each target, because Alire cannot make a dependency depend on the board.${bare.length ? ` For the ${bare.join(', ')} they only check the sources: there is no image.` : ''}`), list],
+    h('p.dim.fine', `One shared crate, plus one for each target, because Alire cannot make a dependency depend on the board.${bare.length ? ` For the ${bare.join(', ')} they only check the sources: there is no image.` : ''}`), list,
+    p.lock && planText(app) && h('details.file', h('summary', h('b', 'Crates from Alire')), h('div.pre', { tabindex: 0 }, planText(app)), h('p.dim.fine', 'These versions stay until you add or remove crates. Each file was checked against the checksum in GitHub’s list of files. Not checked: the crates’ manifests, that the list belongs to the commit, and the checksum of an archive that the index names.'))],
   [{ label: 'Add CI template…', run: () => { setTimeout(() => addCI(app)) } }, { label: 'Download project as .zip', primary: true, run: async fail => { try { const files = await ready, name = p.name.toLowerCase(); save(`${name}.zip`, await zip(name, { ...sources, ...files })) } catch (e) { return fail(lost(e)) } return false } }], { wide: true })
 }
 

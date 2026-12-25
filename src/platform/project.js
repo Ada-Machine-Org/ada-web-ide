@@ -4,6 +4,7 @@
 // File names, project files and manifests are derived, never edited.
 import { declare, World, PREDEFINED } from '../ada/model.js'
 import { unitOfFile } from './names.js'
+import { loaded } from './alire.js'
 import { TARGETS, INDEX, target, rank, effective, presetCrates } from './targets.js'
 
 const cache = new Map()
@@ -35,7 +36,7 @@ export function importProject(p) {
 const guarded = (f, u) => { try { return f() } catch (e) { if (!u.tree.errors.length) console.warn(`Analysis of ${u.doc} failed`, e); return null } }
 
 export function analyse(project, library) {
-  const wanted = new Set([...presetCrates(project.targets, project.profile), ...project.crates])
+  const wanted = new Set([...presetCrates(project.targets, project.profile), ...project.crates, ...loaded(project, library).map(c => c.name)])
   const crateUnits = library.crates.map(c => ({ c, units: Object.entries(c.specs).map(([file, src]) => unitOf(src, { crate: c.name, file, part: 'spec', origin: 'crate' })) }))
   const units = new Map()
   for (const [id, src] of Object.entries(project.docs)) units.set(id, unitOf(src, { doc: id, ...docInfo(id), board: docInfo(id).board, origin: 'project' }))
@@ -65,7 +66,7 @@ export function analyse(project, library) {
   const available = new Set(library.crates.map(c => c.name))
   for (const tid of project.targets) {
     const t = target(tid), prof = effective(t, project.profile)
-    const inWorld = c => wanted.has(c.name) && (!/_hal$/.test(c.name) || c.name === t.hal) && !(c.name === 'machine_tasking' && rank(prof) < 1)
+    const inWorld = c => wanted.has(c.name) && (!/_hal$/.test(c.name) || c.index || c.name === t.hal) && !(c.name === 'machine_tasking' && rank(prof) < 1)
     const list = [...units.values()].filter(u => !u.board || u.board === tid)
     const w = new World([...list, ...crateUnits.filter(x => inWorld(x.c)).flatMap(x => x.units)], t)
     w.opaqueUnits = new Set(project.crates.filter(c => !available.has(c)).map(c => c.replace(/_/g, '.')).concat(project.crates))

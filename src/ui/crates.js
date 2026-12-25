@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Adding crates from Alire: the dialog, and bringing their sources into the project.
+import { h, keepFocus, plural } from './dom.js'
+import { dialog, toast } from './overlays.js'
+import { INDEX, target } from '../platform/targets.js'
+import { Alire, AlireError, planned, loaded } from '../platform/alire.js'
+
+let service = null, busy = null                  // the crate being loaded, one at a time
+const alire = app => service ||= new Alire({
+  catalogue: async () => { const r = await fetch(new URL('../../data/crates.json', import.meta.url)); if (!r.ok) throw new Error('The list of crates could not be loaded. Check the connection and try again.'); return r.json() },
+  own: Object.fromEntries(app.library.crates.filter(c => !c.index).map(c => [c.name, '0.1.0-dev'])),
+})
+const reserved = app => Object.fromEntries(app.library.crates.filter(c => !c.index).flatMap(c => Object.keys(c.specs).map(f => [f, c.name])))
+const say = e => { if (!(e instanceof AlireError)) console.warn(e); return e.message }
+export const GITHUB = 'GitHub then sees your IP address and which crates you load.'
+
+/** Crates of the project whose sources are not here. */
+export const missing = app => { const here = loaded(app.project, app.library).map(c => c.name), need = [...new Set([...app.project.crates, ...planned(app.project).map(r => r.name)])]; return need.filter(n => !here.includes(n) && !app.library.crates.some(c => !c.index && c.name === n)) }
+function install(app, crates) {
+  const names = crates.map(c => c.name), l = app.library.crates
+  l.splice(0, l.length, ...l.filter(c => !c.index || !names.includes(c.name)), ...crates); app.dirty = true
+}
+/** After a project was opened: crates that were loaded earlier are still in this browser. Nothing is fetched. */
+export async function restore(app) {
+  const project = app.project, all = project.lock?.crates || [], l = app.library.crates, fits = l.filter(c => !c.index || all.some(r => r.name === c.name && r.version === c.version))
+  if (fits.length !== l.length) { l.splice(0, l.length, ...fits); app.dirty = true; if (app.doc) app.refresh() }
+  const plan = planned(project); if (!plan.length || loaded(project, app.library).length === plan.length) return
+  try { const crates = await alire(app).sources(plan, reserved(app), { online: false }); if (app.project === project) { install(app, crates); app.refresh() } } catch (e) { if (e.kind !== 'missing') console.warn(e) }
+}
+/** Works out the plan for the project's crates, with `name` if given, and loads what is missing. -> whether the project was changed */
+async function bring(app, name, note) {
+  const project = app.project, names = project.crates.filter(n => project.lock?.crates.some(r => r.name === n)); busy = name
+  try {
+    const { lock, crates } = await alire(app).add(name, names, project.lock, reserved(app), (crate, k, n) => note(`Loading ${crate}, file ${k} of ${n}`))
+    if (app.project !== project) return false
+    install(app, crates); project.lock = lock; app.setCrates([...project.crates.filter(n => n !== name), name]); return true
+  } finally { busy = null }
+}
+/** Loads the sources of crates that are only known by name, after the person asked for it. */
+export async function fetchCrates(app, names) {
+  if (busy) return toast(`${busy} is still being loaded.`)
+  try { for (const n of names.filter(n => app.project.crates.includes(n) && missing(app).some(m => m === n || planned(app.project, [n]).some(r => r.name === m)))) { toast(`Loading ${n} from GitHub.`); if (!await bring(app, n, () => {})) return } toast('The sources are here.') } catch (e) { toast(say(e), 'error') }
+}
+/** Before a build. -> true if everything the plan names is here */
+export function complete(app, again) {
+  const l = missing(app).filter(n => app.project.lock?.crates.some(r => r.name === n)); if (!l.length) return true
+  toast(`The sources of ${l.join(', ')} are not in this browser. If you load them, GitHub sees your IP address and which crates they are.`, 'error', { label: 'Load from GitHub', run: async () => { await fetchCrates(app, app.project.crates); if (!missing(app).some(n => l.includes(n))) again() } }); return false
+}
+
+export function addCrate(app) {
+  let q = '', list, more, timer, turn = 0, hits = [], found = 0, trouble = null, loading = true
+  const notes = new Map(), own = app.library.crates.filter(c => !c.index && !/^machine|_hal$/.test(c.name)), names = new Set(app.library.crates.filter(c => !c.index).map(c => c.name))
+  const add = async c => {
+    notes.set(c.name, { text: 'Looking for versions that fit' }); draw()
+    try { if (await bring(app, c.name, text => { notes.set(c.name, { text }); draw() })) { notes.delete(c.name); const also = planned(app.project, [c.name]).length - 1; toast(`${c.name} added${also ? `, with ${plural(also, 'crate')} it needs` : ''}. Write "with" and it completes.`) } }
+    catch (e) { notes.set(c.name, { text: say(e), bad: true, byName: true }) }
+    draw()
+  }
+  const byName = c => { app.setCrates([...app.project.crates, c.name]); notes.delete(c.name); draw(); toast(`${c.name} added by name only. Its names are accepted unchecked, and programs that use it cannot be built here.`) }
+  const card = c => {
+    const has = app.project.crates.includes(c.name), known = INDEX.find(x => x.name === c.name), no = known?.only && app.project.targets.filter(t => !known.only.includes(t)), note = notes.get(c.name) || (c.why && !has ? { text: `Cannot be compiled here: ${c.why}.`, bad: true, byName: true } : null), blocked = has || !!no?.length || !!busy
+    return h('div.card.act', h('b', c.name, ' ', h('span.dim', c.version)), h('small', c.description.replace(/\.$/, ''), c.licenses ? `. ${c.licenses}` : '', no?.length ? `. Not for ${no.map(t => target(t).short).join(', ')}: ${known.why}.` : ''),
+      !c.why && h('button', { type: 'button', disabled: blocked, 'aria-label': `${has ? 'Added' : 'Add'} ${c.name}`, onclick: () => c.real ? (app.setCrates([...app.project.crates, c.name]), draw(), toast(`${c.name} added. Write "with" and it completes.`)) : add(c) }, has ? 'Added' : busy === c.name ? 'Loading' : notes.get(c.name)?.bad ? 'Try again' : 'Add'),
+      c.why && has && h('button', { type: 'button', disabled: true }, 'Added'),
+      note && h('small', { class: note.bad ? 'bad' : '', role: 'status' }, note.text, note.byName && !has && !no?.length && [' ', h('button.link', { type: 'button', disabled: !!busy, 'aria-label': `Add ${c.name} by name only`, onclick: () => byName(c) }, 'Add by name only')]))
+  }
+  const draw = () => {
+    if (!list) return
+    const w = q.toLowerCase(), mine = own.filter(c => (c.name + ' ' + c.description).toLowerCase().includes(w)).map(c => ({ name: c.name, description: c.description, version: 'Ada Machine', real: true }))
+    const rest = hits.map(c => names.has(c.name) ? { ...c, why: 'Ada Machine has a crate with this name' } : c)
+    keepFocus(list, () => list.replaceChildren(...[...mine, ...rest].map(card)), document.getElementById('crate-q'))
+    more.textContent = trouble || (loading ? 'Loading the list of crates' : !q ? 'A few crates made for microcontrollers. Search to see all of the Alire index.' : found > hits.length ? `${found - hits.length} more. Type another word to narrow it down.` : !hits.length && !mine.length ? 'No crate matches. Try a shorter word.' : '')
+  }
+  const look = async () => {
+    const t = ++turn
+    try {
+      const r = q ? await alire(app).search(q) : { found: 0, crates: (await Promise.all(INDEX.map(async x => (await alire(app).search(x.name, 1)).crates.filter(c => c.name === x.name)))).flat() }
+      if (t !== turn) return; hits = r.crates; found = r.found; trouble = null
+    } catch (e) { trouble = say(e) }
+    loading = false; draw()
+  }
+  dialog('Add crate', () => {
+    list = h('div.cards'); more = h('p.dim.fine', { role: 'status' }); draw(); look()
+    return [h('input', { id: 'crate-q', type: 'text', placeholder: 'Search crates', 'aria-label': 'Search crates', autocomplete: 'off', oninput: e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(look, 80) }, onkeydown: e => { if (e.key === 'Enter') e.preventDefault() } }), list, more,
+      h('p.dim.fine', `Searching stays in this browser. Adding a crate from Alire loads its sources from GitHub. ${GITHUB}`)]
+  })
+}
+
+/** For the crate list: what to say about a crate next to its name. */
+export function crateNote(app, n) {
+  const bad = app.compiled.filter(p => p.crate === n && p.severity === 'error').flatMap(p => p.targets); if (bad.length) return { text: `fails on ${[...new Set(bad)].map(t => target(t).short).join(', ')}`, bad: true }
+  if (busy === n) return { text: 'loading' }
+  if (missing(app).includes(n)) return { text: 'no sources' }
+  const by = !app.project.crates.includes(n) && app.project.crates.find(r => planned(app.project, [r]).some(x => x.name === n)); return by ? { text: `for ${by}` } : null
+}
+/** For its menu. */
+export function crateMenu(app, n) {
+  const c = loaded(app.project, app.library).find(c => c.name === n), r = planned(app.project).find(r => r.name === n), fails = app.compiled.find(p => p.crate === n)
+  return [fails && { head: fails.msg[0].toUpperCase() + fails.msg.slice(1) }, r && { head: `Version ${r.version}${r.licenses ? `, ${r.licenses}` : ''}` }, c && { head: `Every file has the checksum in GitHub’s list${c.fixed ? '' : ', but this list is for a tag, which its author can move'}` }, ...(c?.notes || []).map(t => ({ head: t })),
+    !c && missing(app).includes(n) && { label: 'Load sources from GitHub', note: GITHUB, run: () => fetchCrates(app, app.project.crates.filter(x => x === n || planned(app.project, [x]).some(r => r.name === n))) }, r && 'line'].filter(Boolean)
+}
+/** For "Derived files": the versions a build uses. */
+export const planText = app => planned(app.project).map(r => `${r.name} ${r.version}\n   ${r.origin.web}\n   sources ${r.sum}`).join('\n')

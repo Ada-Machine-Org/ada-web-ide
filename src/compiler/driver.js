@@ -32,7 +32,7 @@ export const KITS = {
 /** The kit for a target of the IDE under a runtime profile, or null: the compiler has no runtime for the others yet. */
 export const kitFor = (target, profile) => ({ 'pico/light': 'pico', 'pico/light-tasking': 'pico-tasking', 'uno/light': 'uno', 'esp32c3/light': 'esp32c3' })[`${target}/${profile}`] || null
 const dec = new TextDecoder()
-export const compileArgs = (b, flags, path) => [`--target=${b.triple}`, `-mcpu=${b.cpu}`, ...(b.features || []), '-c', '-emit-llvm', ...flags, '-nostdinc', '-I/app', '-I/lib', '-I/rts', path]
+export const compileArgs = (b, flags, path, more = []) => [`--target=${b.triple}`, `-mcpu=${b.cpu}`, ...(b.features || []), '-c', '-emit-llvm', ...flags, '-nostdinc', '-I/app', ...more, '-I/lib', '-I/rts', path]
 /** Units an .ali file says are used: names of the files to compile for them. */
 export const needs = ali => [...dec.decode(ali).matchAll(/^[WZ] \S+\s+(\S+\.ad[sb])\s/gm)].map(m => m[1])
 
@@ -46,10 +46,11 @@ export function messages(text) {
     const p = { file: m[1], line: +m[2], col: +m[3], severity: !m[4] || m[4] === 'error' ? 'error' : 'warning', msg: m[5].replace(/ \[(-gnat[^\]]*|enabled by default|restriction warning|warning-as-error)\]/g, '') }, last = out.at(-1)
     if (last && last.file === p.file && last.line === p.line && last.col === p.col && last.severity === p.severity) last.msg += ', ' + p.msg; else out.push(p)
   }
-  return out.map(p => ({ ...p, msg: plain(p.msg) }))
+  // A unit the runtime does not have is reported where the program starts; the chain of units that led to it comes with the message.
+  return out.map(p => { const by = /is not a predefined library unit/.test(p.msg) && [...p.msg.matchAll(/"([^"\s]+) \((spec|body)\)" depends on/g)].at(-1); return { ...p, msg: plain(p.msg), ...(by && { by: fileName(by[1], by[2]) }) } })
 }
 // The IDE shows neither line numbers nor the runtime's files.
-const plain = msg => /configurable run-time mode|violation of restriction .* at \S*(gnat\.adc|system\.ads)/i.test(msg) ? 'the runtime of this board does not support this' : msg.replace(/( (defined|declared))? at (line \d+|[^\s:]+\.ad[sb]:\d+(:\d+)?)/g, '')
+const plain = msg => /configurable run-time mode|violation of restriction .* at \S*(gnat\.adc|system\.ads)/i.test(msg) ? 'the runtime of this board does not support this' : msg.replace(/^"([^"]+)" is not a predefined library unit.*$/, 'the runtime of this board has no $1').replace(/( (defined|declared))? at (line \d+|[^\s:]+\.ad[sb]:\d+(:\d+)?)/g, '')
 /** The program has errors: `problems` has them all. Anything else that goes wrong is an ordinary Error. */
 export class CompileError extends Error { constructor(problems) { super(`${problems.length} compiler errors`); this.problems = problems } }
 /** The program cannot work as it is, but no line is to blame. */
@@ -70,27 +71,30 @@ export function explain(out, app) {
  * app: { file: text }, library: Files with /lib, /rts and /ld. step(text, done, known) reports progress.
  * Every unit of app is compiled, also those the program does not use; only what it uses is linked.
  * units: a Map kept between builds of the same kit, for crate units, which do not change.
+ * crates: [{ name, sum, files: { file: bytes }, switches }] from an index; only the units that are needed get compiled.
  */
-export async function build({ kit, app, library, exec, step = () => {}, main = 'main', units = new Map() }) {
+export async function build({ kit, app, library, exec, step = () => {}, main = 'main', units = new Map(), crates = [] }) {
   const b = KITS[kit], board = b.board, t0 = performance.now(), objects = new Map(), alis = {}, problems = [], times = {}; let memory = 0
   const inputs = Object.fromEntries(Object.entries(app).map(([f, s]) => [`/app/${f}`, s]))
-  const where = f => app[f] !== undefined ? '/app/' + f : library.get('/lib/' + f) ? '/lib/' + f : null
+  const extra = new Map(crates.flatMap(c => Object.keys(c.files).map(f => [f, c]))), more = extra.size ? ['-I/crates'] : [], plan = crates.map(c => `${c.name}@${c.sum}`).join()
+  for (const [f, c] of extra) inputs['/crates/' + f] = c.files[f]
+  const where = f => app[f] !== undefined ? '/app/' + f : extra.has(f) ? '/crates/' + f : library.get('/lib/' + f) ? '/lib/' + f : null
   const tool = async (t, args, ins, outs) => {
     const r = await exec(t, args, ins, outs); memory = Math.max(memory, r.memory)
     if (r.code) throw Object.assign(new Error(r.trap || r.out || `${t} ended with ${r.code}`), { out: r.trap ? '' : r.out, tool: t }); return r
   }
   // The closure, as wide as exec allows: every finished unit names the ones to compile next.
   let broken = null
-  const seen = new Set(), keep = !Object.keys(app).some(f => library.get('/lib/' + f) || library.get('/rts/' + f))   // unless the project replaces one
-  const note = l => { for (const p of l) if (!problems.some(q => q.file === p.file && q.line === p.line && q.col === p.col && q.msg === p.msg)) problems.push(p) }
+  const seen = new Set(), keep = ![...Object.keys(app), ...extra.keys()].some(f => library.get('/lib/' + f) || library.get('/rts/' + f)) && !Object.keys(app).some(f => extra.has(f))   // unless the project replaces one
+  const note = l => { for (const p of l) { const f = p.by || p.file; if (extra.has(f) && app[f] === undefined) p.crate = extra.get(f).name } for (const p of l) if (!problems.some(q => q.file === p.file && q.line === p.line && q.col === p.col && q.msg === p.msg)) problems.push(p) }
   const compile = async f => {
-    const base = f.slice(0, -4), own = app[f] !== undefined; let r = !own && keep ? units.get(f) : null
-    if (!r) try { r = await tool('gnat1', compileArgs(b, [...b.flags, ...(own ? ['-g', '-gnatwI', '-gnatW8', '-gnat2022'] : ['-gnatws'])], where(f)), inputs, [`/${base}.ali`, `/${base}.bc`]) } catch (e) {
+    const base = f.slice(0, -4), own = app[f] !== undefined, crate = !own && extra.get(f), key = crate ? `${plan}/${f}` : f; let r = !own && keep ? units.get(key) : null
+    if (!r) try { r = await tool('gnat1', compileArgs(b, [...b.flags, ...(own ? ['-g', '-gnatwI', '-gnatW8', '-gnat2022'] : [...(crate?.switches || []), '-gnatws'])], where(f), more), inputs, [`/${base}.ali`, `/${base}.bc`]) } catch (e) {
       if (!e.tool) throw e
-      const l = messages(e.out); note(l); if (!l.some(p => p.severity === 'error')) { const x = explain(e.out, app); if (x) note(x); else broken ||= e }
+      const l = messages(e.out); note(l); if (!l.some(p => p.severity === 'error')) { const x = explain(e.out, crate ? { [f]: dec.decode(crate.files[f]) } : app); if (x) note(x); else broken ||= e }
       return                              // the other units may have errors too: go on
     }
-    if (own) note(messages(r.out)); else if (keep) units.set(f, r)
+    if (own) note(messages(r.out)); else if (keep) units.set(key, r)
     alis[`/${base}.ali`] = r.files[`/${base}.ali`]; objects.set(`/${base}.bc`, r.files[`/${base}.bc`]); step(`Compile ${base}`, objects.size, seen.size)
     await Promise.all(needs(alis[`/${base}.ali`]).map(visit))
   }
@@ -108,7 +112,7 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
     throw e
   })
   step('Bind'); const t1 = performance.now()
-  const bound = await blame(tool('gnatbind', ['-F', '-nostdlib', '-nostdinc', '-I/', '-I/app', '-I/lib', '-I/rts', main + '.ali', '-o', 'b__main.adb'], { ...inputs, ...alis }, ['/b__main.ads', '/b__main.adb']))
+  const bound = await blame(tool('gnatbind', ['-F', '-nostdlib', '-nostdinc', '-I/', '-I/app', ...more, '-I/lib', '-I/rts', main + '.ali', '-o', 'b__main.adb'], { ...inputs, ...alis }, ['/b__main.ads', '/b__main.adb']))
   const bm = await tool('gnat1', compileArgs(b, ['-g', '-gnatA', '-gnatws', ...b.flags.slice(0, 2)], '/b__main.adb'), { ...inputs, ...bound.files }, ['/b__main.bc'])
   objects.set('/b__main.bc', bm.files['/b__main.bc']); times.bind = performance.now() - t1
 

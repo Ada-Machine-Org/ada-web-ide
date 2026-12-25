@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 // Application state and everything a command can do. Views only read from here.
+import { planned } from '../platform/alire.js'
 import { lex } from '../ada/syntax.js'
 import { format } from '../ada/format.js'
 import { signature, docOf, whereIs, declare } from '../ada/model.js'
@@ -23,6 +24,9 @@ export const DEFAULTS = {
   two_tasks: { targets: ['pico', 'esp32c3'], profile: 'light-tasking', crates: [] },
   spike1_pico: { targets: ['pico'], profile: 'light', crates: ['bme280'] },
 }
+
+/** Settings that differ, for people. The versions of crates are only worth a word if the crates are the same. */
+export const settingNames = keys => keys.filter(k => k !== 'lock' || !keys.includes('crates')).map(k => ({ ci: 'CI', lock: 'crate versions' })[k] || k)
 
 export class App {
   constructor(library) {
@@ -51,6 +55,7 @@ export class App {
   }
   /** base: what the repository or folder holds; settings likewise, null for a project stored nowhere yet. */
   load(project, storage, base = project.docs, settings = this.settingsOf(project)) {
+    if (settings && !settings.lock) settings = { ...settings, lock: planned(project) }        // a draft from before crates had sources
     this.emit('load'); this.stale = false; this.builds.clear(); this.costs.clear(); this.live = new Map(); this.hold = false
     this.project = { ...project, docs: { ...project.docs } }; this.wanted = project.profile
     this.storage = storage; this.base = { ...base }; this.baseSettings = settings
@@ -59,7 +64,7 @@ export class App {
     this.emit('project')
     this.open(this.mainDoc() || Object.keys(project.docs)[0], null, { focus: false }); this.save()
   }
-  settingsOf(p = this.project) { return { targets: [...p.targets], runtime: p.profile, crates: [...p.crates], ci: { ...p.ci } } }
+  settingsOf(p = this.project) { return { targets: [...p.targets], runtime: p.profile, crates: [...p.crates], ci: { ...p.ci }, lock: planned(p) } }
   /** The repository or folder now holds what is on screen. */
   stored(docs = this.canonicalProject().docs, settings = this.settingsOf()) { this.base = docs; this.baseSettings = settings; this.save(); this.emit('project') }
   /** Boards this version no longer knows leave a stored draft without taking it along. */
@@ -130,7 +135,7 @@ export class App {
   /** Which of targets, runtime, crates and CI files differ from what is stored. */
   settingsChanged() { const a = this.baseSettings, b = this.settingsOf(); const same = v => JSON.stringify(Array.isArray(v) ? [...v].sort() : v && typeof v === 'object' ? Object.entries(v).sort() : v ?? {}); return a ? Object.keys(b).filter(k => same(a[k]) !== same(b[k])) : [] }
   /** For people: "2 packages and the targets". */
-  changeText() { const n = new Set(this.changes().map(c => docInfo(c.id).name)).size, s = this.settingsChanged(); return [n && plural(n, 'package'), s.length && s.map(k => k === 'ci' ? 'CI' : k).join(', ')].filter(Boolean).join(' and ') }
+  changeText() { const n = new Set(this.changes().map(c => docInfo(c.id).name)).size, s = this.settingsChanged(); return [n && plural(n, 'package'), s.length && settingNames(s).join(', ')].filter(Boolean).join(' and ') }
 
   // ---- analysis ---------------------------------------------------------
   analysis() {
