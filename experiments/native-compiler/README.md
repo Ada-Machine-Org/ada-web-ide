@@ -2,7 +2,7 @@
 
 Question from [PLAN.md](../../PLAN.md): can GNAT-LLVM build Ada Machine programs for RP2040 and ATmega328P, and do they run?
 
-**Result on 2026-12-25: yes in emulators, after repairs. These images have not been run on boards; Blink from the [browser compiler](../browser-compiler/README.md) has, on a Pico.** Compiler, binder, assembler and linker all came from the GNAT-LLVM release. Two compiler errors had to be repaired for the Uno, none for the Pico.
+**Result on 2026-12-25: yes in emulators, after repairs. These images have not been run on boards; Blink and Two Tasks from the [browser compiler](../browser-compiler/README.md) have, on a Pico.** Compiler, binder, assembler and linker all came from the GNAT-LLVM release. Two compiler errors had to be repaired for the Uno, none for the Pico.
 
 ## What was run
 

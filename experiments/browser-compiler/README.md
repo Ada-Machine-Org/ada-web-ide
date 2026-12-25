@@ -2,7 +2,7 @@
 
 Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and build Ada Machine programs, with acceptable download, memory and time?
 
-**Result on 2026-12-25: yes.** GNAT-LLVM's front end, the binder and `lld` run as WebAssembly in a web page and build images for the Pico and the Uno. The images run in emulators, and Blink also runs on a real Raspberry Pi Pico. **The IDE now uses this compiler:** the files are in [`compiler/`](../../compiler/README.md), the code that calls them in `src/compiler/`.
+**Result on 2026-12-25: yes.** GNAT-LLVM's front end, the binder and `lld` run as WebAssembly in a web page and build images for the Pico and the Uno. The images run in emulators, and Blink and Two Tasks also run on a real Raspberry Pi Pico. **The IDE now uses this compiler:** the files are in [`compiler/`](../../compiler/README.md), the code that calls them in `src/compiler/`.
 
 ## Measurements
 
@@ -58,7 +58,7 @@ The tasking runtime for the Pico needed three changes in its inline assembler, w
 
 ## Not covered
 
-- **Real boards**, except Blink on the Pico: the Uno, and UART, I2C and tasking on the Pico. Browsers other than Chromium.
+- **Real boards**, except Blink and Two Tasks on the Pico: the Uno, and UART and I2C on the Pico. Browsers other than Chromium.
 - Interface types on the Uno: the compiler stops on them.
 - Stack use is checked for each subprogram on its own, not for calls together, nor for variables whose size depends on data. The stack of a task is not compared with what the task needs.
 - The embedded runtime, the ESP32-C3 and other crates than the ones used here.

@@ -6,7 +6,7 @@ This document covers what the click dummy shows, how the product would be built,
 
 ## Recommendation
 
-Build it in the order below. The largest risk is settled: **GNAT compiles, binds and links Ada Machine programs in Chrome** ([experiment 2](experiments/browser-compiler/README.md)). Blink from the browser runs on a real Raspberry Pi Pico, the other images so far only in emulators. Editing, refactoring, storage and flashing have known solutions, and the click dummy already contains working code for the first two.
+Build it in the order below. The largest risk is settled: **GNAT compiles, binds and links Ada Machine programs in Chrome** ([experiment 2](experiments/browser-compiler/README.md)). Blink and Two Tasks from the browser run on a real Raspberry Pi Pico, the other images so far only in emulators. Editing, refactoring, storage and flashing have known solutions, and the click dummy already contains working code for the first two.
 
 ## Requirements and decisions
 
@@ -180,7 +180,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | Step | Result that ends it |
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators; these native images were not tried on boards** ([results](experiments/native-compiler/README.md)) |
-| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink runs on a real Pico, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: the Uno, UART, I2C and tasking on real boards, ESP32-C3, moving the build logic from JavaScript to Ada |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: the Uno, UART and I2C on real boards, ESP32-C3, moving the build logic from JavaScript to Ada |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
