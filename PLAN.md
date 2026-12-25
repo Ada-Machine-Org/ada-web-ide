@@ -1,0 +1,153 @@
+# Ada web IDE: plan
+
+An IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine) that needs nothing but Chrome: open a project, press Upload, and the same program runs on every board you selected.
+
+This document covers what the click dummy shows, how the product would be built, and what is still unproven. Findings are as of 2026-12-25, against ada-machine commit `b2f28cf`.
+
+## Recommendation
+
+Build it in the order below, and settle the compiler first. Editing, refactoring, storage and flashing have known solutions, and the click dummy already contains working code for the first two. **Nobody is known to have run a complete GNAT in a browser.** Two spikes decide whether "the compiler runs in the browser" can hold, and they should come before any more interface work.
+
+## Requirements and decisions
+
+| Requirement | Decision | In the click dummy |
+|---|---|---|
+| Simple like Arduino IDE | One window, one source view, no tabs. Check, Upload, Targets, Runtime. Results open below only when needed | Works |
+| Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml` and file names are derived and never edited | Works |
+| Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
+| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Simulated.** Problems come from the IDE's own analysis |
+| Git or disk | Git over the hosts' APIs or a proxy; folders over the File System Access API | **Simulated** |
+| WebUSB, Web Serial | One flasher per target, one device dialog per device | **Simulated** |
+| Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
+| One procedure outside packages | Exactly one library-level procedure, called `Main` or like the project. A second one is refused in the package dialog and reported if typed or pasted | Works |
+| Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
+| Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works; build and flashing simulated |
+| Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
+| Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
+| Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
+
+Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
+
+## How it behaves
+
+**Layout.** The formatter changes white space only, never a token. The view is a rendering of the program, so there are no line numbers: places are named by symbol (`Climate.Measure`). Widening the window never shows up in a diff, because what is stored does not depend on it. While the text has a syntax error, layout pauses. The gap at the cursor is left alone while you type.
+
+**Targets.** Only package `Board` differs between targets; it has one variant for each. Everything else is portable and is checked against the profile that all targets share. `Board` is checked against what its own target runs.
+
+| Target | light | light-tasking | embedded | Why it stops |
+|---|---|---|---|---|
+| Raspberry Pi Pico (RP2040) | yes | yes | yes | |
+| ESP32-C3 | experimental | experimental | no | Its only runtime is Jorvik on ESP-IDF, used for light too |
+| Arduino Uno R3 | yes | no | no | AVR has no tasking runtime |
+
+For the ESP32-C3, ada-machine has not linked a program yet, so both entries are intentions.
+
+A runtime that was lowered because of a target returns when that target is deselected.
+
+**Refactoring.** Every refactoring is computed, applied to a copy and analysed again for all variants of `Board`, including those of targets that are not selected. If that introduces an error or makes a name mean something else, it is refused with the reason. One Undo takes it back in every package.
+
+**Serial monitor.** Ada Machine logs numbers, not text. The monitor translates them into the names declared in the source (`Events.Alarm_Raised`), and a click leads to the declaration.
+
+**Keys.** Chrome does not hand over Ctrl+N, Ctrl+T or Ctrl+W, so nothing depends on them. Ctrl+Alt is avoided because it is AltGr on many European keyboards.
+
+## Where target-specific code lives
+
+- **IDE:** the parser, formatter, refactorings and interface contain no code for a particular board. What the IDE knows about a board is one entry in `src/platform/targets.js`: HAL, memory, runtimes, compiler, USB connection. Which targets a template starts with is in `src/ui/app.js`.
+- **Projects:** only package `Board`, with one variant per target.
+- **Product:** each upload protocol needs its own flasher (PICOBOOT, STK500v1, esptool), and each architecture its compiler back end and runtime. These stay behind `Flasher` and `CompilerBackend`.
+
+A further board needs an entry in `targets.js`, its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
+
+## Architecture
+
+```
+src/ada/       parser, formatter, symbol model, refactorings   real, no dependencies
+src/platform/  targets, runtimes, presets, project analysis    real
+src/sim/       compiler, flashing, monitor                     simulated
+src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
+data/          package specs from ada-machine, sample projects
+```
+
+Plain ES modules without a build step. The product replaces `src/sim` with three interfaces:
+
+- `CompilerBackend.build(project, target)` reports progress, problems, sizes and an image
+- `Flasher.connect()`, `Flasher.write(image)` and `Flasher.monitor()`, one per link type
+- `Storage.open()`, `Storage.changes()` and `Storage.commit()`
+
+Compiler and analysis then run in workers, so that the source view never waits.
+
+## Compiler
+
+| Option | For | Against |
+|---|---|---|
+| **GNAT-LLVM as WebAssembly** (recommended) | One binary covers ARM, RISC-V and AVR and brings the linker. [ovenpasta/gnat-llvm](https://github.com/ovenpasta/gnat-llvm/releases) 16.1.5 generates code for all three | It ships no Ada runtimes for these targets. Compiling the compiler itself to WebAssembly is untried. The fork appears to have one maintainer |
+| GCC's `gnat1` as WebAssembly | Same compiler as today's native builds | Three compilers to port and load |
+| Build on a server | Works today | Breaks the requirement and sends source code away. Possible only as an explicit fallback |
+
+Expected download: 25 to 40 MB compressed, once. This is an estimate, not a measurement. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+
+## Alire and several targets
+
+Alire cannot make a dependency depend on the board, so a project with several targets becomes several crates. All of them are derived from what is selected in the top bar:
+
+- **One shared crate** at the root: the packages, `machine` and the adapters, drivers and pure Ada crates. No HAL.
+- **One crate per target** in `boards/<target>/`: the shared crate as a pin, the HAL, compiler and runtime in fixed versions, its variant of `Board`, a project file with switches and linker script.
+
+ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a similar way. A crate that supports only some targets is refused when it is added, and reported if a target is added later. The dummy shows the manifests under "Derived files". It does not write the project files.
+
+## Flashing
+
+| Target | Path | State |
+|---|---|---|
+| Pico | WebUSB, PICOBOOT (`2e8a:0003`). [picoflash](https://github.com/piersfinlayson/picoflash) shows the way | Windows needs a WinUSB driver installed by hand, Linux a udev rule. Fallback: save a UF2 file to the Pico's drive |
+| Uno | Web Serial, STK500v1 at 115200 baud ([webserial-flasher](https://github.com/vielang/webserial-flasher)) | Straightforward. Clones use other USB ids, so the dialog must not filter strictly |
+| ESP32-C3 | Web Serial, [esptool-js](https://github.com/espressif/esptool-js) | Official library. The Ada runtime is the experimental part |
+
+- **Permission:** Chrome asks once per device, not once per kind of board. It recognises a device again only if that reports a USB serial number; others have to be picked again after they are plugged in.
+- **Pico:** PICOBOOT exists only in the bootloader, so BOOTSEL has to be held for every upload until Ada Machine programs can restart into it by themselves. Its monitor needs a USB-serial adapter on GP0/GP1, because the programs do not speak USB yet.
+
+## Storage
+
+- **Disk:** Chrome's folder access, Chromium only. The IDE keeps the folder handle and offers "Reconnect" after a restart. Installed as an app, the permission can persist. Recent Chrome versions block writing to `.git`, so Git data stays in browser storage and only the sources are mirrored to the folder.
+- **Git:** github.com and gitlab.com do not allow Git transfers directly from web pages. Either use their REST APIs or run a small proxy. GitLab sign-in works without a server; GitHub needs a small service for the token exchange, or a personal access token.
+- **Alire:** the index can be read from the browser. Crate archives on GitHub cannot, but single files can, from `raw.githubusercontent.com` at the commit the index pins. That covers crates hosted on GitHub without a proxy; others need one or a mirror. The Ada Machine crates are not in the index yet. Its `rp2040_hal` and `bme280` are different crates with the same names, which needs a decision before Ada Machine publishes.
+
+## Data protection (GDPR / DSGVO)
+
+- Git commits contain names and e-mail addresses. In a public repository they are visible to everyone and practically permanent. The commit dialog says so.
+- Access tokens and USB serial numbers can be personal data. Keep tokens in memory by default, and do not send serial numbers anywhere.
+- A Git or crate proxy processes addresses, tokens and source code. Whoever runs it needs a legal basis, a privacy notice and a deletion period, and usually a processing agreement with the hosting company. Prefer the hosts' APIs without a proxy, and do not log request contents.
+- Fonts and editor are part of the page, so opening it contacts no third party. Keep it that way.
+
+## Order of work
+
+| Step | Result that ends it |
+|---|---|
+| 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Decides whether the plan holds** |
+| 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux |
+| 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
+| 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
+| 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
+| 7. Analysis | Compiler messages replace the built-in checks; the symbol model stays for navigation and refactoring |
+
+If step 2 fails, the choice is between a local helper program and a build server. Both change the promise of the product, so that is a decision for the project, not a detail.
+
+## Licences
+
+Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-exception for generated Ada code that ends up on targets. [LICENSING.md](LICENSING.md) draws the line. For the product this means:
+
+- **Compiler:** GNAT is under GPL version 3, which the AGPL version 3 allows to be combined with it (section 13 of both). Its source has to be offered along with the IDE.
+- **Uploader for ESP32-C3:** esptool-js is under Apache 2.0, which is compatible with version 3 of the AGPL. The licences of the other uploaders need the same check before they are used.
+- **Runtimes:** they are linked into the firmware and keep their own licence. The Uno's `avrada_rts` declares GPL-2.0-or-later WITH GCC-exception-3.1. The exception is meant to leave the user's own firmware free of the GPL; check it for each runtime that is shipped.
+
+## Known limits of the analysis
+
+- It covers names, arguments, literal ranges, missing bodies and runtime limits. It does not check types in full, so the compiler can find problems that the IDE does not.
+- Overloads are chosen by number and names of arguments, and by type where that is plain. Where it is not, Rename refuses instead of guessing.
+- On ada-machine's own 231 Ada files, layout changed no token and gave the same result when repeated. On 1,569 files of the GNAT 13 runtime, 64 did not parse (preprocessor lines and rare syntax), and 12 checks of repeated or back-and-forth layout found a difference in white space. No token changed.
+
+## Open questions for Ada Machine
+
+1. Should the names `rp2040_hal` and `bme280` change before publishing to Alire?
+2. The repository has no written formatting rules. Are the ones derived from its sources acceptable as the standard?

@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Things that float: toast, menu, palette, the refactoring box, dialogs.
+import { h, $, fill, icon, keyLabel } from './dom.js'
+
+/** Where the keyboard goes when the element it came from is gone. */
+let home = () => {}
+export const setHome = f => { home = f }
+const goBack = el => { if (el?.isConnected && el !== document.body && !el.disabled) el.focus(); else home(el) }
+
+let toastT
+export function toast(msg, kind = '', action) {
+  const el = $('toast'); clearTimeout(toastT)
+  fill(el, h('span', msg), action && h('button', { onclick: () => { el.hidden = true; action.run() } }, action.label))
+  el.className = kind; el.hidden = false; if (el.showPopover) { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover() }      // above an open dialog
+  toastT = setTimeout(() => { el.hidden = true }, kind === 'error' ? 8000 : 5000)
+}
+
+let closeFloat = null, openAt = null
+export const closeAll = () => { const c = closeFloat; closeFloat = null; openAt = null; c?.() }
+function float(el, anchor, { focusBack = true } = {}) {
+  const again = closeFloat && openAt === anchor; closeAll(); if (again) return null       // its own button closes it
+  const back = document.activeElement; openAt = anchor
+  document.body.append(el)
+  const r = anchor.getBoundingClientRect(), m = 8
+  const place = () => { const w = el.offsetWidth, ht = el.offsetHeight
+  el.style.left = Math.max(m, Math.min(r.left, innerWidth - w - m)) + 'px'
+  const top = r.bottom + 6 + ht > innerHeight - m && r.top - ht - 6 > m ? r.top - ht - 6 : Math.min(r.bottom + 6, Math.max(m, innerHeight - ht - m))
+  el.style.top = top + 'px' }
+  place(); const ro = new ResizeObserver(place); ro.observe(el)
+  const out = e => { if (!el.contains(e.target) && !anchor.contains?.(e.target)) closeAll() }
+  const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAll() } }
+  const left = e => { if (e.relatedTarget && !el.contains(e.relatedTarget) && !anchor.contains?.(e.relatedTarget)) closeAll() }
+  setTimeout(() => { if (el.isConnected) addEventListener('pointerdown', out, true) }); addEventListener('keydown', esc, true); el.addEventListener('focusout', left)
+  anchor.setAttribute?.('aria-expanded', 'true')
+  closeFloat = () => { ro.disconnect(); removeEventListener('pointerdown', out, true); removeEventListener('keydown', esc, true); el.removeEventListener('focusout', left); const had = el.contains(document.activeElement); el.remove(); anchor.setAttribute?.('aria-expanded', 'false'); if (had && focusBack) goBack(back) }
+  return el
+}
+
+/** items: { label, key, run, disabled, note } or 'line' or { head } */
+export function menu(anchor, items, label = 'Menu') {
+  const run = it => { closeAll(); it.run() }
+  const el = h('div.float.menu', { role: 'menu', 'aria-label': label }, items.filter(Boolean).map(it => it === 'line' ? h('hr') : it.head ? h('div.head', it.head) :
+    h('button', { role: 'menuitem', 'aria-disabled': it.disabled ? 'true' : null, onclick: () => !it.disabled && run(it) }, h('span', it.label, it.note && h('small', it.note)), it.key && h('kbd', keyLabel(it.key)))))
+  const move = d => { const b = [...el.querySelectorAll('button')], i = b.indexOf(document.activeElement); b[(i + d + b.length) % b.length]?.focus() }
+  el.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') move(1); else if (e.key === 'ArrowUp') move(-1); else if (e.key === 'Escape') closeAll(); else if (e.key === 'Tab') closeAll()
+    else if (/^\w$/.test(e.key) && !e.ctrlKey) [...el.querySelectorAll('button')].find(b => b.textContent.toLowerCase().startsWith(e.key.toLowerCase()))?.focus(); else return
+    if (e.key !== 'Tab') { e.preventDefault(); e.stopPropagation() }
+  })
+  float(el, anchor); el.querySelector('button')?.focus(); return el
+}
+export function popover(anchor, label, ...kids) {
+  const el = h('div.float.pop', { role: 'dialog', 'aria-label': label }, kids)
+  el.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeAll() } })
+  float(el, anchor); el.querySelector('input,button')?.focus(); return el
+}
+
+/** One text field whose outcome is computed while typing. compute(value) -> { error } | { summary, changes } */
+export function ask(anchor, { title, value = '', action, hint, compute, run, options = [], check }) {
+  let timer, result = null, flag = check?.value ?? false
+  const input = h('input', { id: 'ask', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'ask-out', list: options.length ? 'ask-list' : null })
+  input.value = value
+  const out = h('div.out', { id: 'ask-out', 'aria-live': 'polite' }), detail = h('div.changes'), ok = h('button.primary', { type: 'submit' }, action)
+  const tick = check && h('label.tick', h('input', { id: 'ask-check', type: 'checkbox', checked: flag, onchange: e => { flag = e.target.checked; now() } }), check.label)
+  const now = () => {
+    clearTimeout(timer); result = compute(input.value.trim(), flag)
+    out.className = 'out' + (result.error && input.value.trim() !== value ? ' bad' : ''); out.textContent = result.error || result.text || ''
+    ok.disabled = !!result.error; fill(detail, (result.changes || []).slice(0, 40).map((c, i, l) => h('div.change', c.where !== l[i - 1]?.where && h('b', c.where), c.was !== undefined && h('del', c.was), c.now !== undefined && h('ins', c.now))))
+    detail.hidden = !result.changes?.length
+  }
+  const form = h('form.float.ask', { onsubmit: e => { e.preventDefault(); now(); if (!result.error) { const r = result; closeAll(); run(r, input.value.trim()) } } },
+    h('label', { for: 'ask' }, title), h('div.row', input, ok), options.length > 0 && h('datalist', { id: 'ask-list' }, options.map(o => h('option', { value: o }))), hint && h('p.dim', hint), tick, out, detail)
+  form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeAll() } })
+  input.addEventListener('input', () => { ok.disabled = true; clearTimeout(timer); timer = setTimeout(now, 120) })
+  float(form, anchor); now(); input.focus(); input.select(); return form
+}
+
+// ---- palette ---------------------------------------------------------------
+function score(q, s) {
+  if (!q) return 1; const a = s.toLowerCase(); let i = a.indexOf(q); if (i >= 0) return 100 - i - (a.length - q.length) * 0.2 + (i === 0 || /[._ ]/.test(a[i - 1]) ? 30 : 0)
+  let k = 0, n = 0, last = -2; for (let j = 0; j < a.length && k < q.length; j++) if (a[j] === q[k]) { n += j === last + 1 ? 3 : j === 0 || /[._ ]/.test(a[j - 1]) ? 4 : 0; last = j; k++ }
+  return k === q.length ? n - a.length * 0.1 : -1e9
+}
+export function palette(start, sources) {
+  closeAll()
+  const back = document.activeElement, dlg = h('dialog.palette', { 'aria-label': 'Go to symbol or run command' })
+  const input = h('input', { id: 'palette-input', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'palette-list', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Symbol or command' }), list = h('ul', { id: 'palette-list', role: 'listbox' })
+  let rows = [], at = 0
+  const show = i => { at = (i + rows.length) % (rows.length || 1); [...list.children].forEach((x, j) => x.setAttribute('aria-selected', j === at)); list.children[at]?.scrollIntoView({ block: 'nearest' }); input.setAttribute('aria-activedescendant', rows.length ? 'pal-' + at : '') }
+  const run = r => { dlg.close(); r.run() }
+  const update = () => {
+    const mode = /^[>@]/.test(input.value) ? input.value[0] : '', q = input.value.slice(mode ? 1 : 0).trim().toLowerCase()
+    input.placeholder = 'Go to symbol. Type > for commands, @ for this package'
+    rows = sources[mode || 'all']().map(r => [Math.max(score(q, r.name), r.path && q.includes('.') ? score(q, r.path + '.' + r.name) : -1e9) + (r.boost || 0), r]).filter(x => x[0] > -1e8).sort((a, b) => q ? b[0] - a[0] : (b[1].boost || 0) - (a[1].boost || 0)).slice(0, 60).map(x => x[1])
+    fill(list, rows.map((r, i) => h('li', { role: 'option', id: 'pal-' + i, onclick: () => run(r), onpointermove: () => i !== at && show(i) }, r.mark, h('span.name', r.name), h('span.path', r.path || ''), r.sig && h('span.sig', r.sig), r.key && h('kbd', keyLabel(r.key)))))
+    if (!rows.length) fill(list, h('li.none', 'Nothing by that name.')); show(0)
+  }
+  input.addEventListener('input', update)
+  input.addEventListener('keydown', e => { if (e.key === 'ArrowDown') show(at + 1); else if (e.key === 'ArrowUp') show(at - 1); else if (e.key === 'Enter') { if (rows[at]) run(rows[at]) } else return; e.preventDefault() })
+  dlg.append(input, list); dlg.addEventListener('close', () => { dlg.remove(); if (!document.activeElement || document.activeElement === document.body) goBack(back) }); dlg.addEventListener('pointerdown', e => { if (e.target === dlg) dlg.close() })
+  document.body.append(dlg); dlg.showModal(); input.value = start; update(); input.focus(); return dlg
+}
+
+/** body(close) returns the content; buttons: [{ label, primary, run() -> false keeps it open, submit }] */
+export function dialog(title, body, buttons = [], { wide = false } = {}) {
+  closeAll(); const back = document.activeElement, dlg = h(`dialog.sheet${wide ? '.wide' : ''}`, { 'aria-labelledby': 'dlg-title' }), close = () => dlg.close()
+  const err = h('p.bad', { role: 'alert', hidden: true }), fail = m => { err.textContent = m; err.hidden = !m; return false }
+  const press = async b => { fail(''); const r = await b.run?.(fail); if (r !== false) close() }
+  const form = h('form', { onsubmit: e => { e.preventDefault(); const b = buttons.find(x => x.primary); if (b) press(b) } },
+    h('header', h('h2', { id: 'dlg-title' }, title), h('button.quiet', { type: 'button', 'aria-label': 'Close', onclick: close }, icon('close'))),
+    h('div.body', body(close, dlg)), err,
+    buttons.length > 0 && h('footer', buttons.map(b => h(`button${b.primary ? '.primary' : ''}`, { type: b.primary ? 'submit' : 'button', onclick: b.primary ? null : () => press(b) }, b.label))))
+  dlg.append(form); dlg.addEventListener('close', () => { dlg.remove(); if (!document.activeElement || document.activeElement === document.body) goBack(back) }); document.body.append(dlg); dlg.showModal()
+  dlg.querySelector('.body input, .body button, .body select')?.focus(); return dlg
+}
+
+/** Line changes between two versions of the project, for previews. */
+export function changesOf(a, b, label) {
+  const out = []
+  for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (a[id] === b[id]) continue
+    if (a[id] === undefined) { out.push({ where: label(id), now: 'new' }); continue }
+    if (b[id] === undefined) { out.push({ where: label(id), was: 'removed' }); continue }
+    const x = a[id].split('\n').map(s => s.trim()), y = b[id].split('\n').map(s => s.trim()), n = x.length, m = y.length
+    const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1)); for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
+    let i = 0, j = 0; while (i < n || j < m) { if (i < n && j < m && x[i] === y[j]) { i++; j++; continue } const del = [], ins = []; while ((i < n || j < m) && !(i < n && j < m && x[i] === y[j])) { if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) del.push(x[i++]); else ins.push(y[j++]) } for (let k = 0; k < Math.max(del.length, ins.length); k++) if (del[k] || ins[k]) out.push({ where: label(id), was: del[k] || undefined, now: ins[k] || undefined }) }
+  }
+  // Lines that only moved say nothing new.
+  const gone = new Map(); for (const c of out) if (c.was) gone.set(c.was, (gone.get(c.was) || 0) + 1)
+  const moved = new Map(); for (const c of out) if (c.now && gone.get(c.now) > (moved.get(c.now) || 0)) { moved.set(c.now, (moved.get(c.now) || 0) + 1); c.now = undefined }
+  for (const c of out) if (c.was && moved.get(c.was) > 0) { moved.set(c.was, moved.get(c.was) - 1); c.was = undefined }
+  return out.filter(c => c.was || c.now)
+}

@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
+// Wires commands, keys, build and upload to the views.
+import { h, $, fill, icon, keyLabel, isMac } from './dom.js'
+import { App, docInfoSafe } from './app.js'
+import { Tree, Panel, crates, header, editorHead, status, mark } from './views.js'
+import { toast, menu, popover, ask, palette, closeAll, changesOf, setHome } from './overlays.js'
+import * as D from './dialogs.js'
+import * as R from '../ada/refactor.js'
+import { format } from '../ada/format.js'
+import { signature } from '../ada/model.js'
+import { docId, docInfo } from '../platform/project.js'
+import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile } from '../platform/targets.js'
+import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
+
+const library = await (await fetch(new URL('../../data/library.json', import.meta.url))).json()
+const app = new App(library); app.onToast = toast
+const START = () => app.load(app.sample('climate_station'), { kind: 'git', repo: 'https://github.com/example/climate-station', branch: 'main' })
+
+// ---- refactorings ------------------------------------------------------------
+const anchor = () => { const c = app.editor.coords(); return { getBoundingClientRect: () => ({ left: c.left, top: c.top, bottom: c.bottom }) } }
+const preview = plan => {
+  if (!plan.next) return []
+  const a = {}, b = {}, was = plan.rename ? new Map([...plan.rename].map(([x, y]) => [y, x])) : new Map()
+  for (const id of new Set([...Object.keys(app.project.docs), ...Object.keys(plan.next.docs)])) { const o = was.get(id) || id, x = app.project.docs[o], y = plan.next.docs[id]; if (plan.rename?.has(id) && y === undefined) continue; if (x === y) continue; if (x !== undefined) a[id] = format(x); if (y !== undefined) b[id] = format(y) }
+  return changesOf(a, b, R.label)
+}
+const planned = (plan, text) => plan.error ? plan : { plan, text: text || plan.summary || '', changes: preview(plan) }
+const proj = () => { app.analysis(); return [app.project, library] }
+const own = () => { const l = app.symsAt(); return l.length && l.every(s => s.unit.doc) ? l : null }
+const editable = () => app.doc && !app.readOnly(app.doc)
+
+function rename(sym = null) {
+  if (sym) app.goto(sym, { focus: false })
+  if (!editable()) return toast('This package belongs to a crate and is read-only.')
+  const s = app.symAt()?.sym; if (!s) return toast('Put the cursor on a name first.')
+  const doc = app.doc, pos = app.editor.pos
+  const first = R.rename(...proj(), doc, pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
+  ask(anchor(), { title: `Rename ${s.name}`, value: s.name, action: 'Rename', check: { label: 'Also in comments' }, run: r => app.apply(r.plan),
+    compute: (v, c) => { const p = R.rename(...proj(), doc, pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${new Set(p.occ.map(o => docInfo(o.doc).name)).size} packages`) } })
+}
+const others = () => [...app.analysis().units.values()].filter(u => u.main?.kind === 'package' && u.part === 'spec' && !u.board).map(u => u.name)
+function move(sym = null) {
+  if (sym) app.goto(sym, { focus: false })
+  if (!editable()) return toast('This package belongs to a crate and is read-only.')
+  const doc = app.doc, pos = app.editor.pos, l = own(), an = app.analysis()
+  if (!l || !R.movable(an, l)) return toast('Put the cursor on a subprogram declared in one of your packages.')
+  const from = l[0].unit.name, opts = others().filter(n => n !== from)
+  ask(anchor(), { title: `Move ${l[0].name} from ${from} to package`, value: opts[0] || 'Helpers', options: opts, hint: 'Pick a package or type the name of a new one.', action: 'Move', compute: v => planned(R.moveSubprogram(...proj(), doc, pos, v)), run: r => app.apply(r.plan) })
+}
+const selection = () => { const s = app.editor.view.state.selection.main; return [s.from, s.to] }
+function extractProc() {
+  const doc = app.doc, [a, b] = selection(), bad = editable() ? R.extractProcedure(...proj(), doc, a, b, 'New_Step').error : 'This package is read-only.'; if (bad) return toast(bad, 'error')
+  ask(anchor(), { title: 'Extract procedure', value: 'New_Step', action: 'Extract', compute: v => planned(R.extractProcedure(...proj(), doc, a, b, v)), run: r => app.apply(r.plan) })
+}
+function extractConst() {
+  const doc = app.doc, [a, b] = selection(), first = editable() ? R.extractConstant(...proj(), doc, a, b, 'New_Constant') : { error: 'This package is read-only.' }; if (first.error) return toast(first.error, 'error')
+  ask(anchor(), { title: 'Extract constant', value: 'New_Constant', action: 'Extract', check: { label: 'Replace every equal expression in this subprogram', value: true }, compute: (v, all) => planned(R.extractConstant(...proj(), doc, a, b, v, { all })), run: r => app.apply(r.plan) })
+}
+const direct = f => () => editable() ? app.apply(f()) : toast('This package is read-only.')
+const named = direct(() => R.toggleNamed(...proj(), app.doc, app.editor.pos))
+const withs = direct(() => { const p = proj(); return R.organizeWiths(...p, app.analysis(), app.doc) })
+const bodies = direct(() => R.createBody(...proj(), docId(docInfoSafe(app.doc).name, 'spec', docInfoSafe(app.doc).board)))
+const removeCrate = n => ({ title: `Remove crate ${n}`, next: { docs: app.project.docs, crates: app.project.crates.filter(x => x !== n) }, focus: {} })
+const fixes = p => p.code === 'no-board' ? [] : p.code === 'crate-target' ? [{ title: `Remove ${p.crate}`, run: () => removeCrate(p.crate) }] : R.quickFixes(...proj(), app.analysis(), p)
+function actions(at = null) {
+  if (!editable()) return toast('This package belongs to a crate and is read-only.')
+  const pos = app.editor.pos, [a, b] = selection(), P = proj(), an = app.analysis(), here = (an.problems.get(app.doc) || []).filter(p => p.from <= pos && pos <= p.to), fx = here.flatMap(fixes), l = own(), t = R.toggleNamed(...P, app.doc, pos)
+  const lit = !R.extractConstant(...P, app.doc, a, b, 'Zz_New').error
+  menu(at || anchor(), [fx.length && { head: 'Fix' }, ...fx.map(f => ({ label: f.title, run: () => app.apply(f.run()) })), fx.length && 'line',
+    { label: l ? `Rename ${l[0].name}…` : 'Rename…', key: 'F2', run: rename, disabled: !l, note: l ? null : 'Cursor on a name of this project' },
+    { label: 'Move to package…', key: 'F6', run: move, disabled: !l || !R.movable(an, l), note: l && R.movable(an, l) ? null : 'Cursor on a subprogram of a package' },
+    { label: 'Extract procedure…', key: 'Mod+Shift+E', run: extractProc, disabled: a === b, note: a === b ? 'Select statements' : null },
+    { label: 'Extract constant…', key: 'Mod+Shift+K', run: extractConst, disabled: !lit, note: lit ? null : 'Cursor on a literal, or select an expression' },
+    { label: t.error ? 'Named arguments' : t.title, key: 'Mod+Shift+A', run: named, disabled: !!t.error, note: t.error ? 'Cursor in a call' : null },
+    { label: 'Organize with clauses', key: 'Mod+Shift+L', run: withs }, { label: 'Create missing bodies', run: bodies, disabled: app.isMain(app.doc) }], 'Refactor')
+}
+
+// ---- project menu, tree actions -------------------------------------------------
+const newPackage = (parent = '') => ask($('add-package'), { title: 'New package', value: parent ? parent + '.' : '', action: 'Create', hint: 'A dot makes a child package: Climate.Filter.', compute: v => v && !v.endsWith('.') ? {} : { error: v ? 'Type the name of the child.' : 'Type a name.' }, run: (r, v) => { const e = app.newPackage(v); if (e) toast(e, 'error') } })
+const symRename = s => () => rename(app.analysis() && s)
+const act = {
+  outline: () => palette('@', sources), fixes, addMain: () => app.change('Add procedure Main', { ...app.project.docs, [docId('main', 'body')]: 'procedure Main is\nbegin\n   null;\nend Main;\n' }, { doc: docId('main', 'body') }),
+  main: id => [{ label: 'Open', run: () => app.open(id) }, { label: 'Rename…', key: 'F2', run: () => symRename(app.analysis().units.get(id).main)() }],
+  pack: (p, full) => [p.spec && { label: 'Open spec', run: () => app.open(p.spec) }, p.body && { label: 'Open body', run: () => app.open(p.body) }, 'line',
+    p.name !== 'board' && { label: 'New child package…', run: () => newPackage(full) }, p.name !== 'board' && { label: 'Rename…', key: 'F2', run: () => symRename(app.analysis().units.get(p.spec || p.body).main)() },
+    p.name !== 'board' ? { label: 'Delete', run: () => app.deletePackage(p.name) } : { label: 'Board has one variant per target', disabled: true }].filter(Boolean),
+  symbol: s => [{ label: 'Go to declaration', key: 'F12', run: () => app.goto(s) }, app.bodyOf(s) && { label: 'Go to body', run: () => app.goto(app.bodyOf(s)) }, { label: 'Find references', key: 'Shift+F12', run: () => { app.goto(s, { focus: false }); app.references() } }, 'line',
+    { label: 'Rename…', key: 'F2', run: symRename(s) }, s.kind === 'subprogram' && { label: 'Move to package…', key: 'F6', run: () => move(s) }].filter(Boolean),
+  crate: (el, n, c, preset) => menu(el, [{ head: c ? c.description : 'Source not loaded in the click dummy' }, ...(c ? D.crateSpec(app, c) : []), !preset && 'line', !preset && { label: 'Remove crate', run: () => app.apply(removeCrate(n)) }], n),
+  event: (name, tid) => { const [p, e] = [name.split('.').slice(0, -1).join('.').toLowerCase(), name.split('.').pop().toLowerCase()], us = [docId(p, 'spec'), docId(p, 'spec', tid), docId(p, 'body'), docId(p, 'body', tid)].map(d => app.analysis().units.get(d)).filter(Boolean); const s = us.flatMap(u => u.symbols).find(x => x.lower === e); s ? app.goto(s) : toast(`${name} is no longer declared.`) },
+}
+
+function targetsPop() {
+  const btn = $('targets'), box = h('div'), draw = () => {
+    const sel = app.project.targets, lim = profileLimit(sel)
+    fill(box, TARGETS.map(t => { const on = sel.includes(t.id), would = clampProfile(app.wanted, [...sel, t.id])
+      return h('label.opt', h('input', { type: 'checkbox', id: 'target-' + t.id, checked: on, onchange: () => { app.setTargets(on ? sel.filter(x => x !== t.id) : [...sel, t.id]); draw(); $('target-' + t.id).focus() } }), h('b', t.name), h('small', `${t.mcu}, ${t.core}. Up to ${t.max}.${t.experimental ? ' Experimental.' : ''}`), !on && rank(would) < rank(app.project.profile) && h('small.why', `Would lower the runtime to ${would}.`)) }),
+    h('p.dim.fine', lim.by ? `Together they support up to ${PROFILES[lim.max].name}.` : 'Together they support every runtime.'))
+  }; draw(); popover(btn, 'Targets', h('h2', 'Targets'), box)
+}
+function runtimePop() {
+  const lim = profileLimit(app.project.targets)
+  popover($('runtime'), 'Runtime', h('h2', 'Runtime'), h('div', { role: 'radiogroup' }, PROFILES.map((p, i) => { const off = i > lim.max, by = off && app.project.targets.map(target).filter(t => rank(t.max) < i)
+    return h('label.opt', { class: off ? 'off' : '' }, h('input', { type: 'radio', name: 'rt', id: 'rt-' + p.id, disabled: off, checked: p.id === app.project.profile, onchange: () => { app.setProfile(p.id); closeAll() } }), h('b', p.name), h('small', p.note), off && h('small.why', `Not on ${by.map(t => `${t.short}${t.why ? `: ${t.why}` : ''}`).join('; ')}.`)) })))
+}
+
+// ---- build, upload, monitor --------------------------------------------------------
+let runNo = 0
+const writing = () => [...app.builds.values()].some(b => b.state === 'run' && b.writing)
+async function make(send) {
+  if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
+  app.editor.layout(); app.refresh(); closeAll()
+  const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map()
+  const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
+  panel.show('build')
+  const flash = async id => {
+    app.live.delete(id)
+    for await (const s of upload(id)) if (!set(id, { state: 'run', writing: true, step: s.step === 'Running' ? s.step : `Upload: ${s.step}`, at: s.at, action: null })) return
+    app.live.set(id, new Firmware(id, an)); set(id, { state: 'done', writing: false, step: 'Running on the board', live: true }); listen()
+    if (ids.every(x => app.builds.get(x)?.state === 'done') && [...app.live.values()].some(f => f.reports)) panel.show('monitor')
+  }
+  await Promise.all(ids.map(async id => {
+    const bad = [...an.problems.values()].flat().filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id)))
+    set(id, { state: 'run', step: 'Start', at: 0 })
+    if (bad.length) { await sleep(250); set(id, { state: 'failed', step: `${bad.length} ${bad.length === 1 ? 'error' : 'errors'}`, action: { label: 'Show', run: () => { panel.show('problems'); app.open(bad[0].doc, null, { pos: bad[0].from }) } } }); return }
+    let r; for await (const s of build(an, id)) { r = s; if (!set(id, { step: s.step, at: s.at })) return }
+    set(id, { flash: r.flash, ram: r.ram, state: 'done', step: 'Compiled' })
+    if (!send) return
+    const t = target(id)
+    if (app.devices.has(id)) return t.link.hold ? set(id, { state: 'wait', step: 'Compiled', action: { label: `${t.short} is ready`, run: () => flash(id) } }) : flash(id)
+    set(id, { state: 'wait', step: 'Compiled, waiting for the board', action: { label: `Connect ${target(id).short}`, run: () => D.pickDevice(target(id), () => { app.devices.set(id, true); flash(id) }) } })
+  }))
+}
+let ticker = null, t0 = 0
+function listen() {
+  if (ticker) return; t0 = t0 || performance.now()
+  ticker = setInterval(() => { if (app.hold || document.hidden) return; for (const [tid, f] of app.live || []) for (const e of f.tick()) panel.push({ tid, time: (performance.now() - t0) / 1000, name: `${e.sym.unit.name}.${e.sym.name}`, value: e.value }) }, 700)
+}
+
+// ---- commands ------------------------------------------------------------------------
+const save = () => { app.editor.layout(); app.save(); D.store(app) }
+const C = (group, title, key, run, more = []) => ({ group, title, key, run, more })
+const commands = [
+  C('Run', 'Check', 'Mod+R', () => make(false)), C('Run', 'Upload', 'Mod+U', () => make(true)), C('Run', 'Serial monitor', 'Mod+Shift+M', () => panel.show('monitor')),
+  C('Run', 'Choose targets', null, targetsPop), C('Run', 'Choose runtime', null, runtimePop),
+  C('Go to', 'Symbol', 'Mod+P', () => palette('', sources)), C('Go to', 'Symbol in this package', 'Mod+Shift+O', act.outline), C('Go to', 'Declaration, then body', 'F12', () => app.definition()), C('Go to', 'Spec or body', 'Mod+F12', () => app.otherPart(), ['Alt+O']),
+  C('Go to', 'References', 'Shift+F12', () => app.references()), C('Go to', 'Next subprogram', 'Alt+ArrowDown', () => app.step(1)), C('Go to', 'Previous subprogram', 'Alt+ArrowUp', () => app.step(-1)),
+  C('Go to', 'Back', isMac ? 'Mod+[' : 'Alt+ArrowLeft', () => app.go(-1)), C('Go to', 'Forward', isMac ? 'Mod+]' : 'Alt+ArrowRight', () => app.go(1)), C('Go to', 'Next problem', 'F8', () => nextProblem(1)), C('Go to', 'Previous problem', 'Shift+F8', () => nextProblem(-1)),
+  C('Change', 'Fixes and refactorings', 'Mod+.', () => actions(), ['Alt+Enter']), C('Change', 'Rename', 'F2', () => rename()), C('Change', 'Move to package', 'F6', () => move()), C('Change', 'Extract procedure', 'Mod+Shift+E', extractProc), C('Change', 'Extract constant', 'Mod+Shift+K', extractConst),
+  C('Change', 'Named or positional arguments', 'Mod+Shift+A', named), C('Change', 'Organize with clauses', 'Mod+Shift+L', withs), C('Change', 'Create missing bodies', null, () => docInfoSafe(app.doc) && !app.isMain(app.doc) ? bodies() : toast('Open one of your packages first.')), C('Change', 'Comment lines', 'Mod+/', () => app.editor.comment(), ['Mod+Shift+/']), C('Go to', 'Find in package', 'Mod+F', () => app.editor.find()), C('Change', 'Undo', 'Mod+Z', () => app.undo()), C('Change', 'Redo', 'Mod+Y', () => app.redo(), ['Mod+Shift+Z']),
+  C('Project', 'Commit or save', 'Mod+S', save), C('Project', 'New package', null, () => newPackage()), C('Project', 'Delete this package', null, () => { const i = docInfoSafe(app.doc); if (!i || app.isMain(app.doc) || i.name === 'board') return toast('Open one of your packages first.'); app.deletePackage(i.name) }),
+  C('Project', 'Add crate', null, () => D.addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => D.openGit(app)), C('Project', 'Open folder on disk', null, () => D.openDisk(app)), C('Project', 'Derived files', null, () => D.derived(app)),
+  C('View', 'Commands', 'Mod+Shift+P', () => palette('>', sources), ['F1']), C('View', 'Package list', 'Alt+1', () => side(true)), C('View', 'Source', 'Alt+2', () => app.editor.view.focus()), C('View', 'Results', 'Alt+3', () => { panel.show(panel.tab); $('tabs').querySelector('[aria-selected=true]').focus() }),
+  C('View', 'Close results', null, closePanel), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'What is real here', null, about),
+]
+function keysheet() { const g = new Map(); for (const c of commands) if (c.key) (g.get(c.group) || g.set(c.group, []).get(c.group)).push(c); g.get('Change').push({ title: 'Complete a name', key: 'Mod+ ' }); D.keys([...g]) }
+function about() { D.about(app, () => { setTimeout(() => D.guard(app, () => { app.devices.clear(); START(); toast('Back to the start.') })) }) }
+function nextProblem(d) { const l = app.allProblems().sort((a, b) => a.doc.localeCompare(b.doc) || a.from - b.from); if (!l.length) return toast('No problems.'); const at = p => p.doc.localeCompare(app.doc) || p.from - app.editor.pos; const p = d > 0 ? l.find(x => at(x) > 0) || l[0] : l.filter(x => at(x) < 0).pop() || l.at(-1); app.open(p.doc, null, { pos: p.from }); toast(app.problemText(p), p.severity === 'error' ? 'error' : '') }
+
+const pathOf = s => { const o = []; for (let x = s.scope?.owner; x; x = x.scope?.owner) o.unshift(x === x.unit.main ? x.unit.name : x.name); return o.join('.') }
+const entry = (s, boost = 0) => ({ name: s === s.unit.main ? s.unit.name : s.name, path: s === s.unit.main ? (s.unit.crate ? `crate ${s.unit.crate}` : s.kind === 'subprogram' ? 'starts here' : '') : pathOf(s) + (s.unit.board ? ` (${target(s.unit.board).short})` : ''), sig: s === s.unit.main ? '' : signature(s), mark: mark(s), boost, run: () => app.goto(s.kind === 'subprogram' ? app.bodyOf(s) || s : s) })
+const sources = {
+  all: () => { const an = app.analysis(), out = [], ws = app.worlds(), seen = new Set()
+    for (const w of ws) for (const u of w.units) { if (seen.has(u) || !u.main) continue; seen.add(u); if (u.crate) { out.push(entry(u.main, -25)); continue } if (u.board && u.board !== app.board) continue
+      for (const s of u.symbols) if ((s === u.main ? u.part === 'spec' || !an.units.has(docId(u.name, 'spec', u.board)) : /package|subprogram|type|object|task|protected/.test(s.kind) && !s.loop && s.scope?.owner && !/subprogram/.test(s.scope.owner.kind === 'subprogram' && s.scope.owner !== u.main ? 'subprogram' : '')) && w.canonical(s) === s) out.push(entry(s, s === u.main ? 5 : 0)) }
+    return out },
+  '>': () => commands.map(c => ({ name: c.title, path: c.group, key: c.key, run: () => c.run(), mark: null })),
+  '@': () => { const u = app.unitFor(app.doc); return u ? u.symbols.filter(s => s === u.main || (/package|subprogram|type|object|task|protected/.test(s.kind) && !s.loop)).map((s, i) => ({ ...entry(s, -i / 1000), run: () => app.goto(s) })) : [] },
+}
+
+const keyOf = e => { const k = e.key === 'Dead' || (e.altKey && /^(Digit|Key)/.test(e.code)) ? e.code.replace(/^(Digit|Key)/, '') : e.key; return [(isMac ? e.metaKey : e.ctrlKey) && 'Mod', e.shiftKey && 'Shift', e.altKey && 'Alt', k.length === 1 ? k.toUpperCase() : k].filter(Boolean).join('+') }
+const bound = new Map(commands.flatMap(c => [c.key, ...c.more].filter(Boolean).map(k => [k, c])))
+// Where / needs Shift (German keyboards), Ctrl+/ arrives as Ctrl+Shift+/.
+addEventListener('keydown', e => {
+  if (e.isComposing || e.getModifierState?.('AltGraph')) return
+  const k = keyOf(e), c = bound.get(k); if (!c) return
+  const inDialog = document.querySelector('dialog[open]'), field = e.target.matches?.('input,textarea,select')
+  if (field && /^Mod\+(Shift\+)?(Z|Y|A)$/.test(k)) return
+  if (/^(F2|F6|F12|Shift\+F12|Delete)$/.test(k) && e.target.closest?.('#tree')) return
+  e.preventDefault(); e.stopPropagation(); if (inDialog && !inDialog.classList.contains('palette')) return
+  inDialog?.close(); c.run()
+}, true)
+
+// ---- layout --------------------------------------------------------------------------
+function splitter(el, prop, min, max, read) {
+  const set = v => { document.documentElement.style.setProperty(prop, Math.round(Math.max(min, Math.min(max(), v))) + 'px') }, get = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(prop))
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); const m = x => set(read(x)); el.addEventListener('pointermove', m); el.addEventListener('pointerup', () => el.removeEventListener('pointermove', m), { once: true }) })
+  el.addEventListener('keydown', e => { const d = { ArrowLeft: -24, ArrowRight: 24, ArrowUp: 24, ArrowDown: -24 }[e.key]; if (d) { set(get() + d); e.preventDefault() } })
+}
+splitter($('split'), '--side', 170, () => innerWidth - 260, e => e.clientX)
+splitter($('hsplit'), '--low', 110, () => innerHeight - 220, e => innerHeight - $('status').offsetHeight - e.clientY)
+
+const btn = (id, ...k) => fill($(id), ...k)
+btn('nav-toggle', icon('menu')); btn('check', icon('check'), h('span', 'Check')); btn('upload', icon('upload'), h('span', 'Upload')); btn('find', icon('search', 16), h('span', 'Go to symbol'), h('kbd', keyLabel('Mod+P'))); btn('more', icon('dots'))
+btn('add-package', icon('plus', 16)); btn('add-crate', icon('plus', 16)); btn('back', icon('back', 16)); btn('fwd', icon('fwd', 16)); btn('refactor', icon('wand', 16), h('span', 'Refactor')); btn('panel-toggle', icon('close', 16)); $('project').append(icon('down', 14))
+$('check').title = keyLabel('Mod+R'); $('check').setAttribute('aria-label', 'Check'); $('upload').title = keyLabel('Mod+U'); $('upload').setAttribute('aria-label', 'Upload'); $('refactor').title = keyLabel('Mod+.'); $('refactor').setAttribute('aria-label', 'Refactor'); $('find').setAttribute('aria-label', 'Go to symbol')
+function side(on, focus = true) {
+  document.body.classList.toggle('side-open', on); const open = document.body.classList.contains('side-open'); $('nav-toggle').setAttribute('aria-expanded', String(open))
+  if (open && focus) $('tree').querySelector('[tabindex="0"]')?.focus()
+}
+function closePanel() { const had = $('panel').contains(document.activeElement); document.body.classList.remove('panel-open'); if (had) app.editor.view.focus() }
+$('side').addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('side-open')) { side(false); if (innerWidth <= 820) $('nav-toggle').focus(); else app.editor.view.focus() } })
+const on = (id, f) => { $(id).onclick = f }
+on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimePop); on('find', () => palette('', sources))
+on('add-package', () => newPackage()); on('add-crate', () => D.addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
+on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about)
+on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => D.openGit(app) }, { label: 'Open folder on disk…', run: () => D.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit and push…' : app.storage.kind === 'disk' ? 'Save to folder' : 'Store project…', key: 'Mod+S', run: save }, { label: 'Derived files…', run: () => D.derived(app) }], 'Project'))
+on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, 'line', { label: 'What is real here', run: about }]))
+addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
+
+const tree = new Tree($('tree'), app, act), panel = new Panel(app, act)
+const draw = () => { tree.render(); header(app); editorHead(app, act); status(app); crates($('crates'), app, act); if (panel.tab !== 'monitor') panel.render() }
+let frame = 0
+setHome(el => { const r = el?.dataset?.key && [...$('tree').querySelectorAll('[role=treeitem]')].find(x => x.dataset.key === el.dataset.key); r ? r.focus() : app.editor.view.focus() })
+for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => { if (e === 'pagehide' || document.hidden) app.flush() })
+app.on(what => {
+  if (what === 'load') { runNo++; panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
+  if (!app.project || !app.doc) return
+  if (what === 'refs') return panel.show('refs')
+  if (what === 'width' || what === 'saved') return status(app)
+  if (what === 'cursor') { editorHead(app, act); return tree.render() }
+  if (what === 'doc' && innerWidth <= 820) side(false, false)
+  cancelAnimationFrame(frame); frame = requestAnimationFrame(draw)
+})
+app.mount($('editor'))
+if (!app.restore()) START()
+draw()
+window.adaIde = { app, setSpeed, commands }     // for the browser tests
+

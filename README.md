@@ -1,0 +1,35 @@
+# Ada web IDE (click dummy)
+
+A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
+
+**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring.
+**Simulated:** compiler, sizes, boards, upload, monitor readings, Git, folder access.
+
+## Run
+
+```
+npm start                 # http://localhost:8137, no installation needed
+npm test                  # formatter, analysis, refactorings (38 tests)
+npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
+```
+
+Drafts are kept in the browser. "Click dummy" at the bottom right resets everything.
+
+## Try
+
+1. Drag the line between package list and source, and watch the source lay itself out.
+2. In `Main`, put the cursor on `Blink` and press F2.
+3. Open Targets, add ESP32-C3 and remove Uno. Runtime now offers light-tasking. Choose it, add Uno again, and the runtime drops back to light.
+4. Press Upload, connect both boards and click an event in the monitor.
+
+## Rebuild the data
+
+```
+node tools/build-data.mjs <ada-machine checkout>      # package specs and samples
+tools/check-samples.sh <ada-machine checkout>         # samples against a native GNAT
+tools/vendor-codemirror.sh                            # editor bundle
+```
+
+## Licences
+
+The IDE is under AGPL-3.0-or-later. Ada code that ends up on targets, meaning the samples, the specs in `data/` and everything the IDE generates, is under Apache-2.0 WITH LLVM-exception. [LICENSING.md](LICENSING.md) has the details and the third-party parts.

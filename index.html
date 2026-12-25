@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ada web IDE</title>
+<meta name="claude:search" content="Click dummy of a browser-only Ada IDE for the Ada Machine platform: packages instead of files, source laid out for the width of the view, several targets at once, refactoring, Alire crates, simulated build, upload and serial monitor.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="bar">
+  <button id="nav-toggle" class="on-mask" aria-label="Packages" aria-expanded="false"></button>
+  <button id="project" class="on-mask" aria-haspopup="menu"><span id="project-name">Ada</span></button>
+  <div id="run"><button id="check" class="on-mask"></button><button id="upload" class="go"></button></div>
+  <button id="targets" class="on-mask pick" aria-haspopup="dialog"></button>
+  <button id="runtime" class="on-mask pick" aria-haspopup="dialog"></button>
+  <span class="grow"></span>
+  <button id="find" class="on-mask"></button>
+  <button id="more" class="on-mask" aria-label="Menu" aria-haspopup="menu"></button>
+</header>
+<div id="work">
+  <nav id="side" aria-label="Project">
+    <div class="sidehead"><h2 id="tree-title">Packages</h2><button id="add-package" class="quiet" aria-label="New package"></button></div>
+    <div id="tree" role="tree" aria-labelledby="tree-title"></div>
+    <div class="sidehead"><h2>Crates</h2><button id="add-crate" class="quiet" aria-label="Add crate from Alire"></button></div>
+    <div id="crates"></div>
+  </nav>
+  <div id="split" class="split" role="separator" aria-orientation="vertical" aria-label="Width of the package list" tabindex="0"></div>
+  <main>
+    <div id="edhead">
+      <button id="back" class="quiet" aria-label="Back"></button><button id="fwd" class="quiet" aria-label="Forward"></button>
+      <div id="crumb"></div>
+      <div id="variant" class="seg" role="group" aria-label="Board variant"></div>
+      <div id="part" class="seg" role="group" aria-label="Part of the package"></div>
+      <button id="refactor" class="quiet" aria-haspopup="menu"></button>
+    </div>
+    <div id="editor"></div>
+    <div id="hsplit" class="split h" role="separator" aria-orientation="horizontal" aria-label="Height of the panel" tabindex="0"></div>
+    <section id="panel" aria-label="Results">
+      <div id="panelhead"><div id="tabs" role="tablist"></div><button id="panel-toggle" class="quiet" aria-label="Close panel"></button></div>
+      <div id="panel-body" role="tabpanel" tabindex="0"></div>
+    </section>
+  </main>
+</div>
+<footer id="status">
+  <button id="st-storage" class="quiet"></button><button id="commit">Commit</button>
+  <button id="st-problems" class="quiet"></button><span id="st-layout"></span>
+  <span class="grow"></span><span id="st-saved" class="dim"></span><button id="about" class="quiet">Click dummy</button>
+</footer>
+<div id="toast" role="status" popover="manual" hidden></div>
+<script type="module" src="src/ui/main.js"></script>
+</body>
+</html>

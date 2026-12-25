@@ -1,0 +1,13 @@
+{
+  "name": "ada-web-ide",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Click dummy of a browser-only Ada IDE for the Ada Machine platform",
+  "license": "AGPL-3.0-or-later AND (Apache-2.0 WITH LLVM-exception) AND MIT AND OFL-1.1",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node test/browser/ui.mjs"
+  }
+}
