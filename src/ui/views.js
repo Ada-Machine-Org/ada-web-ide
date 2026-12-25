@@ -140,16 +140,17 @@ export class Panel {
       return h('div.build', { class: b.state + (b.sim ? ' sim' : '') }, h('div.line', h('b', t.name), h('span.dim', b.step), b.state === 'wait' && t.link.hold && h('span.dim.fine', `${t.link.hold}.`), h('span.does', b.save && h('button', { onclick: b.save.run }, icon('save', 16), b.save.label), b.action && h('button', { onclick: b.action.run }, /^(Connect|.* is ready)/.test(b.action.label) && icon('usb', 16), b.action.label))),
         b.state === 'run' && h('progress', { max: 1, value: b.at, 'aria-label': `${t.name}: ${b.step}` }),
         b.detail && h('p.dim.fine.detail', b.detail),
-        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Saved images are real. Blink and Two Tasks run on a real Pico, the rest is so far tried in emulators only. ', 'Uploads are simulated.')]
+        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Images are real, and so is the upload to the Pico. Blink and Two Tasks run on a real Pico, the rest is so far tried in emulators only. ', 'Uploads to other boards are simulated.')]
   }
   meter(n, v, max) { return h('div', h('dt', n), h('dd', `${kb(v)} of ${kb(max)}`, h('span.meter', { 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, Math.min(100, v / max * 100))}%` })))) }
   monitor() {
     const app = this.app, live = app.live || new Map()
-    if (!live.size) return h('p.empty', 'Upload the program to see what the boards report.')
+    const written = [...app.builds].filter(([, b]) => b.real).map(([id]) => h('p.note', `The ${target(id).short} runs your program. It reports over ${target(id).serial}, which the IDE cannot read yet.`))
+    if (!live.size) return written.length ? written : h('p.empty', 'Upload the program to see what the boards report.')
     const silent = [...live].filter(([, f]) => !f.reports), rows = this.log.filter(r => !this.only || r.tid === this.only)
     return [h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, h('button', { 'aria-pressed': String(!this.only), onclick: () => { this.only = null; this.render() } }, 'All boards'), [...live.keys()].map(id => h('button', { 'aria-pressed': String(this.only === id), onclick: () => { this.only = id; this.render() } }, target(id).short))), h('button', { onclick: () => { app.hold = !app.hold; this.render() } }, app.hold ? 'Resume' : 'Pause'), h('button', { onclick: () => { this.log = []; this.render() } }, 'Clear'), h('span.dim.fine', 'Simulated readings. Event names come from your source.')),
       [...live.keys()].map(target).filter(t => /adapter/.test(t.serial || '')).map(t => h('p.dim.fine', `${t.short} talks over ${t.serial}, not over its own USB port.`)),
-      silent.map(([id]) => h('p.note', `${target(id).short}: this program reports no events.`)),
+      written, silent.map(([id]) => h('p.note', `${target(id).short}: this program reports no events.`)),
       h('table.log', { id: 'log' }, h('thead', h('tr', ['Time', 'Board', 'Event', 'Value'].map(x => h('th', { scope: 'col' }, x)))), h('tbody', rows.map(r => this.logRow(r))))]
   }
   logRow(r) { return h('tr', h('td', r.time.toFixed(1) + ' s'), h('td', target(r.tid).short), h('td', h('button.link', { onclick: () => this.act.event(r.name, r.tid) }, r.name)), h('td', r.value ?? '')) }

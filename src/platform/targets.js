@@ -18,7 +18,7 @@ export const TARGETS = [
     runtimes: { light: 'light_rp2040 16.1.0', 'light-tasking': 'light_tasking_rp2040 16.1.0', embedded: 'embedded_rp2040 16.1.0' },
     image: { type: 'UF2', how: 'Saved $. Hold BOOTSEL while plugging in the Pico, then copy the file to the drive RPI-RP2.' },
     serial: 'GP0/GP1 through a USB-serial adapter',
-    link: { api: 'WebUSB', how: 'PICOBOOT', usb: '2e8a:0003', device: 'RP2 Boot', again: 'The Pico enters its bootloader only with BOOTSEL held, so that is needed for every upload.', hint: 'Hold BOOTSEL while plugging in the Pico.', hold: 'Hold BOOTSEL and plug in' },
+    link: { real: true, api: 'WebUSB', how: 'PICOBOOT', usb: '2e8a:0003', device: 'RP2 Boot', again: 'The Pico enters its bootloader only with BOOTSEL held, so that is needed for every upload.', hint: 'Hold BOOTSEL while plugging in the Pico.', hold: 'Hold BOOTSEL and plug in. The program on it is replaced' },
     sim: { flash: 9200, ram: 3400, perToken: 9, start: 25.3, phase: 0, steps: ['Enter PICOBOOT', 'Erase', 'Write', 'Reboot'] },
   },
   {

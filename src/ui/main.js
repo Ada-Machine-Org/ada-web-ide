@@ -13,6 +13,7 @@ import { docId, docInfo } from '../platform/project.js'
 import { program, place, merge, misfit, doubtful } from '../platform/program.js'
 import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
+import * as pico from '../device/pico.js'
 import { Compiler } from '../compiler/compiler.js'
 import { kitFor, Misfit } from '../compiler/driver.js'
 
@@ -140,10 +141,15 @@ function saveImage(id, r) {
   const name = app.project.name.toLowerCase() + r.name.slice(r.name.lastIndexOf('.')), a = h('a', { href: URL.createObjectURL(new Blob([r.file], { type: 'application/octet-stream' })), download: name })
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast(target(id).image.how.replaceAll('$', name))
 }
-const writing = () => [...app.builds.values()].some(b => b.state === 'run' && b.writing)
+/** The Pico being written now, also after its project was closed; and what to do with the next one that is plugged in. */
+let busy = false, waiting = null
+pico.onPlugged(dev => waiting?.(dev))
+addEventListener('beforeunload', e => { if (busy) e.preventDefault() })
+const writing = () => busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll()
+  waiting = null
   const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map()
   const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => [id, { kit: kitOf(id), prog: program(stored, id) }]))
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
@@ -151,8 +157,34 @@ async function make(send) {
   const flash = async id => {
     app.live.delete(id)
     for await (const s of upload(id)) if (!set(id, { state: 'run', writing: true, step: `Upload, simulated: ${s.step}`, at: s.at, action: null })) return
-    app.live.set(id, new Firmware(id, an)); set(id, { state: 'done', writing: false, step: 'Running on a simulated board', live: true }); listen()
-    if (ids.every(x => app.builds.get(x)?.state === 'done') && [...app.live.values()].some(f => f.reports)) panel.show('monitor')
+    app.live.set(id, new Firmware(id, an)); set(id, { state: 'done', writing: false, step: 'Running on a simulated board', live: true }); listen(); settled()
+  }
+  const settled = () => { if (ids.every(x => app.builds.get(x)?.state === 'done') && [...app.live.values()].some(f => f.reports)) panel.show('monitor') }
+  /** Upload to a real Pico: now if one is there, else as soon as one is connected. */
+  const real = async (id, r) => {
+    const t = target(id), run = async dev => {
+      if (!dev || busy || !alive()) return
+      waiting = null; if (app.stale) return set(id, { state: 'failed', step: 'Not uploaded', detail: 'The source has changed since this build. Press Upload again.', action: null })
+      busy = true
+      try {
+        await pico.write(dev, r.image, (step, at) => set(id, { state: 'run', writing: true, step: `Upload: ${step}`, at, action: null, detail: 'You can let go of BOOTSEL.' }))
+        set(id, { state: 'done', writing: false, step: 'Written, running on the Pico', detail: null, real: true })
+        if (alive()) {
+          settled(); const back = waiting = () => { waiting = null; set(id, { real: false, step: 'Written, but the Pico is in its bootloader again', detail: 'BOOTSEL was still held. Plug it in without BOOTSEL to start the program.' }); panel.show('build') }
+          setTimeout(() => { if (waiting === back) waiting = null }, 4000)
+        }
+      } catch (e) {
+        if (!(e instanceof pico.UploadError)) throw e
+        console.info(e.title, e.cause || ''); set(id, { state: 'failed', writing: false, step: e.title, detail: e.message, action: { label: 'Try again', run: () => wait() } }); if (alive()) waiting = run       // or plug it in again
+      } finally { busy = false }
+    }
+    const wait = async () => {
+      app.live.delete(id)
+      if (!pico.supported()) return set(id, { state: 'failed', step: 'Compiled, but this browser cannot reach USB devices', detail: 'Use Chrome or Edge on a computer, or save the UF2 file and copy it to the Pico.', action: null })
+      const there = await pico.known(); if (!alive()) return; if (there.length === 1) return run(there[0])
+      set(id, { state: 'wait', step: 'Compiled, waiting for the board', detail: null, action: { label: `Connect ${t.short}`, run: async () => { const dev = await pico.choose(); if (dev) run(dev); else if (alive() && !busy) set(id, { detail: 'No Pico chosen. It is in the list as "RP2 Boot" only if BOOTSEL was held while it was plugged in.' }) } } }); waiting = run
+    }
+    await wait()
   }
   await Promise.all(ids.map(async id => {
     const bad = [...an.problems.values()].flat().filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id))), { kit, prog } = jobs.get(id)
@@ -165,6 +197,7 @@ async function make(send) {
     set(id, { flash: r.flash, ram: r.ram, state: 'done', step: compiled, sim: !kit, detail: kit ? null : `The compiler in the browser does not cover ${target(id).short} with the ${prof} runtime yet. Types were not checked, and the sizes are invented.`, save: kit && { label: `Save ${image.type}`, run: () => saveImage(id, r) } })
     if (!send) return
     const t = target(id)
+    if (kit && t.link.real) return real(id, r)
     if (app.devices.has(id)) return t.link.hold ? set(id, { state: 'wait', step: compiled, action: { label: `${t.short} is ready`, run: () => flash(id) } }) : flash(id)
     set(id, { state: 'wait', step: `${compiled}, waiting for the board`, action: { label: `Connect ${target(id).short}`, run: () => D.pickDevice(target(id), () => { app.devices.set(id, true); flash(id) }) } })
   }))

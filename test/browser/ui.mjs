@@ -27,6 +27,13 @@ async function scene(name, { quiet, ...opt }, f) {
   await ctx.close()
 }
 
+/** Puts a pretended Pico where the page looks for USB devices. chosen: what Chrome's dialog returns; present: already allowed and plugged in. */
+const fakePico = (p, o = {}) => p.evaluate(async o => {
+  const { FakePico } = await import('/test/fake-pico.js'), real = navigator.usb, w = window.fake = { pico: null, asked: 0, plug(t) { w.pico = new FakePico(t); w.allowed = true; real.dispatchEvent(Object.assign(new Event('connect'), { device: w.pico })) } }
+  if (o.present) { w.pico = new FakePico(o.present); w.allowed = true }
+  const usb = { getDevices: async () => w.allowed && w.pico?.present ? [w.pico] : [], requestDevice: async () => { w.asked++; if (o.none) throw Object.assign(new Error('No device selected.'), { name: 'NotFoundError' }); w.pico ||= new FakePico(o.trouble); w.allowed = true; return w.pico } }
+  Object.defineProperty(navigator, 'usb', { value: usb, configurable: true })
+}, o)
 const scenes = [
   ['source follows the width of the view, storage does not', {}, async (t, p) => {
     await t.cursor('board@pico#body', 'RP2040.I2C0.Enable'); const a = await t.text(), saved = await t.app(() => adaIde.app.canonicalProject().docs['board@pico#body'])
@@ -79,8 +86,8 @@ const scenes = [
     await t.key('Control+r'); await t.built(); const b = await p.locator('#panel-body').innerText(); assert.match(b, /ESP32-C3 DevKit\s+\d+ error/); assert.match(b, /Raspberry Pi Pico\s+Compiled/); await t.shot('build-mixed')
   }],
   ['upload to two boards, monitor leads back to the source', {}, async (t, p) => {
-    await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await t.shot('device'); await p.locator('dialog button.primary').click(); await p.locator('text=Connect Uno').click(); await p.locator('dialog button.primary').click()
-    await p.waitForSelector('#log tbody tr:nth-child(4)', { timeout: 8000 }); const m = await p.locator('#log').innerText(); assert.match(m, /Pico/); assert.match(m, /Uno/); assert.match(m, /Events\.Measured/); await t.shot('monitor')
+    await fakePico(p); await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real); await p.locator('text=Connect Uno').click(); await t.shot('device'); await p.locator('dialog button.primary').click()
+    await p.waitForSelector('#log tbody tr:nth-child(4)', { timeout: 8000 }); const m = await p.locator('#log').innerText(); assert.doesNotMatch(m, /Pico/, 'no invented readings from a real board'); assert.match(m, /Uno/); assert.match(await p.locator('#panel-body').innerText(), /Pico runs your program/); assert.match(m, /Events\.Measured/); await t.shot('monitor')
     await p.locator('#log td button').first().click(); await t.wait(100); assert.equal(await t.doc(), 'events#spec'); assert.equal(await t.sel(), 'Measured')
   }],
   ['problems offer fixes', {}, async (t, p) => {
@@ -119,6 +126,23 @@ const scenes = [
     const look = () => p.evaluate(() => { const v = adaIde.app.editor.view, text = v.state.doc.toString(), lines = [...document.querySelectorAll('.cm-line')], ends = []; for (let n = 1; n <= v.state.doc.lines; n++) { const l = v.state.doc.line(n); ends.push(+((v.coordsAtPos(l.to, -1).right - v.coordsAtPos(l.from, 1).left) / v.defaultCharacterWidth - l.length).toFixed(1) + 0) } const y = e => e.getBoundingClientRect().top; return { text, ends, heights: lines.map(l => +l.getBoundingClientRect().height.toFixed(2)), exp: lines.map(l => [...l.querySelectorAll('.a-exp')].map(e => e.textContent).join('')).filter(Boolean), raised: getComputedStyle(document.querySelector('.a-exp')).top } })
     const a = await look(); assert.deepEqual(a.exp, ['10', '(N - 1)', "Integer'Max (N, 4)"]); assert.ok(a.ends.every(x => Math.abs(x) <= 0.1), a.ends.join()); assert.equal(new Set(a.heights).size, 1); assert.match(a.raised, /^-/); await t.shot('exponents')
     await p.click('#more'); await p.locator('text=Turn ligatures off').click(); const b = await look(); assert.equal(b.raised, 'auto'); assert.equal(b.text, a.text)
+  }],
+  ['a real Pico: connect once, then plugging in is enough', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await fakePico(p); await t.key('Control+u'); await t.wait(60); await t.built(); const body = () => p.locator('#panel-body').innerText()
+    assert.match(await body(), /waiting for the board[^]*Hold BOOTSEL/); await t.shot('pico-wait'); await p.locator('text=Connect Pico').click(); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real); assert.match(await body(), /Written, running on the Pico/); await t.shot('pico-done')
+    const [d] = await Promise.all([p.waitForEvent('download'), p.locator('text=Save UF2').click()]), u = fs.readFileSync(await d.path()), n = u.length / 512, image = Buffer.concat(Array.from({ length: n }, (_, i) => u.subarray(512 * i + 32, 512 * i + 288))), used = image.findLastIndex(b => b) + 1      // what follows only fills the page
+    assert.ok(used > 1000); assert.deepEqual(Buffer.from(await t.app(n => [...fake.pico.flash.slice(0, n)], used)), image.subarray(0, used), 'the same bytes as in the UF2 file'); assert.ok(await t.app(() => fake.pico.rebooted && !adaIde.app.live.size)); await p.click('#tab-monitor'); assert.match(await body(), /Pico runs your program[^]*cannot read yet/)
+    await t.key('Control+u'); await t.wait(60); await t.built(); assert.match(await body(), /waiting for the board/); await t.app(() => fake.plug()); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real); assert.equal(await t.app(() => fake.asked), 1, 'the dialog came once')
+    await t.app(() => fake.plug()); await t.wait(100); assert.match(await body(), /in its bootloader again[^]*BOOTSEL was still held/); await t.app(() => fake.plug()); await t.wait(300); assert.equal(await t.app(() => fake.pico.log.length), 0, 'without Upload nothing is written')
+    await t.app(() => { fake.pico = null }); await t.key('Control+u'); await t.wait(60); await t.built(); await t.cursor('main#body', '500', 0, 3); await p.keyboard.type('250'); await t.wait(300); await t.app(() => fake.plug()); await t.wait(200); assert.match(await body(), /Not uploaded[^]*has changed/); assert.equal(await t.app(() => fake.pico.log.length), 0, 'an old build is not written')
+    await t.key('Control+u'); await t.wait(60); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real); assert.equal(await t.app(() => fake.asked), 1, 'one that is already there is used at once')
+  }],
+  ['a real Pico: what goes wrong is said, and can be tried again', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await fakePico(p, { none: true }); await t.key('Control+u'); await t.wait(60); await t.built(); const body = () => p.locator('#panel-body').innerText()
+    await p.locator('text=Connect Pico').click(); await t.wait(100); assert.match(await body(), /No Pico chosen/); await t.app(() => fake.plug({ deny: true })); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.state === 'failed'); assert.match(await body(), /No access to the Pico[^]*UF2/); await t.shot('pico-access')
+    await t.app(() => fake.plug({ unplugAt: 3 })); await p.waitForFunction(() => /stopped/.test(adaIde.app.builds.get('pico')?.step)); assert.match(await body(), /Hold BOOTSEL/); await t.app(() => { fake.pico = null }); await p.locator('text=Try again').click(); await t.wait(100); assert.match(await body(), /waiting for the board/)
+    await t.app(() => fake.plug()); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real)
+    await p.evaluate(() => Object.defineProperty(navigator, 'usb', { value: undefined, configurable: true })); await t.key('Control+u'); await t.wait(60); await t.built(); assert.match(await body(), /this browser cannot reach USB devices[^]*UF2/)
   }],
   ['shortcut sheet and about', {}, async (t, p) => { await t.key('Control+Shift+?'); await p.waitForSelector('.keys'); await t.shot('keys'); await t.key('Escape'); await p.click('#about'); await t.shot('about') }],
   ['dark', { colorScheme: 'dark' }, async (t, p) => { await p.click('#tree [data-key="p:board"]'); await t.wait(200); await t.shot('dark'); await t.key('Control+.'); await t.wait(150); await t.shot('dark-menu') }],
@@ -287,7 +311,7 @@ const scenes = [
     await t.cursor('main#body', 'Board.Setup;'); await t.app(() => adaIde.app.editor.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: '/', code: 'Digit7', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))); assert.match(await t.text(), /-- Board\.Setup;/); assert.equal(await p.locator('dialog').count(), 0)
   }],
   ['events in Board, derived files, messages above dialogs', {}, async (t, p) => {
-    await p.click('#project'); await p.locator('text=Open from Git').click(); await p.locator('text=github.com/Ada-Machine-Org').click(); await p.locator('dialog button.primary').click(); await t.wait(250); await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await p.locator('dialog button.primary').click(); await p.waitForSelector('#log tbody tr', { timeout: 8000 }); await p.locator('#log td button').first().click(); await t.wait(150); assert.match(await t.doc(), /^board@pico/)
+    await p.click('#project'); await p.locator('text=Open from Git').click(); await p.locator('text=github.com/Ada-Machine-Org').click(); await p.locator('dialog button.primary').click(); await t.wait(250); await t.app(() => { adaIde.app.project.profile = 'embedded'; adaIde.app.refresh() }); await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await p.locator('dialog button.primary').click(); await p.waitForSelector('#log tbody tr', { timeout: 8000 }); await p.locator('#log td button').first().click(); await t.wait(150); assert.match(await t.doc(), /^board@pico/)
     await p.click('#project'); await p.locator('text=Derived files').click(); assert.ok(await p.evaluate(() => [...document.querySelectorAll('dialog .pre')].every(e => e.clientHeight >= Math.min(200, e.scrollHeight)))); await t.shot('derived'); await t.key('Escape')
     await p.click('#add-crate'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.wait(100); assert.ok(await p.evaluate(() => document.getElementById('toast').matches(':popover-open')), 'in the top layer'); await t.shot('toast')
   }],

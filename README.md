@@ -4,8 +4,8 @@
 
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
 
-**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking) and the Uno (light). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico; everything else has only been run in emulators so far.
-**Simulated:** builds for the ESP32-C3 and the embedded runtime, boards, upload, monitor readings, Git, folder access.
+**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking) and the Uno (light). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico; everything else has only been run in emulators so far. **Upload to the Pico** goes over WebUSB, in Chrome and Edge.
+**Simulated:** builds for the ESP32-C3 and the embedded runtime, the other boards and uploading to them, monitor readings, Git, folder access.
 
 **Try it online:** https://ada-machine-org.github.io/ada-web-ide/ (Chrome or Edge recommended). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
 
@@ -13,7 +13,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages (53 tests)
+npm test                  # formatter, analysis, refactorings, compiler messages, upload (57 tests)
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
@@ -27,7 +27,14 @@ The first Check or Upload loads the compiler, about 14 MB for one board. Drafts 
 3. Open Targets, add ESP32-C3 and remove Uno. Runtime now offers light-tasking. Choose it, add Uno again, and the runtime drops back to light.
 4. In `Main`, change `Healthy : Boolean;` to `Healthy : Boolean := 3;` and press Check. The compiler's message appears at its place.
 5. Undo it, press Check and save the UF2 file for the Pico.
-6. Press Upload, connect both boards and click an event in the monitor.
+6. Press Upload and connect the Uno, which is simulated. Open Monitor and click an event.
+7. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
+
+## Upload to the Pico
+
+- **Linux:** the browser needs permission. Put `SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", MODE="0660", TAG+="uaccess"` into `/etc/udev/rules.d/70-pico.rules` and run `sudo udevadm control --reload`.
+- **Windows:** install the WinUSB driver for "RP2 Boot (Interface 1)" once with [Zadig](https://zadig.akeo.ie/).
+- **Without either:** save the UF2 file and copy it to the drive RPI-RP2.
 
 ## Rebuild the data
 

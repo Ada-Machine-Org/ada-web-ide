@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SIMULATED. Stands where the uploader and the serial monitor will be, and where
+// SIMULATED. Stands where the uploaders for the Uno and the ESP32-C3 and the serial monitor will be (the Pico's is in src/device), and where
 // the compiler has no kit yet (see kitFor in src/compiler/driver.js). Its build
 // steps, sizes, transfers and measurements are invented.
 import { target } from '../platform/targets.js'
