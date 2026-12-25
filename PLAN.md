@@ -25,6 +25,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
+| Costs of each subprogram on hover | Stack use and, if possible, a measure of complexity such as the number of instructions ([plan](#costs-of-each-subprogram)) | Planned only |
 | Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([plan](#shared-sessions-stretch-goal)) | Planned only |
 
 Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
@@ -130,6 +131,16 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 - **Git:** github.com and gitlab.com do not allow Git transfers directly from web pages. Either use their REST APIs or run a small proxy. GitLab sign-in works without a server; GitHub needs a small service for the token exchange, or a personal access token.
 - **Alire:** the index can be read from the browser. Crate archives on GitHub cannot, but single files can, from `raw.githubusercontent.com` at the commit the index pins. That covers crates hosted on GitHub without a proxy; others need one or a mirror. The Ada Machine crates are not in the index yet. Its `rp2040_hal` and `bme280` are different crates with the same names, which needs a decision before Ada Machine publishes.
 
+## Costs of each subprogram
+
+Goal: pointing at a procedure or function also shows what it costs on each selected target, as of the last build.
+
+- **Stack use:** the image already contains the fixed stack frame of each subprogram (`stackFrames` in `src/compiler/image.js`), which the build uses to refuse programs that cannot fit. Not included: frames whose size depends on data. The figure of most use is the frame plus the deepest path of calls. That needs the call graph, and has no upper limit for recursion, calls through access values and dispatching calls.
+- **Complexity:** the number of machine instructions, or the size in bytes, can be taken from the image. It says nothing about loops, so it is not a running time. Cyclomatic complexity would come from the source and be the same on every target.
+- **Inlining:** link-time optimisation merges many small subprograms into their callers. These have no figures of their own; the hover says "inlined" instead of 0.
+- **Generics and overloading:** an instance has figures of its own. Names in the image have to be matched to declarations in the source, including overloaded ones.
+- **Age:** after an edit the figures are marked as out of date until the next build.
+
 ## Shared sessions (stretch goal)
 
 Several people work on one project at the same time. The host presses Share session and sends a link; whoever opens it is in. Source goes from browser to browser over an encrypted WebRTC data channel, and no server stores it.
@@ -186,6 +197,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
 | 7. Analysis | Compiler messages replace the built-in checks; the symbol model stays for navigation and refactoring |
+| 8. Costs on hover | Pointing at a subprogram shows its stack use and instruction count for each target, from the last build |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it |
 
 ## Licences
