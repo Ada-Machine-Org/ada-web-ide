@@ -105,7 +105,8 @@ export function palette(start, sources) {
 export function dialog(title, body, buttons = [], { wide = false } = {}) {
   closeAll(); const back = document.activeElement, dlg = h(`dialog.sheet${wide ? '.wide' : ''}`, { 'aria-labelledby': 'dlg-title' }), close = () => dlg.close()
   const err = h('p.bad', { role: 'alert', hidden: true }), fail = m => { err.textContent = m; err.hidden = !m; return false }
-  const press = async b => { fail(''); const r = await b.run?.(fail); if (r !== false) close() }
+  let busy = false      // a button that asks a server must not be pressed twice
+  const press = async b => { if (busy) return; busy = true; form.setAttribute('aria-busy', 'true'); fail(''); try { if (await b.run?.(fail) !== false) close() } finally { busy = false; form.removeAttribute('aria-busy') } }
   const form = h('form', { onsubmit: e => { e.preventDefault(); const b = buttons.find(x => x.primary); if (b) press(b) } },
     h('header', h('h2', { id: 'dlg-title' }, title), h('button.quiet', { type: 'button', 'aria-label': 'Close', onclick: close }, icon('close'))),
     h('div.body', body(close, dlg)), err,

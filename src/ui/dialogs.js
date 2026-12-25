@@ -1,31 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Dialogs for projects, storage, crates and help. Everything beyond the browser is simulated here.
+// Dialogs for projects, crates and help. Those for storing are in storing.js.
 import { h, keyLabel, plural, keepFocus } from './dom.js'
 import { dialog, toast } from './overlays.js'
-import { NAMES, unitCase } from './app.js'
 import { docInfo, manifest, boardManifest, fileName } from '../platform/project.js'
 import { INDEX, target } from '../platform/targets.js'
 import { isIdentifier, KEYWORDS } from '../ada/syntax.js'
 import { signature } from '../ada/model.js'
 
-const text = (id, label, value, type = 'text') => { const i = h('input', { id, type, autocomplete: 'off', spellcheck: 'false' }); i.value = value; return [i, h('label.field', h('span', label), i)] }
-const cards = (name, list) => h('div.cards', { role: 'radiogroup' }, list.map((c, i) => h('label.card', h('input', { type: 'radio', name, id: `${name}-${i}`, value: c.value, checked: i === 0 }), h('b', c.label), h('small', c.note))))
-const picked = (dlg, name) => dlg.querySelector(`input[name=${name}]:checked`)?.value
+export const text = (id, label, value, type = 'text') => { const i = h('input', { id, type, autocomplete: 'off', spellcheck: 'false' }); i.value = value; return [i, h('label.field', h('span', label), i)] }
+export const cards = (name, list) => h('div.cards', { role: 'radiogroup' }, list.map((c, i) => h('label.card', h('input', { type: 'radio', name, id: `${name}-${i}`, value: c.value, checked: i === 0 }), h('b', c.label), h('small', c.note))))
+export const picked = (dlg, name) => dlg.querySelector(`input[name=${name}]:checked`)?.value
 /** Where users get the source of the version they are using (AGPL, section 13). */
 const SOURCE = 'https://github.com/Ada-Machine-Org/ada-web-ide'
 /** The page is served by GitHub Pages, so GitHub sees who visits it. */
 const PRIVACY = 'https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement'
 const PAGES = 'https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection'
-const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label)
-const REPOS = [
-  { value: 'climate_station', repo: 'https://github.com/example/climate-station', branch: 'main', note: 'BME280 sensor, alarm, serial log. Sample project.' },
-  { value: 'two_tasks', repo: 'https://gitlab.com/example/two-tasks', branch: 'main', note: 'Two tasks on the light-tasking runtime. Sample project.' },
-  { value: 'spike1_pico', repo: 'https://github.com/Ada-Machine-Org/ada-machine', branch: 'main', note: 'spike1_pico, as it is in the Ada Machine repository.' },
-]
+export const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label)
 /** Leaving a project with changes is always the person's decision. */
 export function guard(app, go) {
   const n = app.changeText(); if (!n) return go()
-  dialog('Leave this project?', () => h('p', `In ${app.project.name}, ${n} changed since the last ${app.storage.kind === 'git' ? 'commit' : 'save'}. The draft in this browser is replaced when another project opens.`), [{ label: 'Stay' }, { label: 'Discard changes and continue', primary: true, run: () => { setTimeout(go) } }])
+  dialog('Leave this project?', () => h('p', `In ${app.project.name}, ${n} changed since ${app.storage.kind === 'git' ? 'the last commit' : app.storage.kind === 'disk' ? 'the last save' : 'the start. The project is not stored anywhere yet'}. The draft in this browser is replaced when another project opens.`), [{ label: 'Stay' }, { label: 'Discard changes and continue', primary: true, run: () => { setTimeout(go) } }])
 }
 
 export const newProject = app => guard(app, () => {
@@ -41,35 +35,6 @@ export const newProject = app => guard(app, () => {
     app.load(p, { kind: 'browser' }, {}, null); toast(`${n} is ready.`)
   } }])
 })
-export const openGit = app => guard(app, () => {
-  let dlg; const [branch, field] = text('git-branch', 'Branch', 'main')
-  dlg = dialog('Open from Git', () => [cards('repo', REPOS.map(r => ({ value: r.value, label: r.repo.replace('https://', ''), note: r.note }))), field, h('p.dim.fine', 'Simulated: these repositories are built in. The product takes any address and signs in at the host.')],
-    [{ label: 'Open', primary: true, run: () => { const r = REPOS.find(x => x.value === picked(dlg, 'repo')); app.load(app.sample(r.value), { kind: 'git', repo: r.repo, branch: branch.value.trim() || 'main' }) } }])
-})
-export const openDisk = app => guard(app, () => {
-  let dlg; dlg = dialog('Open folder on disk', () => [cards('folder', Object.keys(NAMES).filter(n => n !== 'spike1_pico').map(n => ({ value: n, label: `ada/${n}`, note: 'Folder with alire.toml and src' }))), h('p.dim.fine', 'Simulated. In the product Chrome shows its own folder dialog here and asks once for permission to write.')],
-    [{ label: 'Open folder', primary: true, run: () => { const n = picked(dlg, 'folder'); app.load(app.sample(n), { kind: 'disk', folder: `ada/${n}` }) } }])
-})
-export function store(app) {
-  if (app.storage.kind !== 'browser') return commit(app)
-  let dlg; const [repo, f1] = text('store-repo', 'Repository', `https://github.com/example/${app.project.name.toLowerCase().replace(/_/g, '-')}`, 'url')
-  dlg = dialog('Store project', () => [cards('place', [{ value: 'git', label: 'Online Git repository', note: 'Branch main. Every commit is pushed.' }, { value: 'disk', label: 'Folder on this computer', note: `ada/${app.project.name.toLowerCase()}` }]), f1, h('p.dim.fine', 'Simulated: nothing leaves this browser.')],
-    [{ label: 'Store', primary: true, run: fail => {
-      if (picked(dlg, 'place') === 'disk') app.storage = { kind: 'disk', folder: `ada/${app.project.name.toLowerCase()}` }
-      else { if (!/^https:\/\/[\w.-]+\/\S+$/.test(repo.value.trim())) return fail('Enter the https address of the repository.'); app.storage = { kind: 'git', repo: repo.value.trim(), branch: 'main' } }
-      app.stored(); toast(`${app.project.name} is stored (simulated).`)
-    } }])
-}
-export function commit(app) {
-  const ch = app.changes(), git = app.storage.kind === 'git'; const set = app.settingsChanged(); if (!ch.length && !set.length) return toast('Nothing has changed.')
-  const by = new Map(); for (const c of ch) (by.get(docInfo(c.id).name) || by.set(docInfo(c.id).name, []).get(docInfo(c.id).name)).push(c)
-  const done = () => { const what = app.changeText(); app.stored(); toast(`${what[0].toUpperCase() + what.slice(1)} ${git ? 'committed and pushed' : 'saved'} (simulated).`) }
-  if (!git) return done()
-  const names = [...[...by.keys()].map(unitCase), ...set], [msg, field] = text('commit-msg', 'Message', `Update ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' and others' : ''}`)
-  dialog('Commit and push', () => [field, h('ul', [...by].map(([n, l]) => h('li', h('b', unitCase(n)), ' ', h('span.dim', l.every(x => x.state === 'new') ? 'new' : l.every(x => x.state === 'removed') ? 'removed' : [...new Map(l.flatMap(x => x.symbols).map(s => [s.name, s.state === 'changed' ? s.name : `${s.name} (${s.state})`])).values()].join(', ') || 'context'))), set.length > 0 && h('li', h('b', 'Project settings'), ' ', h('span.dim', set.map(k => `${k}: ${[].concat(app.settingsOf()[k]).join(', ') || 'none'}`).join('; ')))),
-    h('p.dim.fine', `Goes to ${app.storage.repo.replace('https://', '')}, branch ${app.storage.branch}. Commits carry your name and e-mail address, and in a public repository everyone can read them for good. Use a no-reply address if you do not want that.`),
-    h('p.dim.fine', 'Simulated: nothing leaves this browser.')], [{ label: 'Cancel' }, { label: 'Commit and push', primary: true, run: fail => { if (!msg.value.trim()) return fail('Say in a few words what changed.'); done() } }])
-}
 
 export function addCrate(app) {
   let q = '', list
@@ -90,8 +55,9 @@ export const keys = groups => dialog('Keyboard shortcuts', () => h('div.keys', g
 export const about = (app, reset) => dialog('What is real here', () => h('div.prose',
   h('a.logo.about-logo', { href: 'https://github.com/Ada-Machine-Org', target: '_blank', rel: 'noopener', title: 'Ada Machine on GitHub' }, h('img', { src: 'assets/logo.png', width: 80, height: 80, alt: 'Ada Machine on GitHub' })),
   h('p', h('b', 'Real: '), 'parsing, layout for the current width, name resolution against the Ada Machine package specs, problems per target, navigation, completion and every refactoring. The compiler too: GNAT with LLVM, running in this browser, for the Pico (light and light-tasking), the Uno, and the ESP32-C3 as long as the program has no tasks. The images you save are complete programs, and the costs of each subprogram are read from them, but not for the ESP32-C3 yet. Blink and Two Tasks run on a real Raspberry Pi Pico; everything else has only been tried in emulators so far. Upload writes to the Pico over USB and to the Uno and the ESP32-C3 over a serial port. The monitor shows what the Uno reports, and the Pico through a USB-serial adapter. That needs Chrome or Edge. Upload and monitor have only been tried with emulators and pretended ports yet, not with a real board.'),
-  h('p', h('b', 'Simulated: '), 'builds for the ESP32-C3 with tasks and for the embedded runtime, readings of the ESP32-C3, Git and folder access.'),
-  h('p', h('b', 'Privacy: '), 'your source is compiled here and stays in this browser, as does the draft it keeps. This site is hosted by GitHub, which logs the IP addresses of visitors: ', link(PRIVACY, 'GitHub’s privacy statement'), ', ', link(PAGES, 'about GitHub Pages'), '.'),
+  h('p', 'Projects are stored in folders of this computer, in Chrome and Edge, and in repositories on github.com and gitlab.com. Committing has so far been tried only against imitations of these two hosts.'),
+  h('p', h('b', 'Simulated: '), 'builds for the ESP32-C3 with tasks and for the embedded runtime, and readings of the ESP32-C3.'),
+  h('p', h('b', 'Privacy: '), 'your source is compiled here and stays in this browser, as does the draft it keeps, until you store the project elsewhere. GitHub or GitLab are contacted only when you open or commit something there. They then see your IP address, and commits show your name and e-mail address. An access token is kept in memory until the page is closed. This site is hosted by GitHub, which logs the IP addresses of visitors: ', link(PRIVACY, 'GitHub’s privacy statement'), ', ', link(PAGES, 'about GitHub Pages'), '.'),
   h('p', 'While you type, the analysis covers names, arguments, literal ranges and runtime limits. Types are checked in full by the compiler, when you press Check, where it covers the board and runtime.'),
   h('p', h('b', 'Licence: '), 'the IDE is free software under the ', link('LICENSE.txt', 'AGPL, version 3 or later'), ', without any warranty. Ada code it generates for your project is under ', link('data/LICENSE.txt', 'Apache 2.0 with LLVM exception'), ', so your firmware is not bound by the AGPL. The compiler is ', link('compiler/README.md', 'under the GPL and other licences'), ', and what it adds to your firmware is under the GCC runtime library exception or licences that only ask for a notice. ', link(SOURCE, 'Source code'), '.'),
   h('p.dim.fine', `Crate specs: ada-machine ${app.library.source.commit}, ${app.library.source.license}. Editor: CodeMirror, `, link('vendor/LICENSE-codemirror.txt', 'MIT'), '. Fonts: Spline Sans, ', link('fonts/LICENSE-spline-sans.txt', 'OFL 1.1'), ', Fira Code, ', link('fonts/LICENSE-fira-code.txt', 'OFL 1.1'), ', and JetBrains Mono, ', link('fonts/LICENSE-jetbrains-mono.txt', 'OFL 1.1'), '.')), [{ label: 'Reset the click dummy', run: reset }, { label: 'Close', primary: true }])

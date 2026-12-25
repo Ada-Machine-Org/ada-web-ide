@@ -59,11 +59,12 @@ export class App {
   }
   settingsOf(p = this.project) { return { targets: [...p.targets], runtime: p.profile, crates: [...p.crates] } }
   /** The repository or folder now holds what is on screen. */
-  stored() { this.base = this.canonicalProject().docs; this.baseSettings = this.settingsOf(); this.save(); this.emit('project') }
+  stored(docs = this.canonicalProject().docs, settings = this.settingsOf()) { this.base = docs; this.baseSettings = settings; this.save(); this.emit('project') }
   /** Boards this version no longer knows leave a stored draft without taking it along. */
   dropUnknown(s) {
     const known = d => { const b = docInfo(d).board; return !b || target(b) }, only = o => Object.fromEntries(Object.entries(o || {}).filter(([d]) => known(d)))
     if (!s?.project) return
+    if (s.storage?.kind !== 'browser' && !s.storage?.v) s.storage = { kind: 'browser' }      // from the time when Git and folders were simulated
     s.project.targets = s.project.targets.filter(target); s.project.docs = only(s.project.docs); s.base = only(s.base)
     if (s.settings) s.settings.targets = s.settings.targets.filter(target)
     if (!s.project.targets.length) s.project.targets = [TARGETS[0].id]

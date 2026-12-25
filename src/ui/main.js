@@ -6,6 +6,7 @@ import { App, docInfoSafe } from './app.js'
 import { Tree, Panel, crates, header, editorHead, status, mark } from './views.js'
 import { toast, menu, popover, ask, palette, closeAll, changesOf, setHome } from './overlays.js'
 import * as D from './dialogs.js'
+import * as S from './storing.js'
 import * as R from '../ada/refactor.js'
 import { format } from '../ada/format.js'
 import { signature } from '../ada/model.js'
@@ -22,7 +23,7 @@ import { Boards } from './boards.js'
 
 const library = await (await fetch(new URL('../../data/library.json', import.meta.url))).json()
 const app = new App(library); app.onToast = toast
-const START = () => app.load(app.sample('climate_station'), { kind: 'git', repo: 'https://github.com/example/climate-station', branch: 'main' })
+const START = () => app.load(app.sample('climate_station'), { kind: 'browser' })
 
 // ---- refactorings ------------------------------------------------------------
 const anchor = () => { const c = app.editor.coords(); return { getBoundingClientRect: () => ({ left: c.left, top: c.top, bottom: c.bottom }) } }
@@ -220,7 +221,7 @@ function listen() {
 }
 
 // ---- commands ------------------------------------------------------------------------
-const save = () => { app.editor.layout(); app.save(); D.store(app) }
+const save = () => { app.editor.layout(); app.save(); S.save(app) }
 // Symbols such as := and => are shown joined, unless this browser was told otherwise.
 const PLAIN = 'ada-web-ide/plain-symbols', plain = () => document.documentElement.classList.contains('plain-symbols')
 try { document.documentElement.classList.toggle('plain-symbols', !!localStorage.getItem(PLAIN)) } catch { /* blocked */ }
@@ -235,7 +236,7 @@ const commands = [
   C('Change', 'Fixes and refactorings', 'Mod+.', () => actions(), ['Alt+Enter']), C('Change', 'Rename', 'F2', () => rename()), C('Change', 'Move to package', 'F6', () => move()), C('Change', 'Extract procedure', 'Mod+Shift+E', extractProc), C('Change', 'Extract constant', 'Mod+Shift+K', extractConst),
   C('Change', 'Named or positional arguments', 'Mod+Shift+A', named), C('Change', 'Organize with clauses', 'Mod+Shift+L', withs), C('Change', 'Create missing bodies', null, () => docInfoSafe(app.doc) && !app.isMain(app.doc) ? bodies() : toast('Open one of your packages first.')), C('Change', 'Comment lines', 'Mod+/', () => app.editor.comment(), ['Mod+Shift+/']), C('Go to', 'Find in package', 'Mod+F', () => app.editor.find()), C('Change', 'Undo', 'Mod+Z', () => app.undo()), C('Change', 'Redo', 'Mod+Y', () => app.redo(), ['Mod+Shift+Z']),
   C('Project', 'Commit or save', 'Mod+S', save), C('Project', 'New package', null, () => newPackage()), C('Project', 'Delete this package', null, () => { const i = docInfoSafe(app.doc); if (!i || app.isMain(app.doc) || i.name === 'board') return toast('Open one of your packages first.'); app.deletePackage(i.name) }),
-  C('Project', 'Add crate', null, () => D.addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => D.openGit(app)), C('Project', 'Open folder on disk', null, () => D.openDisk(app)), C('Project', 'Derived files', null, () => D.derived(app)),
+  C('Project', 'Add crate', null, () => D.addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => S.openGit(app)), C('Project', 'Open folder on disk', null, () => S.openDisk(app)), C('Project', 'Get changes of others', null, () => S.pull(app)), C('Project', 'Derived files', null, () => D.derived(app)),
   C('View', 'Commands', 'Mod+Shift+P', () => palette('>', sources), ['F1']), C('View', 'Package list', 'Alt+1', () => side(true)), C('View', 'Source', 'Alt+2', () => app.editor.view.focus()), C('View', 'Results', 'Alt+3', () => { panel.show(panel.tab); $('tabs').querySelector('[aria-selected=true]').focus() }),
   C('View', 'Close results', null, closePanel), C('View', 'Ligatures on or off', null, ligatures), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'What is real here', null, about),
 ]
@@ -290,7 +291,7 @@ const on = (id, f) => { $(id).onclick = f }
 on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimePop); on('find', () => palette('', sources))
 on('add-package', () => newPackage()); on('add-crate', () => D.addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
 on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about)
-on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => D.openGit(app) }, { label: 'Open folder on disk…', run: () => D.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit and push…' : app.storage.kind === 'disk' ? 'Save to folder' : 'Store project…', key: 'Mod+S', run: save }, { label: 'Derived files…', run: () => D.derived(app) }], 'Project'))
+on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => S.openGit(app) }, { label: 'Open folder on disk…', run: () => S.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit…' : app.storage.kind === 'disk' ? (app.away ? 'Reconnect folder' : 'Save to folder') : 'Store project…', key: 'Mod+S', run: save }, app.storage.kind !== 'browser' && { label: 'Get changes of others', run: () => S.pull(app) }, { label: 'Derived files…', run: () => D.derived(app) }], 'Project'))
 on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, 'line', { label: 'What is real here', run: about }]))
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
 
@@ -301,7 +302,7 @@ let frame = 0
 setHome(el => { const r = el?.dataset?.key && [...$('tree').querySelectorAll('[role=treeitem]')].find(x => x.dataset.key === el.dataset.key); r ? r.focus() : app.editor.view.focus() })
 for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => { if (e === 'pagehide' || document.hidden) app.flush() })
 app.on(what => {
-  if (what === 'load') { runNo++; boards.reset(); panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
+  if (what === 'load') { app.away = false; runNo++; boards.reset(); panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
   if (!app.project || !app.doc) return
   if (what === 'refs') return panel.show('refs')
   if (what === 'width' || what === 'saved') return status(app)
@@ -311,6 +312,7 @@ app.on(what => {
 })
 app.mount($('editor'))
 if (!app.restore()) START()
+S.connect(app); addEventListener('focus', () => S.look(app))
 draw()
 window.adaIde = { app, setSpeed, commands }     // for the browser tests
 
