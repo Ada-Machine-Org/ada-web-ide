@@ -202,6 +202,6 @@ Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-e
 
 ## Open questions for Ada Machine
 
-1. Should the names `rp2040_hal` and `bme280` change before publishing to Alire?
+1. Ada Machine gets [its own Alire index](https://github.com/RREE/ada-machine-index), so crate names may repeat those of the community index. With both indexes active, though, alr 2.1.0 takes the highest version from either: `rp2040_hal` then means the community's 2.7.1. Which version ranges keep the two apart?
 2. The repository has no written formatting rules. Are the ones derived from its sources acceptable as the standard?
 3. For shared sessions: who would run the relay and the STUN server, and where?

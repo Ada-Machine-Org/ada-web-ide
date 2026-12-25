@@ -54,7 +54,7 @@ WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool,
 
 The first three replace the text repairs of experiment 1. All but the last belong upstream.
 
-The tasking runtime for the Pico needed three changes in its inline assembler, which `pack.mjs` makes: two instructions in a spelling LLVM does not accept, and one access to a register the Pico does not have, in code that is never called there. The Uno's runtime got the third parameter that GNAT 16 passes to the secondary stack; without it, functions returning `String` and tagged types stopped the compiler. The heap was changed on the Uno (`free`) and on the Pico with tasking, which has no compare-and-swap.
+The tasking runtime for the Pico needed three changes in its inline assembler, which `pack.mjs` makes: two instructions in a spelling LLVM does not accept, and one access to a register the Pico does not have, in code that is never called there. The Uno's runtime got the third parameter that GNAT-LLVM passes to the secondary stack; without it, functions returning `String` and tagged types stopped the compiler. The heap was changed on the Uno (`free`) and on the Pico with tasking, which has no compare-and-swap.
 
 ## Not covered
 

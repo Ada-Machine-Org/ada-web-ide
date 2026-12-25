@@ -32,7 +32,7 @@ Bytes. RAM is static data; the Pico's includes 2 KB of reserved stack. LLVM uses
 | "Optimise for size" is not passed on to LLVM | GNAT-LLVM | Larger code | Marking the functions `minsize optsize` |
 | `-ffunction-sections` is ignored without a message | GNAT-LLVM | Unused code stays in the image | Link-time optimisation |
 | `System.GCC_Builtins.Sei` does not exist in LLVM | avrada_rts | Does not link | A two-instruction routine |
-| `a-tags.adb` does not compile: `SS_Allocate` has another parameter in GNAT 16 | avrada_rts | No tagged types on the Uno | Left out, not needed here |
+| `a-tags.adb` does not compile: `SS_Allocate` lacks a parameter that GNAT-LLVM passes. GCC 15.3 and 16.1 compile it | avrada_rts | No tagged types on the Uno | Left out, not needed here |
 | GNU linker script syntax, relocations in avr-gcc's debug data | `lld` for AVR | Does not link | Adapted script, debug data removed |
 
 The array error can be reproduced without Ada, from four lines of LLVM IR. LLVM's main branch still has the same setting (`DYNAMIC_STACKALLOC` as `Expand`); it was not tested there. The first two errors belong in bug reports to GNAT-LLVM and LLVM.

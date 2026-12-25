@@ -47,7 +47,7 @@ if (tasking) {                                     // same configuration as the 
   ]) change(f, was, is)
 }
 if (!pico) { rts = A + '/avrada_rts'; put('/rts', [...sources(rts + '/gnat'), ...sources(rts + '/config'), ['gnat.adc', rts + '/gnat.adc']]) }
-if (!pico) {                                       // GNAT 16 also passes the alignment; the runtime was written for an older one
+if (!pico) {                                       // GNAT-LLVM also passes the alignment, which GCC does not
   const is = "$1;\n      Alignment    : SSE.Storage_Count := Standard'Maximum_Alignment)", was = /(procedure SS_Allocate\s+\(Addr\s*: out (?:System\.)?Address;\s+Storage_Size : SSE\.Storage_Count)\)/
   change('s-secsta.ads', was, is); change('s-secsta.adb', was, is)
   change('s-memory.adb', '(Intrinsic, c_free, "__builtin_free")', '(C, c_free, "free")')                       // LLVM has no such intrinsic
