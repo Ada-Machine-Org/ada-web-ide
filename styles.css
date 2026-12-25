@@ -71,6 +71,8 @@ main { container: view / inline-size; flex: 1; min-width: 0; display: flex; flex
 .cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--sel) !important }
 /* Only Ada's compound symbols are joined, not look-alikes in strings. Comments use Unicode instead. Both fonts have the same character width. */
 :root:not(.plain-symbols) .cm-content .a-op { font-variant-ligatures: normal }
+/* Exponents: smaller, but spaced so that each character keeps its width: .85 * (.6em + .1059em) = .6em */
+:root:not(.plain-symbols) .cm-content :is(.a-pow, .a-exp) { position: relative; top: -.22em } :root:not(.plain-symbols) .cm-content .a-exp { font-size: .85em; letter-spacing: .1059em }
 .a-kw { color: var(--kw); font-weight: 600 } .a-num { color: var(--num) } .a-str { color: var(--str) } .a-com { color: var(--com); font-family: var(--comment); font-style: italic; line-height: 0 } .a-type { color: var(--type) } .a-pkg { color: var(--pkg) }
 .a-same { background: var(--same); border-radius: 2px } .a-same.write { background: var(--same-w) }
 .cm-editor .cm-matchingBracket { background: var(--same) !important; outline: 1px solid var(--focus) }

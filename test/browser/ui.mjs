@@ -114,6 +114,12 @@ const scenes = [
     await p.reload(); await p.waitForFunction(() => window.adaIde?.app.doc); assert.ok(await p.evaluate(() => document.documentElement.classList.contains('plain-symbols')))
     await p.click('#more'); await p.locator('text=Turn ligatures on').click(); await p.evaluate(() => document.fonts.ready); await t.wait(200); assert.deepEqual(await shots(), joined)
   }],
+  ['exponents are raised without taking other room', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; P.docs['main#body'] = `procedure Main is\n   N : Integer := 3;\n   A : Integer := 2 ** 10 + N;\n   B : Integer := N ** (N - 1) * 2;\n   C : Integer := 2 ** Integer'Max (N, 4) - 1;\nbegin\n   null;\nend Main;\n`; a.load(P, { kind: 'browser' }) }); await p.evaluate(() => document.fonts.ready); await t.wait(300)
+    const look = () => p.evaluate(() => { const v = adaIde.app.editor.view, text = v.state.doc.toString(), lines = [...document.querySelectorAll('.cm-line')], ends = []; for (let n = 1; n <= v.state.doc.lines; n++) { const l = v.state.doc.line(n); ends.push(+((v.coordsAtPos(l.to, -1).right - v.coordsAtPos(l.from, 1).left) / v.defaultCharacterWidth - l.length).toFixed(1) + 0) } const y = e => e.getBoundingClientRect().top; return { text, ends, heights: lines.map(l => +l.getBoundingClientRect().height.toFixed(2)), exp: lines.map(l => [...l.querySelectorAll('.a-exp')].map(e => e.textContent).join('')).filter(Boolean), raised: getComputedStyle(document.querySelector('.a-exp')).top } })
+    const a = await look(); assert.deepEqual(a.exp, ['10', '(N - 1)', "Integer'Max (N, 4)"]); assert.ok(a.ends.every(x => Math.abs(x) <= 0.1), a.ends.join()); assert.equal(new Set(a.heights).size, 1); assert.match(a.raised, /^-/); await t.shot('exponents')
+    await p.click('#more'); await p.locator('text=Turn ligatures off').click(); const b = await look(); assert.equal(b.raised, 'auto'); assert.equal(b.text, a.text)
+  }],
   ['shortcut sheet and about', {}, async (t, p) => { await t.key('Control+Shift+?'); await p.waitForSelector('.keys'); await t.shot('keys'); await t.key('Escape'); await p.click('#about'); await t.shot('about') }],
   ['dark', { colorScheme: 'dark' }, async (t, p) => { await p.click('#tree [data-key="p:board"]'); await t.wait(200); await t.shot('dark'); await t.key('Control+.'); await t.wait(150); await t.shot('dark-menu') }],
   ...[[400, 780], [700, 900]].map(([w, h]) => [`fits ${w} px`, { viewport: { width: w, height: h }, deviceScaleFactor: 2 }, async (t, p) => {

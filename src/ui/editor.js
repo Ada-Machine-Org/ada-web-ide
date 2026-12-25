@@ -16,13 +16,25 @@ export const reflow = Annotation.define()
 const setNames = StateEffect.define()
 
 const mark = c => Decoration.mark({ class: c })
-const CLASS = { kw: mark('a-kw'), num: mark('a-num'), str: mark('a-str'), char: mark('a-str'), com: mark('a-com'), type: mark('a-type'), package: mark('a-pkg'), subprogram: mark('a-sub'), decl: mark('a-decl') }, SYMBOL = mark('a-op')
+const CLASS = { kw: mark('a-kw'), num: mark('a-num'), str: mark('a-str'), char: mark('a-str'), com: mark('a-com'), type: mark('a-type'), package: mark('a-pkg'), subprogram: mark('a-sub'), decl: mark('a-decl') }, SYMBOL = mark('a-op'), POWER = mark('a-op a-pow'), EXPONENT = mark('a-exp')
+/** The token after the operand that starts at token k: a literal, a name with its selectors and arguments, or a parenthesis. */
+function operandEnd(T, k) {
+  const close = i => { let d = 0; for (; i < T.length; i++) { if (T[i].s === '(') d++; else if (T[i].s === ')' && !--d) return i + 1 } return 0 }
+  if (T[k]?.s === '(') return close(k)
+  if (T[k]?.k === 'num') return k + 1
+  if (T[k]?.k !== 'id') return 0
+  for (k++; T[k];) { if (T[k].s === '(') { k = close(k); if (!k) return 0 } else if (/^['.]$/.test(T[k].s) && T[k + 1]) k += T[k + 1].s === '(' ? 1 : 2; else break }
+  return k
+}
 function paint(text, names) {
   const L = lex(text), out = [], com = c => out.push(CLASS.com.range(c.from, c.to))
-  for (const t of L.toks) {
+  for (const [k, t] of L.toks.entries()) {
     t.lead.forEach(com)
     if (CLASS[t.k]) out.push(CLASS[t.k].range(t.from, t.to))
-    else if (t.k === 'op' && t.to - t.from === 2) out.push(SYMBOL.range(t.from, t.to))      // := => <= >= /= .. ** <> << >>
+    else if (t.s === '**') {
+      const e = operandEnd(L.toks, k + 1), to = e && L.toks[e - 1].to, one = e && !text.slice(t.from, to).includes('\n')      // an exponent across lines stays as it is
+      out.push((one ? POWER : SYMBOL).range(t.from, t.to)); if (one) out.push(EXPONENT.range(L.toks[k + 1].from, to))
+    } else if (t.k === 'op' && t.to - t.from === 2) out.push(SYMBOL.range(t.from, t.to))      // := => <= >= /= .. ** <> << >>
     else if (t.k === 'id') { const n = names?.get(t.from); if (n && CLASS[n]) out.push(CLASS[n].range(t.from, t.to)) }
     t.trail.forEach(com)
   }
