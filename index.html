@@ -6,18 +6,20 @@
 <title>Ada web IDE</title>
 <meta name="claude:search" content="Click dummy of a browser-only Ada IDE for the Ada Machine platform: packages instead of files, source laid out for the width of the view, several targets at once, refactoring, Alire crates, simulated build, upload and serial monitor.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="assets/logo.png">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header id="bar">
-  <button id="nav-toggle" class="on-mask" aria-label="Packages" aria-expanded="false"></button>
-  <button id="project" class="on-mask" aria-haspopup="menu"><span id="project-name">Ada</span></button>
-  <div id="run"><button id="check" class="on-mask"></button><button id="upload" class="go"></button></div>
-  <button id="targets" class="on-mask pick" aria-haspopup="dialog"></button>
-  <button id="runtime" class="on-mask pick" aria-haspopup="dialog"></button>
+  <img class="logo" src="assets/logo.png" width="32" height="32" alt="Ada Machine">
+  <button id="nav-toggle" class="on-bar" aria-label="Packages" aria-expanded="false"></button>
+  <button id="project" class="on-bar" aria-haspopup="menu"><span id="project-name">Ada</span></button>
+  <div id="run"><button id="check" class="on-bar"></button><button id="upload" class="go"></button></div>
+  <button id="targets" class="on-bar pick" aria-haspopup="dialog"></button>
+  <button id="runtime" class="on-bar pick" aria-haspopup="dialog"></button>
   <span class="grow"></span>
-  <button id="find" class="on-mask"></button>
-  <button id="more" class="on-mask" aria-label="Menu" aria-haspopup="menu"></button>
+  <button id="find" class="on-bar"></button>
+  <button id="more" class="on-bar" aria-label="Menu" aria-haspopup="menu"></button>
 </header>
 <div id="work">
   <nav id="side" aria-label="Project">

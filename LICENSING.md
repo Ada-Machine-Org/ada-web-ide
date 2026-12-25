@@ -6,6 +6,7 @@
 | Ada code for targets: `data/`, and Ada code the IDE generates | [Apache-2.0 WITH LLVM-exception](data/LICENSE.txt) |
 | `vendor/codemirror.js` | MIT, notices in [vendor/LICENSE-codemirror.txt](vendor/LICENSE-codemirror.txt) |
 | `fonts/` | SIL Open Font License 1.1, texts in `fonts/` |
+| `assets/logo.png` | Logo of the [Ada Machine organisation](https://github.com/Ada-Machine-Org), cropped and scaled. Not covered by the licences above; its terms are not stated yet |
 
 Copyright (C) 2026 the Ada web IDE authors, except where a file says otherwise.
 `data/library.json` contains package specs and a sample project from [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), under the same licence as the rest of `data/`.

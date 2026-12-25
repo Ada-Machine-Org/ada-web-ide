@@ -85,6 +85,7 @@ export const derived = app => dialog('Derived files', () => {
 }, [], { wide: true })
 export const keys = groups => dialog('Keyboard shortcuts', () => h('div.keys', groups.map(([g, l]) => [h('h3', g), l.map(c => h('div', h('span', c.title), h('kbd', keyLabel(c.key))))])), [], { wide: true })
 export const about = (app, reset) => dialog('What is real here', () => h('div.prose',
+  h('img.logo.about-logo', { src: 'assets/logo.png', width: 80, height: 80, alt: 'Logo of Ada Machine' }),
   h('p', h('b', 'Real: '), 'parsing, layout for the current width, name resolution against the Ada Machine package specs, problems per target, navigation, completion and every refactoring.'),
   h('p', h('b', 'Simulated: '), 'compiling, sizes, USB and serial devices, upload, monitor readings, Git and folder access. Nothing you type leaves this browser.'),
   h('p', 'The analysis covers names, arguments, literal ranges and runtime limits. It does not check types in full, as the real compiler will.'),

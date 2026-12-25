@@ -1,3 +1,5 @@
+<img src="assets/logo.png" alt="Ada Machine" width="96">
+
 # Ada web IDE (click dummy)
 
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
@@ -5,12 +7,15 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 **Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring.
 **Simulated:** compiler, sizes, boards, upload, monitor readings, Git, folder access.
 
+**Try it online:** https://ada-machine-org.github.io/ada-web-ide/ (Chrome or Edge recommended). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
+
 ## Run
 
 ```
 npm start                 # http://localhost:8137, no installation needed
 npm test                  # formatter, analysis, refactorings (38 tests)
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
+PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
 
 Drafts are kept in the browser. "Click dummy" at the bottom right resets everything.
