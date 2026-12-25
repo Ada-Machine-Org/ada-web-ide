@@ -177,6 +177,10 @@ function listen() {
 
 // ---- commands ------------------------------------------------------------------------
 const save = () => { app.editor.layout(); app.save(); D.store(app) }
+// Symbols such as := and => are shown joined, unless this browser was told otherwise.
+const PLAIN = 'ada-web-ide/plain-symbols', plain = () => document.documentElement.classList.contains('plain-symbols')
+try { document.documentElement.classList.toggle('plain-symbols', !!localStorage.getItem(PLAIN)) } catch { /* blocked */ }
+const ligatures = () => { const off = document.documentElement.classList.toggle('plain-symbols'); try { off ? localStorage.setItem(PLAIN, '1') : localStorage.removeItem(PLAIN) } catch { /* blocked */ } toast(off ? 'Ligatures are off.' : 'Ligatures are on.') }
 const C = (group, title, key, run, more = []) => ({ group, title, key, run, more })
 const commands = [
   C('Run', 'Check', 'Mod+R', () => make(false)), C('Run', 'Upload', 'Mod+U', () => make(true)), C('Run', 'Serial monitor', 'Mod+Shift+M', () => panel.show('monitor')),
@@ -189,7 +193,7 @@ const commands = [
   C('Project', 'Commit or save', 'Mod+S', save), C('Project', 'New package', null, () => newPackage()), C('Project', 'Delete this package', null, () => { const i = docInfoSafe(app.doc); if (!i || app.isMain(app.doc) || i.name === 'board') return toast('Open one of your packages first.'); app.deletePackage(i.name) }),
   C('Project', 'Add crate', null, () => D.addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => D.openGit(app)), C('Project', 'Open folder on disk', null, () => D.openDisk(app)), C('Project', 'Derived files', null, () => D.derived(app)),
   C('View', 'Commands', 'Mod+Shift+P', () => palette('>', sources), ['F1']), C('View', 'Package list', 'Alt+1', () => side(true)), C('View', 'Source', 'Alt+2', () => app.editor.view.focus()), C('View', 'Results', 'Alt+3', () => { panel.show(panel.tab); $('tabs').querySelector('[aria-selected=true]').focus() }),
-  C('View', 'Close results', null, closePanel), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'What is real here', null, about),
+  C('View', 'Close results', null, closePanel), C('View', 'Ligatures on or off', null, ligatures), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'What is real here', null, about),
 ]
 function keysheet() { const g = new Map(); for (const c of commands) if (c.key) (g.get(c.group) || g.set(c.group, []).get(c.group)).push(c); g.get('Change').push({ title: 'Complete a name', key: 'Mod+ ' }); D.keys([...g]) }
 function about() { D.about(app, () => { setTimeout(() => D.guard(app, () => { app.devices.clear(); START(); toast('Back to the start.') })) }) }
@@ -243,7 +247,7 @@ on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () 
 on('add-package', () => newPackage()); on('add-crate', () => D.addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
 on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about)
 on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => D.openGit(app) }, { label: 'Open folder on disk…', run: () => D.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit and push…' : app.storage.kind === 'disk' ? 'Save to folder' : 'Store project…', key: 'Mod+S', run: save }, { label: 'Derived files…', run: () => D.derived(app) }], 'Project'))
-on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, 'line', { label: 'What is real here', run: about }]))
+on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, 'line', { label: 'What is real here', run: about }]))
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
 
 const tree = new Tree($('tree'), app, act), panel = new Panel(app, act)

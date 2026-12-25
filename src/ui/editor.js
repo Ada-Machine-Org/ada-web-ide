@@ -16,12 +16,13 @@ export const reflow = Annotation.define()
 const setNames = StateEffect.define()
 
 const mark = c => Decoration.mark({ class: c })
-const CLASS = { kw: mark('a-kw'), num: mark('a-num'), str: mark('a-str'), char: mark('a-str'), com: mark('a-com'), type: mark('a-type'), package: mark('a-pkg'), subprogram: mark('a-sub'), decl: mark('a-decl') }
+const CLASS = { kw: mark('a-kw'), num: mark('a-num'), str: mark('a-str'), char: mark('a-str'), com: mark('a-com'), type: mark('a-type'), package: mark('a-pkg'), subprogram: mark('a-sub'), decl: mark('a-decl') }, SYMBOL = mark('a-op')
 function paint(text, names) {
   const L = lex(text), out = [], com = c => out.push(CLASS.com.range(c.from, c.to))
   for (const t of L.toks) {
     t.lead.forEach(com)
     if (CLASS[t.k]) out.push(CLASS[t.k].range(t.from, t.to))
+    else if (t.k === 'op' && t.to - t.from === 2) out.push(SYMBOL.range(t.from, t.to))      // := => <= >= /= .. ** <> << >>
     else if (t.k === 'id') { const n = names?.get(t.from); if (n && CLASS[n]) out.push(CLASS[n].range(t.from, t.to)) }
     t.trail.forEach(com)
   }

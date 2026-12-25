@@ -31,6 +31,8 @@ Decided on 2026-12-25: a project has exactly one start procedure, package `Board
 
 ## How it behaves
 
+**Ligatures.** Ada's compound symbols (`:=`, `=>`, `<=`, `>=`, `/=`, `..`, `<>`, `<<`, `>>`) are drawn as one sign. The text itself does not change, nor does its width. Comments and strings keep plain characters. The menu switches ligatures off for this browser.
+
 **Layout.** The formatter changes white space only, never a token. The view is a rendering of the program, so there are no line numbers: places are named by symbol (`Climate.Measure`). Widening the window never shows up in a diff, because what is stored does not depend on it. While the text has a syntax error, layout pauses. The gap at the cursor is left alone while you type.
 
 **Targets.** Only package `Board` differs between targets; it has one variant for each. Everything else is portable and is checked against the profile that all targets share. `Board` is checked against what its own target runs.

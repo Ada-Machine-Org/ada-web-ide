@@ -103,6 +103,15 @@ const scenes = [
     await p.click('#add-crate'); assert.match(await p.locator('dialog').innerText(), /Not for Uno: Cortex-M only/); await t.shot('crates'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.key('Escape'); await t.wait(100); assert.match(await p.locator('#crates').innerText(), /littlefs/)
     await p.click('#project'); await p.locator('text=Derived files').click(); assert.match(await p.locator('dialog').innerText(), /littlefs = "\*"/)
   }],
+  ['ligatures: symbols are joined, text and widths stay', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.docs['main#body'] = '--  a <= b => c\nwith Board;\nprocedure Main is\n   type A is array (1 .. 3) of Integer;\n   X : A := (1 => 2, others => 0);\nbegin\n   if X (1) <= 2 and then X (2) /= 0 then\n      X (3) := 1;\n   end if;\nend Main;\n'; a.load(P, { kind: 'browser' }) }); await p.evaluate(() => document.fonts.ready); await t.wait(300)
+    const look = () => p.evaluate(() => { const v = adaIde.app.editor.view; return { text: v.state.doc.toString(), ops: [...document.querySelectorAll('.a-op')].map(e => [e.textContent, +(e.getBoundingClientRect().width / v.defaultCharacterWidth).toFixed(2)]), lines: [...document.querySelectorAll('.cm-line')].map(l => +l.getBoundingClientRect().height.toFixed(2)), font: getComputedStyle(document.querySelector('.a-op')).fontFamily } })
+    const shot = () => p.locator('.a-op', { hasText: ':=' }).first().screenshot().then(b => b.toString('base64')), a = await look(), joined = await shot()
+    assert.deepEqual([...new Set(a.ops.map(o => o[0]))].sort(), ['..', '/=', ':=', '<=', '=>']); assert.ok(a.ops.every(o => o[1] === 2), JSON.stringify(a.ops)); assert.match(a.font, /JetBrains/); assert.ok(await p.evaluate(() => document.fonts.check('14px "JetBrains Mono"'))); await t.shot('ligatures')
+    await p.click('#more'); await p.locator('text=Turn ligatures off').click(); const b = await look(); assert.deepEqual([b.text, b.ops, b.lines], [a.text, a.ops, a.lines]); assert.doesNotMatch(b.font, /JetBrains/); assert.notEqual(await shot(), joined)
+    await p.reload(); await p.waitForFunction(() => window.adaIde?.app.doc); assert.ok(await p.evaluate(() => document.documentElement.classList.contains('plain-symbols')))
+    await p.click('#more'); await p.locator('text=Turn ligatures on').click(); assert.match((await look()).font, /JetBrains/)
+  }],
   ['shortcut sheet and about', {}, async (t, p) => { await t.key('Control+Shift+?'); await p.waitForSelector('.keys'); await t.shot('keys'); await t.key('Escape'); await p.click('#about'); await t.shot('about') }],
   ['dark', { colorScheme: 'dark' }, async (t, p) => { await p.click('#tree [data-key="p:board"]'); await t.wait(200); await t.shot('dark'); await t.key('Control+.'); await t.wait(150); await t.shot('dark-menu') }],
   ...[[400, 780], [700, 900]].map(([w, h]) => [`fits ${w} px`, { viewport: { width: w, height: h }, deviceScaleFactor: 2 }, async (t, p) => {
@@ -234,7 +243,7 @@ const scenes = [
     for (const w of [1280, 400]) { await p.setViewportSize({ width: w, height: 800 }); await t.wait(80); const b = await p.locator('#privacy').boundingBox(); assert.ok(b && b.x >= 0 && b.x + b.width <= w, `visible at ${w}`) } assert.match(await p.getAttribute('#privacy', 'href'), /^https:\/\/docs\.github\.com\/.*github-general-privacy-statement$/); await t.shot('w400')
   }],
   ['about names the licences and every text is there', {}, async (t, p) => {
-    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 9); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
+    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 10); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
   }],
   ['the logo leads to the organisation', {}, async (t, p) => {
     const url = 'https://github.com/Ada-Machine-Org', to = async sel => { const [n] = await Promise.all([p.context().waitForEvent('page'), p.click(sel)]); const u = await n.evaluate(() => location.href).catch(() => ''); await n.close(); return u }

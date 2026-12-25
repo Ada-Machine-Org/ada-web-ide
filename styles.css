@@ -5,6 +5,7 @@
 @font-face { font-family: 'Spline Sans Mono'; font-style: normal; font-display: swap; font-weight: 300 700; src: url(fonts/spline-sans-mono-latin-wght-normal.woff2) format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD }
 @font-face { font-family: 'Spline Sans Mono'; font-style: normal; font-display: swap; font-weight: 300 700; src: url(fonts/spline-sans-mono-latin-ext-wght-normal.woff2) format('woff2'); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF }
 @font-face { font-family: 'Spline Sans Mono'; font-style: italic; font-display: swap; font-weight: 300 700; src: url(fonts/spline-sans-mono-latin-wght-italic.woff2) format('woff2'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-display: swap; font-weight: 300 700; src: url(fonts/jetbrains-mono-latin-wght-normal.woff2) format('woff2'); unicode-range: U+0021-007E }
 :root {
   --bar: #1b1712; --bar-2: #35291a; --silk: #f6eedf; --brass: #d5a85d; --brass-2: #e6c07c; --mark: #aa7d3b; --on-brass: #1b1712; --paper: #fefcf8; --panel: #f4eee3; --raise: #ffffff; --ink: #231d15; --dim: #655a49; --line: #dcd0bb; --hover: #eae1d1; --sel: #cdeaf0; --focus: #0b7d94; --err: #b3261e; --warn: #7d5a00; --ok: #1a6b45; --del: #fbe4e0; --ins: #dcf1e2; --kw: #0a6679; --str: #875012; --num: #9a3b12; --type: #3a5a9c; --pkg: #6d5408; --com: #6b604f; --same: #d5eef3; --same-w: #f6dfb8;
   --ui: 'Spline Sans', system-ui, sans-serif; --code: 'Spline Sans Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
@@ -61,6 +62,8 @@ main { container: view / inline-size; flex: 1; min-width: 0; display: flex; flex
 .cm-editor .cm-content { padding: 14px 0 40vh; caret-color: var(--ink) } .cm-editor .cm-line { padding: 0 16px 0 20px }
 .cm-editor .cm-activeLine { background: color-mix(in srgb, var(--hover) 55%, transparent) } .cm-editor .cm-cursor { border-left: 2px solid var(--ink) }
 .cm-editor .cm-selectionBackground, .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--sel) !important }
+/* Only Ada's compound symbols are joined, not look-alikes in comments and strings. Both fonts have the same character width. */
+:root:not(.plain-symbols) .cm-content .a-op { font-family: 'JetBrains Mono', var(--code); font-variant-ligatures: normal; line-height: 0 }
 .a-kw { color: var(--kw); font-weight: 600 } .a-num { color: var(--num) } .a-str { color: var(--str) } .a-com { color: var(--com); font-style: italic } .a-type { color: var(--type) } .a-pkg { color: var(--pkg) }
 .a-same { background: var(--same); border-radius: 2px } .a-same.write { background: var(--same-w) }
 .cm-editor .cm-matchingBracket { background: var(--same) !important; outline: 1px solid var(--focus) }
