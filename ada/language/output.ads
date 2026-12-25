@@ -3,6 +3,7 @@
 
 with Growing;
 with JSON;
+with Model;
 with Syntax;
 with Tokens;
 
@@ -15,6 +16,7 @@ package Output is
    procedure Put (N : Integer) with Inline;
    procedure Put (S : Tokens.Source);             --  comments, tokens, tail
    procedure Put (T : Syntax.Tree);               --  the same and the items
+   procedure Put (U : Model.Declarations_Of_Unit);          --  after the tree they belong to
 
    procedure Send;                                --  gives Numbers to the page and empties it
 

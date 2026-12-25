@@ -4,7 +4,8 @@
 // A World is the set of units one target sees: the portable packages, that
 // target's variant of Board, and the crates' specs. Resolution runs once per
 // selected target, so "undefined on the Uno only" is a normal answer.
-import { parse } from './syntax.js'
+// The declaration pass is written in Ada (ada/language/model.ads); this turns its answer into objects.
+import { read } from './syntax.js'
 
 const STANDARD = new Set(`ascii long_long_long_integer integer natural positive boolean true false character string float duration
 long_integer long_long_integer short_integer short_short_integer long_float long_long_float short_float
@@ -21,166 +22,53 @@ class Scope {
   add(s) { const l = this.decls.get(s.lower); l ? l.push(s) : this.decls.set(s.lower, [s]); this.all.push(s); s.scope = this }
 }
 
+const SYMBOL = ['package', 'subprogram', 'task', 'protected', 'type', 'literal', 'object', 'param', 'component', 'exception', 'label']
+const FLAGS = ['private', 'generic', 'instance', 'function', 'entry', 'complete', 'abstract', 'subtype', 'constant', 'loop', 'handler', 'callback', 'formal']
+
 /** Declaration pass over one compilation unit. Independent of every other unit. */
 export function declare(src, meta) {
-  const tree = parse(src), T = tree.toks
+  const { tree, all: items, ints: d, p: start } = read('declare', src), T = tree.toks; let p = start
   const unit = { ...meta, src, tree, scopes: [], scopeAt: new Array(T.length), declAt: new Map(), withs: [], symbols: [], endNames: [], name: null, root: null, main: null }
-  const v = k => T[k]?.v
-  const ctx = scopeNew(null, null, 0, T.length)
-  unit.context = ctx
-
-  function scopeNew(owner, parent, a, b) { const s = new Scope(owner, parent, a, b); unit.scopes.push(s); return s }
-  function sym(kind, tok, scope, o = {}) {
-    const s = new Sym({ kind, name: T[tok].s, unit, tok, from: T[tok].from, to: T[tok].to, ...o })
-    unit.declAt.set(tok, s); unit.symbols.push(s); if (scope) scope.add(s); return s
+  const pair = () => [d[p++], d[p++]], join = r => T.slice(...r).map(t => t.s).join(''), list = f => { for (let n = d[p++]; n > 0; n--) f(d[p++], pair()) }
+  const scopes = unit.scopes, symbols = unit.symbols, links = []
+  for (let n = d[p++]; n > 0; n--) {
+    const s = new Scope(null, null, 0, 0); links.push([s, d[p++], d[p++]]); s.a = d[p++]; s.b = d[p++]
+    const it = items[d[p++]]; if (it) it.formals = s
+    if (d[p++]) s.around = unit
+    scopes.push(s)
   }
-  const close = k => { let d = 0; for (let i = k; i < T.length; i++) { if (v(i) === '(') d++; else if (v(i) === ')' && --d === 0) return i } return T.length - 1 }
-  const find = (a, b, f) => { for (let k = a; k < b; k++) { if (f(k)) return k; if (v(k) === '(') k = close(k) } return -1 }
-
-  /** `A, B : in out T := E` over tokens a..b (without the semicolon). */
-  function object(a, b, scope, kind, extra = {}) {
-    const names = []; let k = a
-    for (;;) { if (T[k]?.k !== 'id') return []; names.push(k); if (v(k + 1) === ',') k += 2; else break }
-    if (v(k + 1) !== ':') return []
-    let t = k + 2, mode = '', constant = false
-    const asp = find(t, b, i => v(i) === 'with'), lim = asp < 0 ? b : asp
-    while (/^(in|out|constant|aliased)$/.test(v(t))) { if (v(t) === 'constant') constant = true; else if (v(t) !== 'aliased') mode += (mode ? ' ' : '') + v(t); t++ }
-    const asg = find(t, lim, i => v(i) === ':='), ren = find(t, lim, i => v(i) === 'renames')
-    const te = [asg, ren].filter(i => i >= 0).concat(lim).sort((x, y) => x - y)[0]
-    const isExc = v(t) === 'exception'
-    return names.map(n => sym(isExc ? 'exception' : kind, n, scope, { type: t < te && !isExc ? [t, te] : null, mode: mode || 'in', constant: constant || (kind === 'param' && !/out/.test(mode)), init: asg >= 0 ? [asg + 1, lim] : null, ...extra }))
+  const withParams = []
+  for (let n = d[p++]; n > 0; n--) {
+    const kind = SYMBOL[d[p++]], f = d[p++], on = i => f >> i & 1, tok = d[p++], t = T[tok], s = new Sym({ kind, name: t.s, unit, tok, from: t.from, to: t.to })
+    FLAGS.forEach((x, i) => { if (on(i)) s[x] = true })
+    if (f >> 21) s.part = f >> 21 === 1 ? 'spec' : 'body'
+    const scope = scopes[d[p++]], item = items[d[p++]], target = d[p++], of = symbols[d[p++]], index = d[p++], ofType = symbols[d[p++]], inside = scopes[d[p++]], formals = scopes[d[p++]]
+    if (item) s.item = item
+    if (target >= 0) s.target = target
+    if (of) s.of = of
+    if (index >= 0) s.index = index
+    if (ofType) s.ofType = ofType
+    if (inside) s.body = inside
+    if (on(18)) s.members = inside
+    if (formals) s.formals = formals.all.slice()
+    if (on(13)) { s.mode = T.slice(...pair()).map(x => x.v).filter(x => x === 'in' || x === 'out').join(' ') || 'in'; s.type = s.init = null }
+    if (on(14)) withParams.push([s, ...pair()])
+    if (on(15)) s.type = pair()
+    if (on(16)) s.init = pair()
+    if (on(17)) s.def = pair()
+    if (on(19)) s.full = item.name ? join(item.name) : s.name
+    if (on(20)) s.profileEnd = d[p++]
+    symbols.push(s); unit.declAt.set(tok, s); if (scope) scope.add(s)
   }
-  function params(open, scope) {                 // ( ... ; ... )
-    const e = close(open), out = []
-    let s = open + 1
-    while (s < e) { let k = find(s, e, i => v(i) === ';'); if (k < 0) k = e; out.push(...object(s, k, scope, 'param')); s = k + 1 }
-    return out
-  }
-
-  function decls(items, scope, o = {}) { for (const it of items || []) decl(it, scope, o) }
-
-  function decl(it, scope, o = {}) {
-    const { a, b } = it, unitLevel = o.library
-    if (it.generic) {
-      // Formals are visible inside the unit and at the instantiation.
-      it.formals = scopeNew(null, scope, it.generic.a, it.b)
-      for (const f of it.generic.formals) formal(f, it.formals)
-      if (unitLevel) it.formals.around = unit
-      o = { ...o, formals: it.formals.all.slice(), scope: it.formals }
-    }
-    const inner = o.scope || scope, target = unitLevel ? null : scope
-    const nameTok = it.name ? it.name[1] - 1 : a
-    const common = { item: it, private: o.private, formals: o.formals, generic: !!it.generic }
-    const nested = parent => { const s = scopeNew(parent, inner, a, b); parent.body = s; return s }
-    switch (it.kind) {
-      case 'package': case 'packageBody': {
-        const s = sym('package', nameTok, target, { ...common, part: it.kind === 'package' ? 'spec' : 'body' })
-        const sc = nested(s); s.members = sc
-        decls(it.decls, sc); decls(it.priv, sc, { private: true }); stmts(it.stmts, sc)
-        if (it.endName) unit.endNames.push([it.endName[1] - 1, s])
-        s.full = T.slice(...it.name).map(t => t.s).join(''); return s
-      }
-      case 'instance': case 'renaming': {
-        const k = find(a, b, i => v(i) === 'is' || v(i) === 'renames')
-        const s = sym(it.what === 'package' ? 'package' : 'subprogram', nameTok, target, { ...common, instance: it.kind === 'instance', target: v(k) === 'is' ? k + 2 : k + 1, function: it.what === 'function', params: [] })
-        s.full = T.slice(...it.name).map(t => t.s).join(''); return s
-      }
-      case 'stub': return sym(it.what === 'package' ? 'package' : 'subprogram', nameTok, target, common)
-      case 'subprogram': case 'subprogramBody': case 'entry': case 'entryBody': {
-        const n = it.name ? nameTok : a + 1
-        const s = sym('subprogram', n, target, { ...common, function: it.what === 'function', entry: /^entry/.test(it.kind), part: /Body$/.test(it.kind) ? 'body' : 'spec', complete: it.complete, params: [] })
-        const sc = nested(s); let k = n + 1
-        s.full = it.name ? T.slice(...it.name).map(t => t.s).join('') : T[n].s
-        if (it.kind === 'entryBody' && v(k) === '(' && v(k + 1) === 'for') k = close(k) + 1
-        if (v(k) === '(') { s.params = params(k, sc); k = close(k) + 1 }
-        s.params.forEach((p, i) => { p.of = s; p.index = i })
-        if (v(k) === 'return') { let e = k + 1; while (e < b && !(T[e].k === 'kw' && /^(is|with|renames)$/.test(v(e))) && v(e) !== ';') e++; s.type = [k + 1, e] }
-        s.profileEnd = k; s.abstract = find(k, b, i => v(i) === 'abstract') >= 0 && it.complete !== false && !/Body$/.test(it.kind)
-        decls(it.decls, sc); stmts(it.stmts, sc)
-        if (it.endName) unit.endNames.push([it.endName[1] - 1, s])
-        return s
-      }
-      case 'task': case 'protected': case 'taskBody': case 'protectedBody': {
-        const s = sym(it.what, nameTok, target, { ...common, part: /Body$/.test(it.kind) ? 'body' : 'spec' })
-        const sc = nested(s); s.members = sc
-        if (v(nameTok + 1) === '(') params(nameTok + 1, sc)
-        decls(it.decls, sc); decls(it.priv, sc, { private: true }); stmts(it.stmts, sc)
-        if (it.endName) unit.endNames.push([it.endName[1] - 1, s])
-        return s
-      }
-      case 'type': case 'subtype': {
-        const s = sym('type', a + 1, target, { ...common, subtype: it.kind === 'subtype' })
-        const sc = nested(s)
-        let k = a + 2; if (v(k) === '(') { for (const d of params(k, sc)) d.kind = 'component'; k = close(k) + 1 }
-        if (v(k) === 'is') {
-          s.def = [k + 1, it.record ? it.segs[0].line[1] : b - 1]
-          if (v(k + 1) === '(' && it.kind === 'type') for (let i = k + 2, e = close(k + 1); i < e; i += 2) if (T[i].k === 'id' || T[i].k === 'char') sym('literal', i, target, { ofType: s, private: o.private })
-        }
-        if (it.record) { for (const c of it.record) if (c.kind === 'plain') object(c.a, c.b - 1, sc, 'component', { item: c, of: s }) }
-        s.members = sc; return s
-      }
-      case 'plain': return object(a, b - 1, target || scope, o.kind || 'object', common)[0]
-      case 'use': scope.uses.push([a, b]); return
-    }
-  }
-  function formal(f, scope) {
-    const { a, b } = f
-    if (v(a) === 'type') return sym('type', a + 1, scope, { item: f, formal: true, def: (k => k < 0 ? null : [k + 1, b - 1])(find(a, b, i => v(i) === 'is')) })
-    if (v(a) === 'with') {
-      const w = v(a + 1), n = a + 2
-      if (w === 'package') { const k = find(a, b, i => v(i) === 'is'); return sym('package', n, scope, { item: f, formal: true, instance: true, target: k + 2 }) }
-      const s = sym('subprogram', n, scope, { item: f, formal: true, function: w === 'function', params: [], part: 'spec' })
-      const sc = scopeNew(s, scope, n + 1, b); let k = n + 1
-      if (v(k) === '(') { s.params = params(k, sc); s.params.forEach((p, i) => { p.of = s; p.index = i }); k = close(k) + 1 }
-      if (v(k) === 'return') { let e = k + 1; while (T[e].k !== 'kw' && v(e) !== ';') e++; s.type = [k + 1, e] }
-      return s
-    }
-    object(a, b - 1, scope, 'object', { item: f, formal: true, constant: true })
-  }
-  function stmts(items, scope) {
-    for (const it of items || []) {
-      if (it.label !== undefined) sym('label', it.label, scope, { item: it })
-      let sc = scope
-      if (it.kind === 'declare') { sc = scopeNew(null, scope, it.a, it.b); decls(it.decls, sc) }
-      if (it.kind === 'for') { sc = scopeNew(null, scope, it.a, it.b); const n = it.for; if (T[n]?.k === 'id') sym('object', n, sc, { item: it, constant: true, loop: true, type: v(n + 1) === ':' ? [n + 2, find(n, it.b, i => v(i) === 'of')] : null }) }
-      if (it.kind === 'return' && T[it.a + 1]?.k === 'id' && v(it.a + 2) === ':') { sc = scopeNew(null, scope, it.a, it.b); object(it.a + 1, it.segs[0].line[1] - 1, sc, 'object', { item: it }) }
-      for (const s of it.segs) if (s.items && s.items !== it.decls) stmts(s.items, sc)
-    }
-  }
-
-  // Context clauses, then the unit itself.
-  for (const it of tree.items) {
-    if (it.kind === 'with') {
-      let k = it.a; while (T[k].k === 'kw') k++
-      for (let s = k; k < it.b; k++) if (v(k) === ',' || v(k) === ';') { unit.withs.push({ name: T.slice(s, k).map(t => t.s).join(''), a: s, b: k, item: it }); s = k + 1 }
-    } else if (it.kind === 'use') ctx.uses.push([it.a, it.b])
-    else if (it.kind !== 'pragma' && it.kind !== 'error' && !unit.main) {
-      const s = decl(it, ctx, { library: true })
-      if (s) { unit.main = s; unit.root = s.body || ctx; unit.name = s.full || s.name; unit.item = it }
-    }
-  }
-  // Profiles of callback types: access procedure (Pin : Natural).
-  for (let k = 2; k < T.length; k++) if (/^(procedure|function)$/.test(v(k)) && v(k + 1) === '(' && (v(k - 1) === 'access' || (v(k - 1) === 'protected' && v(k - 2) === 'access'))) {
-    const e = close(k + 1); let outer = ctx; for (const s of unit.scopes) if (s.a <= k && s.b >= e) outer = s
-    params(k + 1, scopeNew(null, outer, k, e + 1)).forEach(p => { p.callback = true })
-  }
-  // `when E : others =>` declares E for its handler.
-  for (let k = 1; k < T.length; k++) if (v(k) === 'when' && T[k + 1]?.k === 'id' && v(k + 2) === ':') {
-    let outer = ctx; for (const s of unit.scopes) if (s.a <= k && s.b > k) outer = s
-    const sc = scopeNew(null, outer, k, outer.b); for (const s of unit.scopes) if (s !== sc && s.parent === outer && s.a > k) s.parent = sc
-    sym('object', k + 1, sc, { constant: true, loop: true, handler: true, item: null })
-  }
-  // Quantified expressions and iterated associations introduce a name inside their parentheses.
-  for (let k = 1; k < T.length; k++) {
-    if (v(k) !== 'for' || !/^[(,]$/.test(v(k - 1))) continue
-    const n = /^(all|some)$/.test(v(k + 1)) ? k + 2 : k + 1
-    if (T[n]?.k !== 'id') continue
-    let e = k, d = 0; for (; e < T.length; e++) { if (v(e) === '(') d++; else if (v(e) === ')' && --d < 0) break; if (v(e) === ';' && d <= 0) break }
-    let outer = ctx; for (const s of unit.scopes) if (s.a <= k && s.b >= e) outer = s
-    const sc = scopeNew(null, outer, k, e); sc.add(new Sym({ kind: 'object', name: T[n].s, unit, tok: n, from: T[n].from, to: T[n].to, constant: true, loop: true }))
-    unit.declAt.set(n, sc.all[0]); unit.symbols.push(sc.all[0])
-  }
-  unit.scopes.slice().sort((x, y) => x.a - y.a || y.b - x.b).forEach(s => { for (let k = s.a; k < s.b; k++) unit.scopeAt[k] = s })
+  for (const [s, a, n] of withParams) s.params = symbols.slice(a, a + n)
+  for (const [s, owner, parent] of links) { s.owner = symbols[owner] || null; s.parent = scopes[parent] || null }
+  unit.context = scopes[0]
+  list((scope, r) => scopes[scope].uses.push(r))
+  list((item, [a, b]) => unit.withs.push({ name: join([a, b]), a, b, item: items[item] }))
+  list((sym, [a]) => unit.endNames.push([a, symbols[sym]]))
+  const main = symbols[d[p++]], item = items[d[p++]], root = scopes[d[p++]]
+  if (main) { unit.main = main; unit.root = root; unit.name = main.full || main.name; unit.item = item }
+  for (let k = 0; p < d.length;) { const s = scopes[d[p++]], end = d[p++]; while (k < end) unit.scopeAt[k++] = s }
   return unit
 }
 

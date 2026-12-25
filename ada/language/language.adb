@@ -2,6 +2,7 @@
 with Bridge; use Bridge;
 with JSON;
 with Layout;
+with Model;
 with Output;
 with Syntax;
 with Tokens;
@@ -16,7 +17,8 @@ package body Language is
       Tokens.Read (Current.Source, (if Data'Length = 0 then "" else Text));
    end Read;
 
-   Edits : Layout.Edits;
+   Edits    : Layout.Edits;
+   Declared : Model.Declarations_Of_Unit;
 
    --  The edits as numbers, three for each, and what they insert as one string; null if the text has a syntax error
    function Format (Args : JSON.Value) return JSON.Value is
@@ -54,6 +56,12 @@ package body Language is
          Read (Data);
          Syntax.Parse (Current);
          Output.Put (Current);
+      elsif Name = "declare" then                 --  as parse, and what the text declares
+         Read (Data);
+         Syntax.Parse (Current);
+         Output.Put (Current);
+         Model.Declare_All (Current, Declared);
+         Output.Put (Declared);
       elsif Name = "format" then
          Read (Data);
          return Format (Args);

@@ -49,6 +49,10 @@ package body Output is
       Put (R.Last);
    end Put;
 
+   --  The page counts items in the order in which they are sent
+   Sent  : Natural := 0;
+   Order : Integer_Lists.List;
+
    procedure Put_Items (T : Tree; First : Natural) is
       Count_At : constant Natural := Numbers.Count;
       I        : Natural := First;
@@ -57,6 +61,8 @@ package body Output is
       Put (0);
       while I /= 0 loop
          N := N + 1;
+         Order.Data (I) := Sent;
+         Sent := Sent + 1;
          declare
             X        : Item renames T.Items.Data (I);
             P        : Natural := X.Parts;
@@ -116,7 +122,101 @@ package body Output is
    procedure Put (T : Tree) is
    begin
       Put (T.Source);
+      Integer_Lists.Reserve (Order, T.Items.Count);
+      Sent := 0;
       Put_Items (T, T.First);
+   end Put;
+
+   procedure Put (U : Model.Declarations_Of_Unit) is
+      use Model;
+
+      function Item_Number (I : Integer) return Integer is (if I < 0 then I else Order.Data (I));
+
+      procedure Put (L : Place_Lists.List; Is_Item : Boolean := False) is
+      begin
+         Put (L.Count);
+         for I in 0 .. L.Count - 1 loop
+            Put (if Is_Item then Item_Number (L.Data (I).Of_What) else L.Data (I).Of_What);
+            Put (L.Data (I).Tokens);
+         end loop;
+      end Put;
+
+      procedure Put_Set (R : Token_Range) is
+      begin
+         if Is_Set (R) then
+            Put (R);
+         end if;
+      end Put_Set;
+
+      procedure Put (S : Symbol) is
+      begin
+         Put (Symbol_Kinds'Pos (S.Kind));
+         Put (Bits (S.Is_Private, S.Is_Generic, S.Is_Instance) + 8 * Bits (S.Is_Function, S.Is_Entry, S.Is_Complete) +
+                64 * Bits (S.Is_Abstract, S.Is_Subtype, S.Is_Constant) + 512 * Bits (S.Is_Loop, S.Is_Handler, S.Is_Callback) +
+                4096 * Bits (S.Is_Formal, S.Has_Mode, S.Has_Profile) +
+                2**15 * Bits (Is_Set (S.Subtype_Mark), Is_Set (S.Init), Is_Set (S.Definition)) +
+                2**18 * Bits (S.Has_Members, S.Has_Full, S.Profile_End >= 0) + 2**21 * Sides'Pos (S.Side));
+         Put (S.Tok);
+         Put (S.Scope);
+         Put (Item_Number (S.Item));
+         Put (S.Target);
+         Put (S.Owner);
+         Put (S.Index);
+         Put (S.Of_Type);
+         Put (S.Inside);
+         Put (S.Formals);
+         if S.Has_Mode then
+            Put (S.Mode);
+         end if;
+         if S.Has_Profile then
+            Put (S.First_Parameter);
+            Put (S.Parameters);
+         end if;
+         Put_Set (S.Subtype_Mark);
+         Put_Set (S.Init);
+         Put_Set (S.Definition);
+         if S.Profile_End >= 0 then
+            Put (S.Profile_End);
+         end if;
+      end Put;
+
+      From : Natural := 0;
+   begin
+      Put (U.Scopes.Count);
+      for I in 0 .. U.Scopes.Count - 1 loop
+         declare
+            S : Scope renames U.Scopes.Data (I);
+         begin
+            Put (S.Owner);
+            Put (S.Parent);
+            Put (S.A);
+            Put (S.B);
+            Put (Item_Number (S.Item));
+            Put (Boolean'Pos (S.Is_Around));
+         end;
+      end loop;
+      Put (U.Symbols.Count);
+      for I in 0 .. U.Symbols.Count - 1 loop
+         Put (U.Symbols.Data (I));
+      end loop;
+      Put (U.Uses);
+      Put (U.Withs, Is_Item => True);
+      Put (U.Ends);
+      Put (U.Main);
+      Put (Item_Number (U.Main_Item));
+      Put (U.Root);
+      while From < U.Scope_At.Count loop           --  runs of tokens in the same scope
+         declare
+            To : Natural := From + 1;
+         begin
+            while To < U.Scope_At.Count and then U.Scope_At.Data (To) = U.Scope_At.Data (From) loop
+               To := To + 1;
+            end loop;
+            Put (U.Scope_At.Data (From));
+            Put (To);
+            From := To;
+         end;
+      end loop;
    end Put;
 
    procedure Send is

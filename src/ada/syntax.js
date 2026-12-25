@@ -24,7 +24,7 @@ const errorsOf = list => list.map(([from, to, msg, after]) => after === undefine
 
 /** Tokens { k, s, v, from, to, col, blank, gapBlank, lead, trail }; v is s in lower case, except in strings and characters. */
 class Reader {
-  constructor(src, ints) { this.src = src; this.d = ints; this.p = 0 }
+  constructor(src, ints) { this.src = src; this.d = ints; this.p = 0; this.all = [] }
   tokens() {
     const { src, d } = this, coms = new Array(d[0]), toks = []; let p = 1, c = 0
     for (let i = 0; i < coms.length; i++, p += 4) { const f = d[p + 3]; coms[i] = { from: d[p], to: d[p + 1], col: d[p + 2], text: src.slice(d[p], d[p + 1]), verbatim: !!(f & 1), blank: !!(f & 2), own: !!(f & 4) } }
@@ -39,7 +39,7 @@ class Reader {
     const { d } = this, list = []
     for (let n = d[this.p++]; n > 0; n--) {
       const kind = ITEM[d[this.p++]], f = d[this.p++], on = i => f >> i & 1, pair = () => [d[this.p++], d[this.p++]]
-      const it = { kind, a: d[this.p++], b: d[this.p++] }
+      const it = { kind, a: d[this.p++], b: d[this.p++] }; this.all.push(it)
       const generic = on(0) && { a: d[this.p++], formals: [] }
       if (generic) it.generic = generic
       if (on(4)) it.a0 = d[this.p++]
@@ -90,9 +90,11 @@ export function lex(src) {
  * Item: { kind, a, b, segs, ... } over tokens a..b (b exclusive).
  * segs, in source order: { line: [a, b], ind } or { items, ind }.
  */
-export function parse(src) {
-  const { value, ints } = ask('parse', src), r = new Reader(src, ints), { toks, tail } = r.tokens()
-  return { src, toks, tail, items: r.items(toks), errors: errorsOf(value) }
+export const parse = src => read('parse', src).tree
+/** The tree, all its items in the order of the text, and what else the call answers: from index p of ints on. */
+export function read(call, src) {
+  const { value, ints } = ask(call, src), r = new Reader(src, ints), { toks, tail } = r.tokens(), items = r.items(toks)
+  return { tree: { src, toks, tail, items, errors: errorsOf(value) }, all: r.all, ints, p: r.p }
 }
 
 export const KEYWORDS = new Set(language.call('keywords'))
