@@ -1,4 +1,4 @@
-<img src="assets/logo.png" alt="Ada Machine" width="96">
+<a href="https://github.com/Ada-Machine-Org"><img src="assets/logo.png" alt="Ada Machine on GitHub" width="96"></a>
 
 # Ada Machine IDE (click dummy)
 

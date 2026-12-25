@@ -180,7 +180,12 @@ const scenes = [
     await p.reload(); await p.waitForFunction(() => window.adaIde); assert.deepEqual(await t.app(() => adaIde.app.project.targets), ['pico', 'uno']); assert.match(await t.app(() => adaIde.app.project.docs['climate.alarm#spec']), /30\.0/); await t.clean()
   }],
   ['about names the licences and every text is there', {}, async (t, p) => {
-    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 5); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
+    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 6); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
+  }],
+  ['the logo leads to the organisation', {}, async (t, p) => {
+    const url = 'https://github.com/Ada-Machine-Org', to = async sel => { const [n] = await Promise.all([p.context().waitForEvent('page'), p.click(sel)]); const u = await n.evaluate(() => location.href).catch(() => ''); await n.close(); return u }
+    await p.context().route(url, r => r.fulfill({ contentType: 'text/html', body: 'organisation' }))
+    assert.equal(await to('#bar > .logo'), url); await p.click('#about'); assert.equal(await to('dialog .logo'), url); assert.ok(await t.app(() => adaIde.app.doc))
   }],
   ['fonts come with the page', {}, async (t, p) => { assert.ok(await p.evaluate(() => document.fonts.ready.then(() => document.fonts.check('14px "Spline Sans Mono"')))); assert.deepEqual(await p.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => !n.startsWith(location.origin))), []) }],
   // ---- found in the second review ----
