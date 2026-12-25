@@ -6,13 +6,14 @@ name: Pages
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages
+  group: pages-${{ github.event.pull_request.number || 'main' }}
   cancel-in-progress: false
 
 jobs:
@@ -28,13 +29,15 @@ jobs:
       - name: Collect the files of the site
         run: |
           mkdir _site
-          cp -r index.html styles.css LICENSE.txt LICENSING.md assets data fonts src vendor compiler _site/
+          cp -r index.html styles.css LICENSE.txt LICENSING.md assets data fonts src vendor compiler wasm _site/
+          rm _site/wasm/selftest.wasm
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

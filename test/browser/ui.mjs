@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Clicks through every requirement in Chromium. node test/browser/ui.mjs [screenshot folder]   PART=1/3 runs every third scene
+// Clicks through every requirement in Chromium. node test/browser/ui.mjs [screenshot folder]   PART=1/3 runs every third scene, ONLY=pico those whose name matches, PORT=8200 uses other ports
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { lex } from '../../src/ada/syntax.js'
 const { chromium } = createRequire(import.meta.url)('playwright')
-const shots = process.argv[2], [part, parts] = (process.env.PART || '1/1').split('/').map(Number), PORT = 8138 + part, root = fileURLToPath(new URL('../..', import.meta.url))
+const shots = process.argv[2], [part, parts] = (process.env.PART || '1/1').split('/').map(Number), PORT = (+process.env.PORT || 8138) + part, root = fileURLToPath(new URL('../..', import.meta.url))
 const server = spawn('node', ['tools/serve.mjs', PORT], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => server.stdout.once('data', r))
 const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP insecure.test 127.0.0.1'] }), results = []
 const words = s => lex(s).toks.map(t => t.s).join(' ')
@@ -321,7 +321,7 @@ const scenes = [
     await p.click('#add-crate'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.wait(100); assert.ok(await p.evaluate(() => document.getElementById('toast').matches(':popover-open')), 'in the top layer'); await t.shot('toast')
   }],
 ]
-const mine = scenes.filter((_, i) => i % parts === part - 1)
+const mine = scenes.filter(s => new RegExp(process.env.ONLY || '').test(s[0])).filter((_, i) => i % parts === part - 1)
 for (let i = 0; i < mine.length; i += 4) await Promise.all(mine.slice(i, i + 4).map(s => scene(...s)))
 await browser.close(); server.kill()
 for (const r of results) console.log(r.join('\n   ')); process.exitCode = results.some(r => r[0] === 'FAIL') ? 1 : 0

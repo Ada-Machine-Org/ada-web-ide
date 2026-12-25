@@ -65,6 +65,8 @@ A further board needs an entry in `targets.js`, an entry in `KITS` with a librar
 ## Architecture
 
 ```
+ada/           the logic in Ada, one folder per module         real
+wasm/          the same, compiled; loaded by src/core/ada.js
 src/ada/       parser, formatter, symbol model, refactorings   real, no dependencies
 src/platform/  targets, runtimes, presets, project analysis    real
 src/compiler/  calls GNAT, binder and linker in workers        real
@@ -75,7 +77,9 @@ src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects
 ```
 
-The click dummy is plain ES modules without a build step. Its logic in JavaScript is a prototype.
+The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
+
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on; an Ada exception becomes a JavaScript error.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 

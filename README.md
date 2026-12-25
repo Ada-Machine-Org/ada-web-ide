@@ -13,7 +13,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages, upload (57 tests)
+npm test                  # formatter, analysis, refactorings, compiler messages, upload, Ada modules (59 tests)
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
@@ -42,6 +42,15 @@ The first Check or Upload loads the compiler, about 14 MB for one board. Drafts 
 node tools/build-data.mjs <ada-machine checkout>      # package specs and samples
 tools/check-samples.sh <ada-machine checkout>         # samples against a native GNAT
 tools/vendor-codemirror.sh                            # editor bundle
+```
+
+## Change the Ada modules
+
+The logic in `ada/` is compiled to `wasm/`, and both are in the repository. After a change:
+
+```
+WORK=<folder of experiments/native-compiler/setup.sh> tools/build-ada.sh [module]
+npm test
 ```
 
 ## Experiments
