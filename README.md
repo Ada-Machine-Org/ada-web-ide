@@ -4,7 +4,7 @@
 
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
 
-**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking) and the Uno (light). Its images can be saved; they have been run in emulators, not on boards yet.
+**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking) and the Uno (light). Its images can be saved. Blink runs on a real Raspberry Pi Pico; everything else has only been run in emulators so far.
 **Simulated:** builds for the ESP32-C3 and the embedded runtime, boards, upload, monitor readings, Git, folder access.
 
 **Try it online:** https://ada-machine-org.github.io/ada-web-ide/ (Chrome or Edge recommended). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
