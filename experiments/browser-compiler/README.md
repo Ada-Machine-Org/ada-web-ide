@@ -21,14 +21,14 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 
 | Program | Target | Native LLVM: flash / RAM | WebAssembly: flash / RAM | Runs in the emulator |
 |---|---|---|---|---|
-| BME280 test, I2C | Pico | 14,632 / 2,256 | 9,324 / 2,280 | yes |
+| BME280 test, I2C | Pico | 14,688 / 2,256 | 9,356 / 2,280 | yes |
 | BME280 test, SPI | Uno | 9,858 / 124 | 5,250 / 398 | yes |
 | BME280 test, I2C | Uno | 10,242 / 60 | 5,250 / 334 | yes |
-| climate_station | Pico | 9,800 / 2,272 | 8,620 / 2,296 | yes, sends the same bytes as the GCC build |
+| climate_station | Pico | 9,852 / 2,272 | 8,668 / 2,296 | yes, sends the same bytes as the GCC build |
 | climate_station | Uno | 5,556 / 71 | 4,480 / 87 | yes, sends the same bytes as the GCC build |
-| blink | Pico | 1,428 / 2,064 | 1,644 / 2,080 | yes |
+| blink | Pico | 1,488 / 2,064 | 1,680 / 2,080 | yes |
 | blink | Uno | 272 / 2 | 288 / 2 | yes |
-| [basics](src/basics/main.adb): Float, heap, Atomic | Pico, both runtimes | not built | 4,592 / 2,216; with tasking 4,624 / 2,232 | yes, results as expected |
+| [basics](src/basics/main.adb): Float, heap, Atomic | Pico, both runtimes | not built | 4,640 / 2,224 | yes, results as expected |
 | the same | Uno | not built | 2,162 / 40 | yes, results as expected |
 | two_tasks | Pico, light-tasking | not built | 9,072 / 10,352 | yes, two tasks, the LED changes exactly once a second |
 

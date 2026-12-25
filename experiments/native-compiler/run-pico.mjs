@@ -25,10 +25,19 @@ const bytes = []; let verdict = false
 mcu.uart[0].onByte = b => { bytes.push(b); if (b === 10 && Buffer.from(bytes).includes('ADA-MACHINE-TEST:')) verdict = true }
 const warn = new Map(); mcu.logger = { debug() {}, info() {}, warn: (c, m) => warn.size < 50 && warn.set(c + ': ' + m, (warn.get(c + ': ' + m) || 0) + 1), error: (c, m) => warn.set('E ' + c + ': ' + m, 1) }
 let led = 0; const times = []; mcu.gpio[25].addListener(() => { led++; times.push((sim.clock.nanos / 1e9).toFixed(2)) })
+// The chip holds its peripherals in reset until the program releases them; rp2040js does not. Accesses before that have no effect.
+// The boot ROM releases only IO_QSPI, PADS_QSPI and TIMER (pico-bootrom-rp2040, main); version B2 also PADS_BANK0, which programs cannot count on.
+const BIT = { 0x4004c: 0, 0x40030: 1, 0x50000: 2, 0x40044: 3, 0x40048: 4, 0x40014: 5, 0x40018: 6, 0x4001c: 8, 0x40020: 9, 0x50200: 10, 0x50300: 11, 0x40028: 12, 0x4002c: 13, 0x40050: 14, 0x4005c: 15, 0x4003c: 16, 0x40040: 17, 0x40004: 18, 0x40000: 19, 0x4006c: 20, 0x40054: 21, 0x40034: 22, 0x40038: 23, 0x50110: 24 }
+const resets = mcu.peripherals[0x4000c], held = b => resets.reset >>> b & 1, lost = new Set()
+resets.reset = 0x1ffffff & ~(1 << 6 | 1 << 9 | 1 << 21); Object.defineProperty(resets, 'reset_done', { get: () => ~resets.reset & 0x1ffffff })
+for (const [at, bit] of Object.entries(BIT)) {
+  const x = mcu.peripherals[at], read = x.readUint32.bind(x), write = x.writeUint32Atomic.bind(x)
+  x.readUint32 = o => held(bit) ? (lost.add(x.name), 0) : read(o); x.writeUint32Atomic = (o, v, t) => held(bit) ? lost.add(x.name) : write(o, v, t)
+}
 mcu.core.PC = 0x10000000
 const wall = Date.now(); let steps = 0
 while (sim.clock.nanos < +secs * 1e9 && !verdict && Date.now() - wall < 60000) {
   for (let i = 0; i < 1e4; i++) { if (mcu.core.waiting) { const n = sim.clock.nanosToNextAlarm; sim.clock.tick(n > 0 ? n : 1000) } else sim.clock.tick(mcu.core.executeInstruction() * 1e9 / mcu.clkSys); steps++ }
 }
 fs.writeFileSync(out, Buffer.from(bytes))
-console.error(`${steps} steps, ${(sim.clock.nanos / 1e9).toFixed(3)} s simulated, clk_sys ${mcu.clkSys}, pc ${mcu.core.PC.toString(16)}, ${reads} sensor reads, ${led} LED changes, ${bytes.length} bytes`); if (process.env.LED_TIMES) console.error('LED at ' + times.join(' ')); for (const [k, n] of [...warn].slice(0, 6)) console.error('  ', n, k)
+console.error(`${steps} steps, ${(sim.clock.nanos / 1e9).toFixed(3)} s simulated, clk_sys ${mcu.clkSys}, pc ${mcu.core.PC.toString(16)}, ${reads} sensor reads, ${led} LED changes, ${bytes.length} bytes`); if (lost.size) console.error('E used while held in reset: ' + [...lost].join(', ')); if (process.env.LED_TIMES) console.error('LED at ' + times.join(' ')); for (const [k, n] of [...warn].slice(0, 6)) console.error('  ', n, k)

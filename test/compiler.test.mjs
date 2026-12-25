@@ -90,3 +90,6 @@ test('names: umlauts, and children of one-letter packages', async () => {
   p = blink({ 's#spec': 'package S is\nend S;\n', 's.foo#spec': 'package S.Foo is\n   A : constant Integer := True;\nend S.Foo;\n', 'zähler#spec': 'package Zähler is\n   A : constant Integer := False;\nend Zähler;\n' }); const l = await failing(p, 'uno'); assert.deepEqual(l.map(x => token(p, x)).sort(), ['False', 'True'])
   assert.deepEqual(Object.keys(importProject({ src: { 's~foo.ads': '', 'climate-alarm.adb': '' }, boards: {} })), [docId('S.Foo', 'spec'), docId('Climate.Alarm', 'body')])
 })
+test('Pico pins are released from reset before they are set up', async () => {      // emulators do not notice, on the chip the LED stays dark
+  for (const k of ['pico', 'pico-tasking']) { const s = new TextDecoder().decode(Object.fromEntries((await kit(k)).library.map)['/lib/rp2040-gpio.adb']); assert.match(s, /RESET_IO_BANK0 or RESET_PADS_BANK0;[^]*RESET\s+:= Reset_Now and not Wanted;[^]*Pads \(A\) := Pad;/, k) }
+})

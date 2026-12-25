@@ -17,7 +17,7 @@ const folders = n => {
   if (prog !== 'spike') return [`${here}../../data/projects/${prog}/src`, `${here}../../data/projects/${prog}/boards/${board}`]
   return (board === 'pico' ? ['spike1_pico/src', 'spike1_pico/test_on', 'test_support/common', 'test_support/halt_cortex_m'] : ['spike2_avr/src', 'spike2_avr/src/' + bus, 'spike2_avr/test_on', 'test_support/common', 'test_support/halt_avr']).map(d => S + '/' + d)
 }
-const sh = (cmd, ...a) => { const r = spawnSync(cmd, a, { env: { ...process.env, LED_TIMES: '1' }, encoding: 'utf8', maxBuffer: 1e8 }); return { rc: r.status, out: (r.stdout || '') + (r.stderr || '') } }
+const sh = (cmd, ...a) => { const r = spawnSync(cmd, a, { env: { ...process.env, LED_TIMES: '1' }, encoding: 'utf8', maxBuffer: 1e8 }); const out = (r.stdout || '') + (r.stderr || ''), early = /used while held in reset.*/.exec(out); if (early) { bad++; console.log(`FAIL  peripherals ${early[0]}`) } return { rc: r.status, out } }
 let bad = 0
 const kitOf = n => n === 'two_tasks-pico' ? 'pico-tasking' : n.split('-')[1].replace('_', '-')
 for (const kit of ['pico', 'pico-tasking', 'uno']) {

@@ -41,6 +41,8 @@ This is where the source of these files is, as the GPL asks for:
 | How libgcc and the C libraries were built | [GNAT-FSF-builds](https://github.com/alire-project/GNAT-FSF-builds), tags `gnat-16.1.0-1` and `gnat-15.3.0-1`. We take them as built there |
 | **Our changes and build scripts** | [experiments/browser-compiler](https://github.com/Ada-Machine-Org/ada-web-ide/tree/main/experiments/browser-compiler), with the C parts in [experiments/native-compiler](https://github.com/Ada-Machine-Org/ada-web-ide/tree/main/experiments/native-compiler) |
 
+The Pico packs contain Ada Machine's `rp2040-gpio.ads` and `.adb` with [one correction](../experiments/native-compiler/rp2040-gpio-reset.patch) (December 2026): `Configure` releases the pins from reset.
+
 `setup.sh` fetches these versions, applies the patches, builds the compiler and compiles the runtimes. Only libgcc, the C libraries and the start code come ready-made from the toolchains of the native experiment. `pack.mjs` changes `s-bbcppr.adb`, `s-bcpcst.adb`, `s-bbbosu.adb` and `s-memory.adb` of `light_tasking_rp2040` and `s-secsta.ads`, `s-secsta.adb` and `s-memory.adb` of `avrada_rts` (December 2026); each says so at its top.
 
 A `.pack` file, once unpacked with gzip, starts with a list of its files; `unpack` in `src/compiler/tools.js` reads it.

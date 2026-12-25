@@ -1,0 +1,55 @@
+diff --git a/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.adb b/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.adb
+index a10471d..6e1203e 100644
+--- a/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.adb
++++ b/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.adb
+@@ -1,4 +1,5 @@
+ with RP2040_PAC.SIO;        use RP2040_PAC.SIO;
++with RP2040_PAC.Resets;     use RP2040_PAC.Resets;
+ with RP2040_PAC.IO_Bank0;   use RP2040_PAC.IO_Bank0;
+ with RP2040_PAC.Pads_Bank0; use RP2040_PAC.Pads_Bank0;
+ with Interfaces; use Interfaces;
+@@ -23,7 +24,21 @@ is
+       A : constant RP2040_PAC.Pads_Bank0.Pin_Index :=
+         RP2040_PAC.Pads_Bank0.Pin_Index (Pin);
+       Pad : Unsigned_32 := PAD_IE or PAD_SCHMITT;   --  input path always on
++      Wanted    : constant Unsigned_32 := RESET_IO_BANK0 or RESET_PADS_BANK0;
++      Reset_Now : Unsigned_32;
++      Done_Now  : Unsigned_32;
+    begin
++      --  Bring IO_BANK0 and PADS_BANK0 out of reset (idempotent), same
++      --  sequence as RP2040.UART0.Enable. The chip holds them in reset
++      --  after power-up and neither the boot ROM nor the runtime releases
++      --  IO_BANK0: without this the writes below have no effect.
++      Reset_Now := RESET;
++      RESET     := Reset_Now and not Wanted;
++      loop
++         Done_Now := RESET_DONE;
++         exit when (Done_Now and Wanted) = Wanted;
++      end loop;
++
+       case P is
+          when Floating  => null;
+          when Pull_Up   => Pad := Pad or PAD_PUE;
+diff --git a/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.ads b/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.ads
+index ac8dda0..79ba31d 100644
+--- a/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.ads
++++ b/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.ads
+@@ -2,6 +2,7 @@
+ --  doc), with Global contracts added naming the backing PAC registers
+ --  (an addition beyond the literal §6.4 excerpt, in the spirit of §6.6).
+ with RP2040_PAC.SIO, RP2040_PAC.IO_Bank0, RP2040_PAC.Pads_Bank0;
++with RP2040_PAC.Resets;
+ 
+ package RP2040.GPIO
+   with Preelaborate, SPARK_Mode
+@@ -17,7 +18,9 @@ is
+    --  Output's "the whole object is (re)written" claim would overclaim
+    --  (same lesson as ESP32C3.SPI2/GPIO's own Global aspects).
+    procedure Configure (Pin : Pin_Id; Dir : Direction; P : Pull := Floating)
+-     with Global => (In_Out => (RP2040_PAC.Pads_Bank0.Pads,
++     with Global => (Input  => RP2040_PAC.Resets.RESET_DONE,
++                     In_Out => (RP2040_PAC.Resets.RESET,
++                                RP2040_PAC.Pads_Bank0.Pads,
+                                 RP2040_PAC.IO_Bank0.Pins,
+                                 RP2040_PAC.SIO.GPIO_OE_SET,
+                                 RP2040_PAC.SIO.GPIO_OE_CLR));
