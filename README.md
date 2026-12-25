@@ -30,6 +30,10 @@ tools/check-samples.sh <ada-machine checkout>         # samples against a native
 tools/vendor-codemirror.sh                            # editor bundle
 ```
 
+## Experiments
+
+[experiments/native-compiler](experiments/native-compiler/README.md): real Ada Machine programs, built with GNAT-LLVM and run in emulators.
+
 ## Licences
 
 The IDE is under AGPL-3.0-or-later. Ada code that ends up on targets, meaning the samples, the specs in `data/` and everything the IDE generates, is under Apache-2.0 WITH LLVM-exception. [LICENSING.md](LICENSING.md) has the details and the third-party parts.

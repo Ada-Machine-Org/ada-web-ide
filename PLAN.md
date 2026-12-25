@@ -68,7 +68,18 @@ src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects
 ```
 
-Plain ES modules without a build step. The product replaces `src/sim` with three interfaces:
+The click dummy is plain ES modules without a build step. Its logic in JavaScript is a prototype.
+
+**Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
+
+| Part | Language | Today's prototype |
+|---|---|---|
+| Parser, formatter, symbol model, refactorings | Ada, WebAssembly | `src/ada/` |
+| Projects, targets, runtime limits, Alire manifests and solver, CI templates | Ada, WebAssembly | `src/platform/` |
+| Build plan, upload protocols | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | `src/sim/` |
+| Editor, tree, panels, dialogs, browser interfaces | TypeScript | `src/ui/` |
+
+The JavaScript tests describe the expected behaviour and serve as acceptance tests for the Ada version. The product replaces `src/sim` with three interfaces:
 
 - `CompilerBackend.build(project, target)` reports progress, problems, sizes and an image
 - `Flasher.connect()`, `Flasher.write(image)` and `Flasher.monitor()`, one per link type
@@ -80,11 +91,13 @@ Compiler and analysis then run in workers, so that the source view never waits.
 
 | Option | For | Against |
 |---|---|---|
-| **GNAT-LLVM as WebAssembly** (recommended) | One binary covers ARM, RISC-V and AVR and brings the linker. [ovenpasta/gnat-llvm](https://github.com/ovenpasta/gnat-llvm/releases) 16.1.5 generates code for all three | It ships no Ada runtimes for these targets. Compiling the compiler itself to WebAssembly is untried. The fork appears to have one maintainer |
+| **GNAT-LLVM as WebAssembly** (recommended) | One binary covers ARM, RISC-V and AVR and brings the linker. [ovenpasta/gnat-llvm](https://github.com/ovenpasta/gnat-llvm/releases) 16.1.5 generates code for all three | It ships no Ada runtimes for these targets, but ada-machine's compile with it. Compiling the compiler itself to WebAssembly is untried. The fork appears to have one maintainer |
 | GCC's `gnat1` as WebAssembly | Same compiler as today's native builds | Three compilers to port and load |
 | Build on a server | Works today | Breaks the requirement and sends source code away. Possible only as an explicit fallback |
 
-Expected download: 25 to 40 MB compressed, once. This is an estimate, not a measurement. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+**State:** natively, GNAT-LLVM builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size.
+
+Expected download: 25 to 40 MB compressed, once. This is an estimate, and at risk: the native compiler alone is 29 MB with xz, before the linker. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
 
 ## Alire and several targets
 
@@ -112,6 +125,15 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 - **Git:** github.com and gitlab.com do not allow Git transfers directly from web pages. Either use their REST APIs or run a small proxy. GitLab sign-in works without a server; GitHub needs a small service for the token exchange, or a personal access token.
 - **Alire:** the index can be read from the browser. Crate archives on GitHub cannot, but single files can, from `raw.githubusercontent.com` at the commit the index pins. That covers crates hosted on GitHub without a proxy; others need one or a mirror. The Ada Machine crates are not in the index yet. Its `rp2040_hal` and `bme280` are different crates with the same names, which needs a decision before Ada Machine publishes.
 
+## Continuous integration
+
+Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The CI builds the project for every selected target and runs GNATprove. Not in the click dummy yet.
+
+- **Hosters:** GitHub Actions and GitLab CI first, then Forgejo/Gitea.
+- **Content:** derived from the project, like the manifests: one build job per target with the fixed compiler and runtime versions, one GNATprove job, and the images as artifacts. The IDE updates the file when targets or runtime change, unless it was edited by hand.
+- **Starting point:** ada-machine's own workflow, which builds with Alire and fails on GNATprove errors, not on unproved checks. Whether projects should be stricter is open.
+- **Data protection:** CI logs show commit authors to everyone who can read the repository. Templates need no access tokens beyond what the hoster provides to the job.
+
 ## Data protection (GDPR / DSGVO)
 
 - Git commits contain names and e-mail addresses. In a public repository they are visible to everyone and practically permanent. The commit dialog says so.
@@ -123,7 +145,7 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 
 | Step | Result that ends it |
 |---|---|
-| 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board |
+| 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators, boards still open** ([results](experiments/native-compiler/README.md)) |
 | 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Decides whether the plan holds** |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
