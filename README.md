@@ -41,4 +41,4 @@ tools/vendor-codemirror.sh                            # editor bundle
 
 ## Licences
 
-The IDE is under AGPL-3.0-or-later. Ada code that ends up on targets, meaning the samples, the specs in `data/` and everything the IDE generates, is under Apache-2.0 WITH LLVM-exception. [LICENSING.md](LICENSING.md) has the details and the third-party parts.
+The IDE is under AGPL-3.0-or-later. Ada code that ends up on targets, meaning the samples, the specs in `data/` and everything the IDE generates, is under Apache-2.0 WITH LLVM-exception. The name "Ada Machine" and the logo are not under these licences: modified versions need their own name and logo. [LICENSING.md](LICENSING.md) has the details and the third-party parts.
