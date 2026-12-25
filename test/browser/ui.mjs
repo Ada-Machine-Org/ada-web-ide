@@ -364,6 +364,25 @@ const scenes = [
     await p.click('#project'); await p.locator('text=Derived files').click(); assert.ok(await p.evaluate(() => [...document.querySelectorAll('dialog .pre')].every(e => e.clientHeight >= Math.min(200, e.scrollHeight)))); await t.shot('derived'); await t.key('Escape')
     await p.click('#add-crate'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.wait(100); assert.ok(await p.evaluate(() => document.getElementById('toast').matches(':popover-open')), 'in the top layer'); await t.shot('toast')
   }],
+  ['costs of subprograms on hover, by keyboard and as a list', {}, async (t, p) => {
+    const shown = async (doc, needle, off) => { await t.cursor(doc, needle, off); await t.key('Control+i'); await p.waitForSelector('.about-name'); const s = await p.locator('.about-name').innerText(); return s }, close = async () => { await t.key('Escape'); assert.equal(await p.locator('.about-name').count(), 0); assert.ok(await p.evaluate(() => adaIde.app.editor.view.hasFocus)) }
+    assert.doesNotMatch(await shown('main#body', 'Climate.Start', 9), /stack/); await close()
+    await t.key('Control+r'); await t.built(); await p.waitForFunction(() => adaIde.app.costs.size === 2)
+    const s = await shown('main#body', 'Climate.Start', 9); assert.match(s, /procedure Start/); assert.match(s, /Pico: stack \d+ bytes, with calls (at least )?[\d,]+.*; \d+ instructions, [\d,]+ bytes/); assert.match(s, /Uno: stack \d+ bytes, with calls [\d,]+.*; \d+ instructions, [\d,]+ bytes/); await t.shot('costs-keyboard'); await close()
+    assert.match(await shown('climate#body', 'function Average', 10), /Pico: inlined into (Climate\.Measure|Main)/); await close()
+    const at = await t.app(() => { const e = adaIde.app.editor, i = e.text.indexOf('procedure Start') + 12; e.select(i); return e.view.coordsAtPos(i) }); await p.mouse.move(at.left + 2, at.top + 6); await p.waitForSelector('.cm-tooltip .costs'); assert.match(await p.locator('.cm-tooltip .costs').innerText(), /Pico: stack/); await t.shot('costs-hover'); await p.mouse.move(5, 5)
+    await t.key('Control+Shift+p'); await p.keyboard.type('costs'); await t.key('Enter'); await p.waitForSelector('#costs'); const rows = () => p.locator('#costs tbody tr').allInnerTexts(); assert.match((await rows())[0], /^Main\t/); await t.shot('costs-list')
+    const deep = await p.locator('#costs tbody tr td:nth-child(3).n').allInnerTexts(), n = deep.map(x => x === 'no upper limit' ? 1e9 : +x.replace(/\D/g, '')); assert.ok(n.length >= 3, deep.join()); assert.deepEqual(n, [...n].sort((a, b) => b - a))
+    await p.locator('#panel .seg button', { hasText: 'Uno' }).click(); assert.match(await p.locator('#panel-body').innerText(), /The Uno has [\d,]+ bytes for the stack/); await p.locator('#costs button', { hasText: /^Climate\.Start$/ }).click(); assert.equal(await t.doc(), 'climate#body'); assert.equal(await t.sel(), 'Start')
+    // An edit makes the figures old, a build makes new ones
+    await t.cursor('climate#body', 'Primed := False;', 16); await t.key('Enter'); await p.keyboard.type('Primed := False;'); await t.wait(300); assert.match(await shown('climate#body', 'procedure Start', 11), /Pico: stack[^]*Out of date/); await t.shot('costs-old'); await close(); assert.match(await p.locator('#panel-body').innerText(), /Out of date/)
+    await t.key('Control+r'); await t.built(); await p.waitForFunction(() => [...adaIde.app.costs.values()].every(c => !c.old)); assert.doesNotMatch(await shown('climate#body', 'procedure Start', 11), /Out of date/); await close()
+  }],
+  ['no costs for simulated builds, reasons for missing limits', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app; a.load(a.sample('blink'), { kind: 'browser' }); a.setTargets(['uno', 'esp32c3']); a.project.docs['main#body'] = 'with Board;\nprocedure Main is\n   function Down (N : Natural) return Natural is\n   begin\n      return (if N = 0 then 0 else Down (N / 2) + Down (N - 1));\n   end Down;\n   K : Natural := 9 with Volatile;\nbegin\n   Board.Setup;\n   K := Down (K);\nend Main;\n'; a.states.clear(); a.doc = null; a.dirty = true; a.open('main#body') })
+    await p.locator('#panel-toggle').click().catch(() => {}); await t.key('Control+r'); await t.built(); await p.waitForFunction(() => adaIde.app.costs.size === 1); await t.cursor('main#body', 'Down', 1); await t.key('Control+i'); const s = await p.locator('.about-name').innerText(); assert.match(s, /Uno: .*no upper limit \(recursion in Main\.Down\)/); assert.doesNotMatch(s, /ESP32/); await t.shot('costs-recursion'); await t.key('Escape')
+    await t.app(() => adaIde.app.setTargets(['esp32c3'])); await t.key('Control+Shift+p'); await p.keyboard.type('costs'); await t.key('Enter'); assert.match(await p.locator('#panel-body').innerText(), /none for simulated builds/)
+  }],
 ]
 const mine = scenes.filter(s => new RegExp(process.env.ONLY || '').test(s[0])).filter((_, i) => i % parts === part - 1)
 for (let i = 0; i < mine.length; i += 4) await Promise.all(mine.slice(i, i + 4).map(s => scene(...s)))

@@ -122,3 +122,5 @@ dialog { color: var(--ink); background: var(--raise); border: 1px solid var(--li
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important } }
 a { color: inherit; text-underline-offset: 2px; }
 a:hover { text-decoration-thickness: 2px; }
+.costs { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); font-size: 13px } .hover .costs p { margin-top: 2px } .costs.old { color: var(--dim) } .about-name { width: auto; max-width: min(520px, calc(100vw - 16px)); padding: 3px 4px }
+.cost { border-collapse: collapse; font-variant-numeric: tabular-nums } .cost th { text-align: left; font-weight: 500; font-size: 13px; color: var(--dim); white-space: nowrap } .cost td, .cost th { padding: 2px 18px 2px 2px; vertical-align: baseline } .cost .n { text-align: right; white-space: nowrap } .cost td .link { font: 13.5px/1.5 var(--code); text-align: left }

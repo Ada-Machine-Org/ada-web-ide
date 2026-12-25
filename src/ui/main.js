@@ -13,6 +13,7 @@ import { docId, docInfo } from '../platform/project.js'
 import { program, place, merge, misfit, doubtful } from '../platform/program.js'
 import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
+import * as costs from './costs.js'
 import * as pico from '../device/pico.js'
 import { Compiler } from '../compiler/compiler.js'
 import { kitFor, Misfit } from '../compiler/driver.js'
@@ -151,7 +152,7 @@ async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll()
   waiting = boards.waiting = null
-  const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map()
+  const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map(); costs.begin(app, kitOf)
   const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => [id, { kit: kitOf(id), prog: program(stored, id) }]))
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
   panel.show('build')
@@ -195,7 +196,7 @@ async function make(send) {
     if (kit ? bad.some(p => !doubtful(p)) : bad.length) { await sleep(250); set(id, { state: 'failed', step: `${bad.length} ${bad.length === 1 ? 'error' : 'errors'}`, action: { label: 'Show', run: () => show(bad[0]) } }); return }
     if (kit && !prog.main) { set(id, { state: 'failed', step: 'No procedure to start with', action: { label: 'Add Main', run: act.addMain } }); return }
     let r
-    if (kit) { r = await compile(id, kit, prog, set, alive, () => make(send)); if (!r) return } else for await (const s of build(an, id)) { r = s; if (!set(id, { step: `Simulated: ${s.step}`, at: s.at })) return }
+    if (kit) { r = await compile(id, kit, prog, set, alive, () => make(send)); if (!r) return; costs.note(app, id, r, prog, an, alive).then(() => panel.render()) } else for await (const s of build(an, id)) { r = s; if (!set(id, { step: `Simulated: ${s.step}`, at: s.at })) return }
     const compiled = kit ? 'Compiled' : 'Simulated', image = target(id).image
     set(id, { flash: r.flash, ram: r.ram, state: 'done', step: compiled, sim: !kit, detail: kit ? null : `The compiler in the browser does not cover ${target(id).short} with the ${prof} runtime yet. Types were not checked, and the sizes are invented.`, save: kit && { label: `Save ${image.type}`, run: () => saveImage(id, r) } })
     if (!send) return
@@ -224,9 +225,9 @@ const ligatures = () => { const off = document.documentElement.classList.toggle(
 const C = (group, title, key, run, more = []) => ({ group, title, key, run, more })
 const commands = [
   C('Run', 'Check', 'Mod+R', () => make(false)), C('Run', 'Upload', 'Mod+U', () => make(true)), C('Run', 'Serial monitor', 'Mod+Shift+M', () => panel.show('monitor')),
-  C('Run', 'Choose targets', null, targetsPop), C('Run', 'Choose runtime', null, runtimePop),
+  C('Run', 'Costs', null, () => panel.show('costs')), C('Run', 'Choose targets', null, targetsPop), C('Run', 'Choose runtime', null, runtimePop),
   C('Go to', 'Symbol', 'Mod+P', () => palette('', sources)), C('Go to', 'Symbol in this package', 'Mod+Shift+O', act.outline), C('Go to', 'Declaration, then body', 'F12', () => app.definition()), C('Go to', 'Spec or body', 'Mod+F12', () => app.otherPart(), ['Alt+O']),
-  C('Go to', 'References', 'Shift+F12', () => app.references()), C('Go to', 'Next subprogram', 'Alt+ArrowDown', () => app.step(1)), C('Go to', 'Previous subprogram', 'Alt+ArrowUp', () => app.step(-1)),
+  C('Go to', 'References', 'Shift+F12', () => app.references()), C('Go to', 'About this name', 'Mod+I', () => costs.here(app, anchor())), C('Go to', 'Next subprogram', 'Alt+ArrowDown', () => app.step(1)), C('Go to', 'Previous subprogram', 'Alt+ArrowUp', () => app.step(-1)),
   C('Go to', 'Back', isMac ? 'Mod+[' : 'Alt+ArrowLeft', () => app.go(-1)), C('Go to', 'Forward', isMac ? 'Mod+]' : 'Alt+ArrowRight', () => app.go(1)), C('Go to', 'Next problem', 'F8', () => nextProblem(1)), C('Go to', 'Previous problem', 'Shift+F8', () => nextProblem(-1)),
   C('Change', 'Fixes and refactorings', 'Mod+.', () => actions(), ['Alt+Enter']), C('Change', 'Rename', 'F2', () => rename()), C('Change', 'Move to package', 'F6', () => move()), C('Change', 'Extract procedure', 'Mod+Shift+E', extractProc), C('Change', 'Extract constant', 'Mod+Shift+K', extractConst),
   C('Change', 'Named or positional arguments', 'Mod+Shift+A', named), C('Change', 'Organize with clauses', 'Mod+Shift+L', withs), C('Change', 'Create missing bodies', null, () => docInfoSafe(app.doc) && !app.isMain(app.doc) ? bodies() : toast('Open one of your packages first.')), C('Change', 'Comment lines', 'Mod+/', () => app.editor.comment(), ['Mod+Shift+/']), C('Go to', 'Find in package', 'Mod+F', () => app.editor.find()), C('Change', 'Undo', 'Mod+Z', () => app.undo()), C('Change', 'Redo', 'Mod+Y', () => app.redo(), ['Mod+Shift+Z']),

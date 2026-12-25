@@ -30,6 +30,7 @@ export const compileArgs = (b, flags, path) => [`--target=${b.triple}`, `-mcpu=$
 /** Units an .ali file says are used: names of the files to compile for them. */
 export const needs = ali => [...dec.decode(ali).matchAll(/^[WZ] \S+\s+(\S+\.ad[sb])\s/gm)].map(m => m[1])
 
+// With -g the ELF file says which line each subprogram comes from, for its costs (src/platform/costs.js). The image is the same without.
 // The project's units get GNAT's usual warnings, but not the one on GNAT's own units: boards for the Uno need one.
 /** What GNAT printed, as { file, line, col, severity, msg }. A message's further lines carry the same place. */
 export function messages(text) {
@@ -78,7 +79,7 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   const note = l => { for (const p of l) if (!problems.some(q => q.file === p.file && q.line === p.line && q.col === p.col && q.msg === p.msg)) problems.push(p) }
   const compile = async f => {
     const base = f.slice(0, -4), own = app[f] !== undefined; let r = !own && keep ? units.get(f) : null
-    if (!r) try { r = await tool('gnat1', compileArgs(b, [...b.flags, ...(own ? ['-gnatwI', '-gnatW8', '-gnat2022'] : ['-gnatws'])], where(f)), inputs, [`/${base}.ali`, `/${base}.bc`]) } catch (e) {
+    if (!r) try { r = await tool('gnat1', compileArgs(b, [...b.flags, ...(own ? ['-g', '-gnatwI', '-gnatW8', '-gnat2022'] : ['-gnatws'])], where(f)), inputs, [`/${base}.ali`, `/${base}.bc`]) } catch (e) {
       if (!e.tool) throw e
       const l = messages(e.out); note(l); if (!l.some(p => p.severity === 'error')) { const x = explain(e.out, app); if (x) note(x); else broken ||= e }
       return                              // the other units may have errors too: go on
@@ -102,7 +103,7 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   })
   step('Bind'); const t1 = performance.now()
   const bound = await blame(tool('gnatbind', ['-F', '-nostdlib', '-nostdinc', '-I/', '-I/app', '-I/lib', '-I/rts', main + '.ali', '-o', 'b__main.adb'], { ...inputs, ...alis }, ['/b__main.ads', '/b__main.adb']))
-  const bm = await tool('gnat1', compileArgs(b, ['-gnatA', '-gnatws', ...b.flags.slice(0, 2)], '/b__main.adb'), { ...inputs, ...bound.files }, ['/b__main.bc'])
+  const bm = await tool('gnat1', compileArgs(b, ['-g', '-gnatA', '-gnatws', ...b.flags.slice(0, 2)], '/b__main.adb'), { ...inputs, ...bound.files }, ['/b__main.bc'])
   objects.set('/b__main.bc', bm.files['/b__main.bc']); times.bind = performance.now() - t1
 
   const used = new Set(['/b__main.bc']), use = n => { const base = '/' + n.slice(0, -4); if (used.has(base + '.bc') || !objects.has(base + '.bc')) return; used.add(base + '.bc'); needs(alis[base + '.ali']).forEach(use) }

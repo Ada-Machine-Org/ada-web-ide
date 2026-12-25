@@ -7,6 +7,7 @@ import { signature } from '../ada/model.js'
 import { label, mainNames } from '../ada/refactor.js'
 import { unitCase, docInfoSafe } from './app.js'
 import { menu, toast } from './overlays.js'
+import * as costs from './costs.js'
 
 export const mark = s => { const [c, t] = s.kind === 'package' ? ['pkg', s.generic ? 'G' : 'P'] : s.kind === 'subprogram' ? ['sub', s.entry ? 'e' : s.function ? 'ƒ' : 'p'] : s.kind === 'type' ? ['type', 'T'] : s.kind === 'task' ? ['task', 't'] : s.kind === 'protected' ? ['task', 'o'] : s.kind === 'object' ? ['obj', s.constant ? 'c' : 'v'] : ['obj', '·']; return h('span.mark.' + c, { title: s.kind === 'subprogram' ? (s.function ? 'function' : 'procedure') : s.kind === 'object' ? (s.constant ? 'constant' : 'variable') : s.kind, 'aria-hidden': 'true' }, t) }
 
@@ -120,7 +121,7 @@ export class Panel {
   render() { keepFocus($('panel'), () => this.draw(), $('panel-body')) }
   draw() {
     const app = this.app; if (!app.project) return
-    const n = app.allProblems().length, tabs = [['problems', 'Problems', n || ''], ['build', 'Build', ''], ['monitor', 'Monitor', ''], app.refs && ['refs', 'References', app.refs.list.length]].filter(Boolean)
+    const n = app.allProblems().length, tabs = [['problems', 'Problems', n || ''], ['build', 'Build', ''], ['monitor', 'Monitor', ''], (costs.available(app) || this.tab === 'costs') && ['costs', 'Costs', ''], app.refs && ['refs', 'References', app.refs.list.length]].filter(Boolean)
     if (this.tab === 'refs' && !app.refs) this.tab = 'problems'
     fill($('tabs'), tabs.map(([id, t, c]) => h('button', { role: 'tab', id: 'tab-' + id, 'aria-selected': String(this.tab === id), 'aria-controls': 'panel-body', tabindex: this.tab === id ? '0' : '-1', onclick: () => this.show(id), onkeydown: e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (d) { const i = (tabs.findIndex(x => x[0] === id) + d + tabs.length) % tabs.length; this.show(tabs[i][0]); $('tab-' + tabs[i][0]).focus() } } }, t, c !== '' && h('span.count', c))))
     const b = $('panel-body'), y = b.scrollTop; b.setAttribute('aria-labelledby', 'tab-' + this.tab)
@@ -142,6 +143,7 @@ export class Panel {
         b.detail && h('p.dim.fine.detail', b.detail),
         b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Images are real, and so are uploads to the Pico and the Uno. Blink and Two Tasks run on a real Pico, the rest, the Uno included, is so far tried in emulators only. ', [...app.builds.values()].some(b => b.sim) && 'What is marked as simulated never reaches a board.')]
   }
+  costs() { return costs.list(this.app, this) }
   meter(n, v, max) { return h('div', h('dt', n), h('dd', `${kb(v)} of ${kb(max)}`, h('span.meter', { 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, Math.min(100, v / max * 100))}%` })))) }
   monitor() {
     const app = this.app, live = app.live || new Map()
