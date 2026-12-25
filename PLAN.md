@@ -94,6 +94,20 @@ The JavaScript tests describe the expected behaviour and serve as acceptance tes
 
 Compiler and analysis then run in workers, so that the source view never waits.
 
+### Parser
+
+**Decided on 2026-12-25: our own parser is ported to Ada. Libadalang is tried separately for name resolution and refactoring.**
+
+| Option | For | Against |
+|---|---|---|
+| **Own parser** (`src/ada/`), ported to Ada | Made for source that is being typed and for layout at any width; small: about 2,150 lines with formatter, symbol model and refactorings | Covers what the IDE needs, not all of Ada |
+| [Libadalang](https://github.com/AdaCore/libadalang) (Apache-2.0 WITH LLVM-exception) | All of Ada with name resolution, recovers from errors, keeps comments and positions | About 756,000 lines, mostly generated. Needs GMP, iconv and GNATcoll. Not tried in WebAssembly |
+| [AdaDesigner](https://gitlab.com/adalabs/adadesigner) (GPL-3.0-or-later) | A model for a diagram of package dependencies | Has no parser: it calls Libadalang. Refactoring is a goal, not built yet |
+
+- **Editing and layout** run on every keystroke, so they use the own parser in any case.
+- **The experiment** builds Libadalang for WebAssembly and measures download, memory, and time to analyse a project after an edit. If the figures are acceptable, it takes over name resolution and refactoring. If not, the ported symbol model stays.
+- **Errors:** GNAT in the browser has the last word either way.
+
 ## Compiler
 
 | Option | For | Against |
@@ -199,7 +213,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
-| 7. Analysis | Compiler messages replace the built-in checks; the symbol model stays for navigation and refactoring |
+| 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the experiment](#parser) succeeds, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use and instruction count for each target, from the last build |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it |
 
