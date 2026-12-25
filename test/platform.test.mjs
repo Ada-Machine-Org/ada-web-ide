@@ -6,7 +6,7 @@ import { project, problems, library, analyse } from './helpers.mjs'
 import { lex } from '../src/ada/syntax.js'
 import { format, formatEdits, applyEdits } from '../src/ada/format.js'
 import { profileLimit, clampProfile, presetCrates } from '../src/platform/targets.js'
-import { importProject, manifest, boardManifest } from '../src/platform/project.js'
+import { importProject } from '../src/platform/project.js'
 
 const sources = [...library.crates.flatMap(c => Object.entries(c.specs)), ...library.projects.flatMap(p => Object.entries(importProject(p)).map(([k, v]) => [p.name + '/' + k, v]))]
 const words = s => { const l = lex(s); return l.toks.map(t => t.s).join(' ') }
@@ -25,7 +25,7 @@ test('layout waits while the text does not parse, and leaves the gap at the curs
 test('the runtime is what all selected targets support', () => {
   assert.equal(clampProfile('embedded', ['pico']), 'embedded'); assert.equal(clampProfile('embedded', ['pico', 'esp32c3']), 'light-tasking'); assert.equal(clampProfile('embedded', ['pico', 'esp32c3', 'uno']), 'light')
   assert.equal(profileLimit(['pico', 'uno']).by.id, 'uno'); assert.equal(profileLimit(['pico']).by, null)
-  assert.ok(!presetCrates(['pico', 'uno'], 'light').includes('machine_tasking')); assert.doesNotMatch(manifest(project('blink')), /_hal/); assert.match(manifest(project('blink')), /^description = /m); assert.match(boardManifest(project('blink'), 'uno'), /atmega328p_hal = "\*"/)
+  assert.ok(!presetCrates(['pico', 'uno'], 'light').includes('machine_tasking'))
 })
 test('every sample is clean on the targets its template selects', () => {
   for (const [n, t, p] of [['blink', ['pico', 'uno', 'esp32c3'], 'light'], ['blink', ['pico'], 'light-tasking'], ['climate_station', ['pico', 'uno', 'esp32c3'], 'light'], ['two_tasks', ['pico', 'esp32c3'], 'light-tasking'], ['spike1_pico', ['pico'], 'light']]) assert.deepEqual(problems(project(n, t, p)).map(x => x.doc + ': ' + x.msg), [], n)

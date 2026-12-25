@@ -225,7 +225,7 @@ const scenes = [
   }],
   ['crates from Alire', {}, async (t, p) => {
     await p.click('#add-crate'); assert.match(await p.locator('dialog').innerText(), /Not for Uno: Cortex-M only/); await t.shot('crates'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.key('Escape'); await t.wait(100); assert.match(await p.locator('#crates').innerText(), /littlefs/)
-    await p.click('#project'); await p.locator('text=Derived files').click(); assert.match(await p.locator('dialog').innerText(), /littlefs = "\*"/)
+    await p.click('#project'); await p.locator('text=Derived files').click(); await p.waitForSelector('dialog .file .pre'); assert.match(await p.locator('dialog').innerText(), /littlefs = "=1\.0\.0"/)
   }],
   ['ligatures: symbols are joined, text and widths stay', {}, async (t, p) => {
     await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; P.docs['main#body'] = '--  a <= b => c, T ≤ 5 → Größe ≠ Ω·µ ─ Ж\nwith Board;\nprocedure Main is\n   type A is array (1 .. 3) of Integer;\n   X : A := (1 => 2 ** 2, others => 0);\nbegin\n   Board.Setup;\n   if X (1) <= 2 and then X (2) /= 0 then\n      X (3) := 1;\n   end if;\nend Main;\n'; a.load(P, { kind: 'browser' }) }); await t.wait(300); await p.evaluate(() => document.fonts.ready); await t.wait(200)
@@ -471,7 +471,7 @@ const scenes = [
   }],
   ['events in Board, derived files, messages above dialogs', {}, async (t, p) => {
     await t.app(() => { adaIde.app.load(adaIde.app.sample('spike1_pico'), { kind: 'browser' }); adaIde.app.project.profile = 'embedded'; adaIde.app.refresh() }); await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await p.locator('dialog button.primary').click(); await p.waitForSelector('#log tbody tr', { timeout: 8000 }); await p.locator('#log td button').first().click(); await t.wait(150); assert.match(await t.doc(), /^board@pico/)
-    await p.click('#project'); await p.locator('text=Derived files').click(); assert.ok(await p.evaluate(() => [...document.querySelectorAll('dialog .pre')].every(e => e.clientHeight >= Math.min(200, e.scrollHeight)))); await t.shot('derived'); await t.key('Escape')
+    await p.click('#project'); await p.locator('text=Derived files').click(); await p.waitForSelector('dialog .file .pre'); assert.ok(await p.evaluate(() => [...document.querySelectorAll('dialog .pre')].every(e => e.clientHeight >= Math.min(200, e.scrollHeight)))); await t.shot('derived'); await t.key('Escape')
     await p.click('#add-crate'); await p.locator('.card', { hasText: 'littlefs' }).locator('button').click(); await t.wait(100); assert.ok(await p.evaluate(() => document.getElementById('toast').matches(':popover-open')), 'in the top layer'); await t.shot('toast')
   }],
   ['costs of subprograms on hover, by keyboard and as a list', {}, async (t, p) => {
@@ -494,6 +494,21 @@ const scenes = [
     const costs = async () => { await t.key('Control+Shift+p'); await p.keyboard.type('costs'); await t.key('Enter'); return p.locator('#panel-body').innerText() }; assert.match(await costs(), /not available for the ESP32-C3 yet[^]*The Uno has/); await t.shot('costs-esp')
     await t.app(() => adaIde.app.setTargets(['esp32c3'])); await t.key('Control+r'); await t.wait(60); await t.built(); assert.equal(await t.app(() => adaIde.app.builds.get('esp32c3').sim), false); const only = await costs(); assert.match(only, /not available for the ESP32-C3 yet/); assert.doesNotMatch(only, /Press Check|simulated/)
     await t.app(() => { const a = adaIde.app; a.setTargets(['pico']); a.project.profile = 'embedded'; a.refresh() }); await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await costs(), /none for simulated builds/); await p.click('#about'); assert.match(await p.locator('dialog').innerText(), /not for the ESP32-C3 yet/)
+  ['derived files: read, copy, download one or all', { permissions: ['clipboard-read', 'clipboard-write'] }, async (t, p) => {
+    await p.click('#project'); await p.locator('text=Derived files').click(); await p.waitForSelector('dialog .file .pre'); const names = await p.locator('dialog summary b').allInnerTexts()
+    for (const n of ['alire.toml', 'ada-machine.sh', 'boards/pico/alire.toml', 'boards/uno/alire.toml']) assert.ok(names.includes(n), n)
+    await p.locator('button[aria-label="Copy alire.toml"]').click(); await t.wait(200); assert.match(await p.evaluate(() => navigator.clipboard.readText()), /^#|^name = /); await t.shot('derived-files')
+    await p.locator('summary', { hasText: 'boards/pico/alire.toml' }).focus(); await t.key('Enter'); await t.wait(100); const [one] = await Promise.all([p.waitForEvent('download'), p.locator('button[aria-label="Download boards/pico/alire.toml"]').click()]); assert.equal(one.suggestedFilename(), 'alire.toml')
+    const [all] = await Promise.all([p.waitForEvent('download'), p.locator('dialog button.primary').click()]); assert.match(all.suggestedFilename(), /\.zip$/); await t.clean()
+  }],
+  ['CI template: add, follow the targets, leave hand edits alone, remove', {}, async (t, p) => {
+    const ci = () => t.app(() => adaIde.app.project.ci), open = async () => { await p.click('#project'); await p.locator('[role=menuitem]', { hasText: 'Derived files' }).click(); await p.waitForSelector('dialog .file .pre') }
+    await p.click('#project'); await p.locator('text=Add CI template').click(); await p.waitForSelector('dialog .card'); assert.match(await p.locator('dialog').innerText(), /names of commit authors, which are personal data/); await t.shot('ci'); await p.locator('.card', { hasText: 'GitLab' }).locator('input').check(); await p.locator('dialog button.primary').click(); await p.waitForSelector('dialog', { state: 'detached' })
+    assert.deepEqual(Object.keys(await ci()), ['.gitlab-ci.yml']); await open(); const file = p.locator('details', { has: p.locator('summary b', { hasText: '.gitlab-ci.yml' }) }); assert.match(await file.locator('.pre').textContent(), /^uno:/m); await t.key('Escape')
+    await t.app(() => { adaIde.app.project.targets = ['pico']; adaIde.app.refresh() }); await open(); assert.doesNotMatch(await file.locator('.pre').textContent(), /^uno:/m); await t.key('Escape')
+    await t.app(() => { const c = adaIde.app.project.ci; c['.gitlab-ci.yml'] = c['.gitlab-ci.yml'].replace('pico:', 'my_pico:'); adaIde.app.save() }); await t.wait(700); await p.reload(); await p.waitForFunction(() => window.adaIde); await t.wait(300)
+    await open(); assert.match(await file.locator('summary').innerText(), /edited by hand/); assert.match(await file.locator('.pre').textContent(), /^my_pico:/m); await file.locator('summary').click(); await file.scrollIntoViewIfNeeded(); await t.shot('ci-edited')
+    await p.locator('button[aria-label="Remove .gitlab-ci.yml"]').click(); await t.wait(300); assert.deepEqual(await ci(), {}); await p.waitForSelector('dialog .file .pre'); assert.equal(await file.count(), 0); await t.clean()
   }],
 ]
 const mine = scenes.filter(s => new RegExp(process.env.ONLY || '').test(s[0])).filter((_, i) => i % parts === part - 1)

@@ -2,7 +2,7 @@
 // Dialogs for projects, crates and help. Those for storing are in storing.js.
 import { h, keyLabel, plural, keepFocus } from './dom.js'
 import { dialog, toast } from './overlays.js'
-import { docInfo, manifest, boardManifest, fileName } from '../platform/project.js'
+import { docInfo } from '../platform/project.js'
 import { INDEX, target } from '../platform/targets.js'
 import { isIdentifier, KEYWORDS } from '../ada/syntax.js'
 import { signature } from '../ada/model.js'
@@ -52,16 +52,10 @@ export function addCrate(app) {
   })), document.getElementById('crate-q'))
   dialog('Add crate', () => { list = h('div.cards'); draw(); return [h('input', { id: 'crate-q', type: 'search', placeholder: 'Search crates', 'aria-label': 'Search crates', oninput: e => { q = e.target.value.trim().toLowerCase(); draw() } }), list, h('p.dim.fine', 'A small excerpt of the Alire index. Sources of these crates are not loaded in the click dummy, so names from them are accepted unchecked.')] })
 }
-export const derived = app => dialog('Derived files', () => {
-  const files = Object.keys(app.project.docs).map(d => { const i = docInfo(d); return (i.board ? `boards/${i.board}/` : 'src/') + fileName(i.name, i.part) }).sort()
-  return [h('p.dim', 'You work on packages. These files are written for Git, Alire and other tools.'), h('div.pre', { tabindex: 0 }, files.join('\n')), h('p', 'One shared crate, plus one small crate per target: Alire cannot make a dependency depend on the board.'), h('b', 'alire.toml'), h('div.pre', { tabindex: 0 }, manifest(app.project)),
-    app.project.targets.map(t => [h('b', `boards/${t}/alire.toml`), h('div.pre', { tabindex: 0 }, boardManifest(app.project, t))]),
-    h('p.dim.fine', 'A sketch: written by the dummy, not yet run through alr. The project files (.gpr) with switches and linker scripts are missing.')]
-}, [], { wide: true })
 export const keys = groups => dialog('Keyboard shortcuts', () => h('div.keys', groups.map(([g, l]) => [h('h3', g), l.map(c => h('div', h('span', c.title), h('kbd', keyLabel(c.key))))])), [], { wide: true })
 export const about = (app, reset) => dialog('What is real here', () => h('div.prose',
   h('a.logo.about-logo', { href: 'https://github.com/Ada-Machine-Org', target: '_blank', rel: 'noopener', title: 'Ada Machine on GitHub' }, h('img', { src: 'assets/logo.png', width: 80, height: 80, alt: 'Ada Machine on GitHub' })),
-  h('p', h('b', 'Real: '), 'parsing, layout for the current width, name resolution against the Ada Machine package specs, problems per target, navigation, completion and every refactoring. The compiler too: GNAT with LLVM, running in this browser, for the Pico (light and light-tasking), the Uno, and the ESP32-C3 as long as the program has no tasks. The images you save are complete programs, and the costs of each subprogram are read from them, but not for the ESP32-C3 yet. Blink and Two Tasks run on a real Raspberry Pi Pico, Blink also on a real Uno; everything else has only been tried in emulators so far. Upload writes to the Pico over USB and to the Uno and the ESP32-C3 over a serial port. The monitor shows what the Uno reports, and the Pico through a USB-serial adapter. That needs Chrome or Edge. Upload has written Blink to a real Uno. Otherwise upload and monitor have only been tried with emulators and pretended ports yet, not with a real board.'),
+  h('p', h('b', 'Real: '), 'parsing, layout for the current width, name resolution against the Ada Machine package specs, problems per target, navigation, completion and every refactoring. The derived files too: Alire builds images for the Pico and the Uno with them. The CI templates have not run at a hoster yet. The compiler too: GNAT with LLVM, running in this browser, for the Pico (light and light-tasking), the Uno, and the ESP32-C3 as long as the program has no tasks. The images you save are complete programs, and the costs of each subprogram are read from them, but not for the ESP32-C3 yet. Blink and Two Tasks run on a real Raspberry Pi Pico, Blink also on a real Uno; everything else has only been tried in emulators so far. Upload writes to the Pico over USB and to the Uno and the ESP32-C3 over a serial port. The monitor shows what the Uno reports, and the Pico through a USB-serial adapter. That needs Chrome or Edge. Upload has written Blink to a real Uno. Otherwise upload and monitor have only been tried with emulators and pretended ports yet, not with a real board.'),
   h('p', 'Projects are stored in folders of this computer, in Chrome and Edge, and in repositories on github.com and gitlab.com. Committing has so far been tried only against imitations of these two hosts.'),
   h('p', h('b', 'Simulated: '), 'builds for the ESP32-C3 with tasks and for the embedded runtime, and readings of the ESP32-C3.'),
   h('p', h('b', 'Privacy: '), 'your source is compiled here and stays in this browser, as does the draft it keeps, until you store the project elsewhere. GitHub or GitLab are contacted only when you open or commit something there. They then see your IP address, and commits show your name and e-mail address. An access token is kept in memory until the page is closed. This site is hosted by GitHub, which logs the IP addresses of visitors: ', link(PRIVACY, 'GitHub’s privacy statement'), ', ', link(PAGES, 'about GitHub Pages'), '.'),
