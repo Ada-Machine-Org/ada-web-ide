@@ -34,6 +34,14 @@ const fakePico = (p, o = {}) => p.evaluate(async o => {
   const usb = { getDevices: async () => w.allowed && w.pico?.present ? [w.pico] : [], requestDevice: async () => { w.asked++; if (o.none) throw Object.assign(new Error('No device selected.'), { name: 'NotFoundError' }); w.pico ||= new FakePico(o.trouble); w.allowed = true; return w.pico } }
   Object.defineProperty(navigator, 'usb', { value: usb, configurable: true })
 }, o)
+/** Puts pretended serial ports where the page looks for them. fakeSerial.uno, .adapter; allowed: ports the page may use; pick: what Chrome's dialog returns. */
+const fakeSerial = (p, o = {}) => p.evaluate(async o => {
+  const { FakePort, FakeUno, event } = await import('/test/fake-uno.js'), real = navigator.serial, w = window.ports = { event, asked: 0, uno: new FakeUno(o.uno), adapter: new FakePort(), allowed: [], pick: o.pick ?? 'uno',
+    async plug(port) { port.present = true; real.dispatchEvent(Object.defineProperty(new Event('connect'), 'target', { value: port })) } }
+  w.uno.program = u => { if (u.rate === 9600) for (const v of [2508, 2512, 2790, 2801]) u.say(event(0x1000, v)); u.say(event(0x1002)) }
+  if (o.allowed) w.allowed.push(w.uno)
+  Object.defineProperty(navigator, 'serial', { configurable: true, value: { getPorts: async () => w.allowed.filter(x => x.present), requestPort: async () => { w.asked++; const x = w[w.pick]; if (!x) throw Object.assign(new Error('No port selected by the user.'), { name: 'NotFoundError' }); if (!w.allowed.includes(x)) w.allowed.push(x); return x } } })
+}, o)
 const scenes = [
   ['source follows the width of the view, storage does not', {}, async (t, p) => {
     await t.cursor('board@pico#body', 'RP2040.I2C0.Enable'); const a = await t.text(), saved = await t.app(() => adaIde.app.canonicalProject().docs['board@pico#body'])
@@ -86,8 +94,8 @@ const scenes = [
     await t.key('Control+r'); await t.built(); const b = await p.locator('#panel-body').innerText(); assert.match(b, /ESP32-C3 DevKit\s+\d+ error/); assert.match(b, /Raspberry Pi Pico\s+Compiled/); await t.shot('build-mixed')
   }],
   ['upload to two boards, monitor leads back to the source', {}, async (t, p) => {
-    await fakePico(p); await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real); await p.locator('text=Connect Uno').click(); await t.shot('device'); await p.locator('dialog button.primary').click()
-    await p.waitForSelector('#log tbody tr:nth-child(4)', { timeout: 8000 }); const m = await p.locator('#log').innerText(); assert.doesNotMatch(m, /Pico/, 'no invented readings from a real board'); assert.match(m, /Uno/); assert.match(await p.locator('#panel-body').innerText(), /Pico runs your program/); assert.match(m, /Events\.Measured/); await t.shot('monitor')
+    await fakePico(p); await fakeSerial(p); await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await p.waitForFunction(() => adaIde.app.builds.get('pico')?.real); await t.shot('uno-wait'); await p.locator('text=Connect Uno').click()
+    await p.waitForSelector('#log tbody tr:nth-child(5)', { timeout: 8000 }); const m = await p.locator('#log').innerText(), body = await p.locator('#panel-body').innerText(); assert.doesNotMatch(m, /Pico|imulated/, 'no invented readings from a real board'); assert.match(m, /Uno\s+Events\.Measured\s+2508[^]*Events\.Alarm_Raised/); assert.match(body, /Pico runs your program/); assert.match(body, /Reading at 9,600 baud/); assert.doesNotMatch(body, /imulated/); await t.shot('monitor')
     await p.locator('#log td button').first().click(); await t.wait(100); assert.equal(await t.doc(), 'events#spec'); assert.equal(await t.sel(), 'Measured')
   }],
   ['problems offer fixes', {}, async (t, p) => {
@@ -149,6 +157,37 @@ const scenes = [
     await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await t.key('Control+u'); await t.wait(60); await t.built()
     assert.match(await p.locator('#panel-body').innerText(), /USB needs a secure connection[^]*https:\/\/insecure\.test[^]*UF2/); await t.shot('insecure')
   }],
+  ['a real Uno: the port is asked for once, and monitor and upload share it', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('climate_station'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await fakeSerial(p); const body = () => p.locator('#panel-body').innerText(), done = () => p.waitForFunction(() => adaIde.app.builds.get('uno')?.real && ports.uno.rate === 9600 && ports.uno.isOpen)
+    await t.key('Control+u'); await t.wait(60); await t.built(); assert.match(await body(), /waiting for the board[^]*Plug in the Uno/); await p.locator('text=Connect Uno').click(); await done(); await p.waitForSelector('#log'); await p.click('#tab-build'); const [d] = await Promise.all([p.waitForEvent('download'), p.locator('text=Save HEX').click()])
+    const image = Buffer.concat(fs.readFileSync(await d.path(), 'latin1').split('\r\n').filter(l => /^:..(....)00/.test(l)).map(l => Buffer.from(l.slice(9, -2), 'hex'))); assert.ok(image.length > 3000); assert.deepEqual(Buffer.from(await t.app(n => [...ports.uno.flash.slice(0, n)], image.length)), image, 'the same bytes as in the HEX file'); assert.equal(await t.app(() => ports.uno.runs), 2, 'once after the upload, once because opening the port resets it')
+    await t.key('Control+u'); await t.wait(60); await p.waitForFunction(() => ports.uno.log.filter(c => c === 'Q').length === 2); await done(); assert.equal(await t.app(() => ports.asked), 1, 'the port is known now'); assert.equal(await t.app(() => adaIde.app.live.size), 0)
+    await t.key('Control+Shift+m'); await p.locator('#log td button').last().click(); await t.wait(100); assert.equal(await t.sel(), 'Alarm_Raised')
+    await t.app(() => ports.uno.say([...new TextEncoder().encode('Hello, 21 °C\r\n'), 0xff, 0xfe, 10], ports.event(0x4242, -5, 0), ports.event(1, 0x58))); await t.wait(200); assert.match(await body(), /Hello, 21 °C[^]*FF FE 0A[^]*Error\s*Event 16#4242#\s+-5[^]*BME280\.Ev_Wrong_Id\s+88/); await t.shot('monitor-mixed')
+    await p.selectOption('#show-as', 'hex'); await t.app(() => ports.uno.say(ports.event(0x1000, 1))); await t.wait(200); assert.match(await body(), /02 10 00 00 00 00 01/); await p.selectOption('#show-as', 'events'); await p.selectOption('#rate-uno', '19200'); await p.waitForFunction(() => ports.uno.rate === 19200); await t.wait(50); assert.match(await body(), /19,200 baud/)
+    await t.app(() => { for (let i = 0; i < 3; i++) setTimeout(() => ports.uno.noise(), 20 * i); setTimeout(() => ports.uno.say(ports.event(0x1000, 7)), 80) }); await t.wait(250); assert.match(await body(), /arrive damaged/); await t.app(() => ports.uno.unplug()); await t.wait(100); assert.match(await body(), /Unplugged/); await t.shot('monitor-gone'); await t.app(() => ports.plug(ports.uno)); await p.waitForFunction(() => ports.uno.isOpen); await t.wait(50); assert.match(await body(), /Reading at 19,200/)
+    await p.locator('text=Disconnect Uno').click(); await t.wait(50); assert.equal(await t.app(() => ports.uno.isOpen), false); assert.match(await body(), /Not connected/); await p.locator('text=Connect Uno').click(); await p.waitForFunction(() => ports.uno.isOpen)
+    await t.app(() => { const a = adaIde.app; a.load(a.sample('blink'), { kind: 'browser' }) }); await t.wait(100); assert.equal(await t.app(() => ports.uno.isOpen), false, 'another project gives the port back')
+  }],
+  ['a real Uno: what goes wrong is said, and can be tried again', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await fakeSerial(p, { pick: 'none' }); const body = () => p.locator('#panel-body').innerText(), failed = () => p.waitForFunction(() => adaIde.app.builds.get('uno')?.state === 'failed'), again = () => p.locator('button', { hasText: 'Try again' }).click()
+    await t.key('Control+u'); await t.wait(60); await t.built(); await p.locator('text=Connect Uno').click(); await t.wait(100); assert.match(await body(), /No port chosen/); await t.app(() => { ports.pick = 'uno'; ports.uno.busy = 1 }); await p.locator('text=Connect Uno').click(); await failed(); assert.match(await body(), /could not be opened[^]*Another program/); await t.shot('uno-failed')
+    await t.app(() => { ports.uno.trouble.chip = [0x1e, 0x98, 0x01] }); await again(); await p.waitForFunction(() => /not an Uno/.test(adaIde.app.builds.get('uno')?.step)); await t.app(() => { delete ports.uno.trouble.chip; ports.uno.trouble.unplugAt = ports.uno.log.length + 8 }); await again(); await p.waitForFunction(() => /broke off/.test(adaIde.app.builds.get('uno')?.step)); assert.equal(await t.app(() => ports.uno.flash[1]), 0xcf)
+    await t.app(() => { delete ports.uno.trouble.unplugAt; ports.uno.isOpen = false; ports.uno.present = true }); await again(); await p.waitForFunction(() => adaIde.app.builds.get('uno')?.real); assert.equal(await t.app(() => adaIde.app.live.size), 0); assert.equal(await p.locator('#tab-build').getAttribute('aria-selected'), 'true', 'a program without events leaves the monitor alone')
+    await p.evaluate(() => Object.defineProperty(navigator, 'serial', { value: undefined, configurable: true })); await t.key('Control+u'); await t.wait(60); await t.built(); assert.match(await body(), /cannot reach serial ports[^]*HEX/); await p.click('#tab-monitor'); assert.match(await body(), /cannot reach serial ports/)
+  }],
+  ['simulated readings are called that, next to real ones', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('climate_station'); P.targets = ['uno', 'esp32c3']; a.load(P, { kind: 'browser' }) }); await fakeSerial(p, { allowed: true }); await t.key('Control+u'); await p.locator('text=Connect ESP32-C3').click(); await p.locator('dialog button.primary').click()
+    await p.waitForFunction(() => adaIde.app.builds.get('uno')?.real && adaIde.app.live.size === 1); await p.click('#tab-monitor'); await p.waitForFunction(() => /ESP32-C3 \(simulated\)/.test(document.querySelector('#log')?.innerText)); const log = await p.locator('#log').innerText(); assert.match(log, /Uno\s+Events/); assert.doesNotMatch(log, /Uno \(/); assert.match(await p.locator('#panel-body').innerText(), /ESP32-C3: simulated readings/); assert.equal(await t.app(() => ports.asked), 0, 'the only Arduino is used without asking'); await t.shot('monitor-both')
+  }],
+  ['the Pico is read through an adapter', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = a.sample('climate_station'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await fakeSerial(p, { pick: 'adapter' }); await t.key('Control+Shift+m'); const body = () => p.locator('#panel-body').innerText(); assert.match(await body(), /GP0 and GP1[^]*3\.3 V/); await t.shot('pico-adapter')
+    await p.locator('text=Connect adapter').click(); await p.waitForFunction(() => ports.adapter.isOpen); assert.equal(await t.app(() => ports.adapter.rate), 115200); await t.app(() => ports.adapter.say(ports.event(0x1000, 2508).slice(3), ports.event(0x1000, 2509))); await p.waitForSelector('#log tbody tr:nth-child(2)'); assert.match(await body(), /00 00 09 CC[^]*Events\.Measured\s+2509/); await t.shot('pico-monitor')
+  }],
+  ['a page without https says why serial ports are missing', {}, async (t, p) => {
+    await p.goto(`http://insecure.test:${PORT}/`); await p.waitForFunction(() => window.adaIde); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await t.key('Control+u'); await t.wait(60); await t.built()
+    assert.match(await p.locator('#panel-body').innerText(), /serial ports need a secure connection[^]*https:\/\/insecure\.test[^]*HEX/); await p.click('#tab-monitor'); assert.match(await p.locator('#panel-body').innerText(), /opened with http/)
+  }],
   ['shortcut sheet and about', {}, async (t, p) => { await t.key('Control+Shift+?'); await p.waitForSelector('.keys'); await t.shot('keys'); await t.key('Escape'); await p.click('#about'); await t.shot('about') }],
   ['dark', { colorScheme: 'dark' }, async (t, p) => { await p.click('#tree [data-key="p:board"]'); await t.wait(200); await t.shot('dark'); await t.key('Control+.'); await t.wait(150); await t.shot('dark-menu') }],
   ...[[400, 780], [700, 900]].map(([w, h]) => [`fits ${w} px`, { viewport: { width: w, height: h }, deviceScaleFactor: 2 }, async (t, p) => {
@@ -194,9 +233,9 @@ const scenes = [
     await t.cursor('board@uno#spec', 'Machine.Blocking.Delays', 18); await t.key('F12'); await t.wait(150); const a = await t.text(); await t.key('Enter'); await p.keyboard.type('x'); await t.key('Tab'); assert.equal(await t.text(), a)
   }],
   ['another project starts clean, also during an upload', {}, async (t, p) => {
-    await t.app(() => adaIde.setSpeed(1)); await t.key('Control+u'); await t.wait(60); await t.built(); await p.locator('text=Connect Uno').click(); await p.locator('dialog button.primary').click(); await t.wait(300)
+    await fakeSerial(p); await t.key('Control+u'); await t.wait(60); await t.built(); await p.locator('text=Connect Uno').click(); await t.wait(100)
     await t.key('Control+r'); assert.match(await t.toast(), /being written/)
-    await p.click('#project'); await p.locator('text=Open folder').click(); await p.locator('dialog button.primary').click(); await t.wait(3500); assert.equal(await t.app(() => adaIde.app.live.size + adaIde.app.builds.size), 0)
+    await p.click('#project'); await p.locator('text=Open folder').click(); await p.locator('dialog button.primary').click(); await t.wait(3500); assert.equal(await t.app(() => adaIde.app.live.size + adaIde.app.builds.size), 0); assert.deepEqual(await t.app(() => [ports.uno.isOpen, ports.uno.log.at(-1)]), [false, 'Q'], 'the board gets its whole program, and nobody reads it')
   }],
   ['targets and crates count as changes', {}, async (t, p) => {
     await p.click('#targets'); await p.click('#target-uno'); await t.key('Escape'); await t.wait(100); assert.match(await p.locator('#st-storage').innerText(), /targets changed/); await t.key('Control+s'); assert.match(await p.locator('dialog').innerText(), /Project settings\s+targets: pico/); await p.locator('dialog button.primary').click(); await t.wait(100); assert.match(await p.locator('#st-storage').innerText(), /up to date/)
@@ -230,7 +269,7 @@ const scenes = [
   ['Check compiles for real, and the image can be saved', {}, async (t, p) => {
     await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /Raspberry Pi Pico\s+Compiled\s+Save UF2[^]*Arduino Uno R3\s+Compiled\s+Save HEX/); await t.shot('compiled'); assert.deepEqual(await t.app(() => adaIde.app.allProblems()), [])
     for (const [type, name, start] of [['UF2', 'climate_station.uf2', /^UF2\n/], ['HEX', 'climate_station.hex', /^:10/]]) { const [d] = await Promise.all([p.waitForEvent('download'), p.locator(`text=Save ${type}`).click()]); assert.equal(d.suggestedFilename(), name); assert.match(fs.readFileSync(await d.path(), 'latin1'), start); assert.match(await t.toast(), type === 'UF2' ? /RPI-RP2/ : /avrdude.*climate_station\.hex/) }
-    await t.key('Control+u'); await t.wait(60); await t.built(); await p.locator('text=Connect Uno').click(); await p.locator('dialog button.primary').click(); await p.waitForFunction(() => adaIde.app.live.size === 1); await p.click('#tab-build'); assert.match(await p.locator('#panel-body').innerText(), /Running on a simulated board/)
+    await t.key('Control+u'); await t.wait(60); await t.built(); await fakeSerial(p); await p.locator('text=Connect Uno').click(); await p.waitForFunction(() => adaIde.app.builds.get('uno')?.real); assert.equal(await t.app(() => adaIde.app.live.size), 0); await p.click('#tab-build'); assert.match(await p.locator('#panel-body').innerText(), /Written, running on the Uno/)
   }],
   ['a message of the compiler appears at its place and goes with the next edit', {}, async (t, p) => {
     await t.cursor('main#body', 'Healthy : Boolean;', 0, 18); await p.keyboard.type('Healthy : Boolean := 3;'); await t.wait(400); await t.clean(); await t.key('Control+r'); await t.wait(60); await t.built()

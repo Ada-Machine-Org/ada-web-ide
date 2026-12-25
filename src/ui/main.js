@@ -16,6 +16,7 @@ import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
 import * as pico from '../device/pico.js'
 import { Compiler } from '../compiler/compiler.js'
 import { kitFor, Misfit } from '../compiler/driver.js'
+import { Boards } from './boards.js'
 
 const library = await (await fetch(new URL('../../data/library.json', import.meta.url))).json()
 const app = new App(library); app.onToast = toast
@@ -144,12 +145,12 @@ function saveImage(id, r) {
 /** The Pico being written now, also after its project was closed; and what to do with the next one that is plugged in. */
 let busy = false, waiting = null
 pico.onPlugged(dev => waiting?.(dev))
-addEventListener('beforeunload', e => { if (busy) e.preventDefault() })
-const writing = () => busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
+addEventListener('beforeunload', e => { if (busy || boards.busy) e.preventDefault() })
+const writing = () => busy || boards.busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll()
-  waiting = null
+  waiting = boards.waiting = null
   const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map()
   const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => [id, { kit: kitOf(id), prog: program(stored, id) }]))
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
@@ -159,7 +160,7 @@ async function make(send) {
     for await (const s of upload(id)) if (!set(id, { state: 'run', writing: true, step: `Upload, simulated: ${s.step}`, at: s.at, action: null })) return
     app.live.set(id, new Firmware(id, an)); set(id, { state: 'done', writing: false, step: 'Running on a simulated board', live: true }); listen(); settled()
   }
-  const settled = () => { if (ids.every(x => app.builds.get(x)?.state === 'done') && [...app.live.values()].some(f => f.reports)) panel.show('monitor') }
+  const settled = () => { if (ids.every(x => app.builds.get(x)?.state === 'done') && ([...app.live.values()].some(f => f.reports) || ids.some(x => boards.reports(x)))) panel.show('monitor') }
   /** Upload to a real Pico: now if one is there, else as soon as one is connected. */
   const real = async (id, r) => {
     const t = target(id), run = async dev => {
@@ -198,15 +199,19 @@ async function make(send) {
     set(id, { flash: r.flash, ram: r.ram, state: 'done', step: compiled, sim: !kit, detail: kit ? null : `The compiler in the browser does not cover ${target(id).short} with the ${prof} runtime yet. Types were not checked, and the sizes are invented.`, save: kit && { label: `Save ${image.type}`, run: () => saveImage(id, r) } })
     if (!send) return
     const t = target(id)
-    if (kit && t.link.real) return real(id, r)
+    if (kit && t.link.real) {
+      app.live.delete(id); if (t.link.api === 'WebUSB') return real(id, r)
+      return boards.upload(id, r.image, { set: o => set(id, o), alive, analysis: an, done: settled })
+    }
     if (app.devices.has(id)) return t.link.hold ? set(id, { state: 'wait', step: compiled, action: { label: `${t.short} is ready`, run: () => flash(id) } }) : flash(id)
     set(id, { state: 'wait', step: `${compiled}, waiting for the board`, action: { label: `Connect ${target(id).short}`, run: () => D.pickDevice(target(id), () => { app.devices.set(id, true); flash(id) }) } })
   }))
 }
 let ticker = null, t0 = 0
+const since = () => (performance.now() - (t0 ||= performance.now())) / 1000
 function listen() {
-  if (ticker) return; t0 = t0 || performance.now()
-  ticker = setInterval(() => { if (app.hold || document.hidden) return; for (const [tid, f] of app.live || []) for (const e of f.tick()) panel.push({ tid, time: (performance.now() - t0) / 1000, name: `${e.sym.unit.name}.${e.sym.name}`, value: e.value }) }, 700)
+  if (ticker) return
+  ticker = setInterval(() => { if (app.hold || document.hidden) return; for (const [tid, f] of app.live || []) for (const e of f.tick()) panel.push({ tid, time: since(), sim: true, name: `${e.sym.unit.name}.${e.sym.name}`, syms: [e.sym], value: e.value }) }, 700)
 }
 
 // ---- commands ------------------------------------------------------------------------
@@ -285,12 +290,13 @@ on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', 
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
 
 const tree = new Tree($('tree'), app, act), panel = new Panel(app, act)
+const boards = act.boards = new Boards(app, { rows: l => panel.push(...l.map(r => ({ ...r, time: since() }))), draw: () => { if (panel.tab === 'monitor' || panel.tab === 'build') panel.render() } })
 const draw = () => { tree.render(); header(app); editorHead(app, act); status(app); crates($('crates'), app, act); if (panel.tab !== 'monitor') panel.render() }
 let frame = 0
 setHome(el => { const r = el?.dataset?.key && [...$('tree').querySelectorAll('[role=treeitem]')].find(x => x.dataset.key === el.dataset.key); r ? r.focus() : app.editor.view.focus() })
 for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => { if (e === 'pagehide' || document.hidden) app.flush() })
 app.on(what => {
-  if (what === 'load') { runNo++; panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
+  if (what === 'load') { runNo++; boards.reset(); panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
   if (!app.project || !app.doc) return
   if (what === 'refs') return panel.show('refs')
   if (what === 'width' || what === 'saved') return status(app)

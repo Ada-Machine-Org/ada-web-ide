@@ -140,25 +140,31 @@ export class Panel {
       return h('div.build', { class: b.state + (b.sim ? ' sim' : '') }, h('div.line', h('b', t.name), h('span.dim', b.step), b.state === 'wait' && t.link.hold && h('span.dim.fine', `${t.link.hold}.`), h('span.does', b.save && h('button', { onclick: b.save.run }, icon('save', 16), b.save.label), b.action && h('button', { onclick: b.action.run }, /^(Connect|.* is ready)/.test(b.action.label) && icon('usb', 16), b.action.label))),
         b.state === 'run' && h('progress', { max: 1, value: b.at, 'aria-label': `${t.name}: ${b.step}` }),
         b.detail && h('p.dim.fine.detail', b.detail),
-        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Images are real, and so is the upload to the Pico. Blink and Two Tasks run on a real Pico, the rest is so far tried in emulators only. ', 'Uploads to other boards are simulated.')]
+        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Images are real, and so are uploads to the Pico and the Uno. Blink and Two Tasks run on a real Pico, the rest, the Uno included, is so far tried in emulators only. ', [...app.builds.values()].some(b => b.sim) && 'What is marked as simulated never reaches a board.')]
   }
   meter(n, v, max) { return h('div', h('dt', n), h('dd', `${kb(v)} of ${kb(max)}`, h('span.meter', { 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, Math.min(100, v / max * 100))}%` })))) }
   monitor() {
     const app = this.app, live = app.live || new Map()
-    const written = [...app.builds].filter(([, b]) => b.real).map(([id]) => h('p.note', `The ${target(id).short} runs your program. It reports over ${target(id).serial}, which the IDE cannot read yet.`))
-    if (!live.size) return written.length ? written : h('p.empty', 'Upload the program to see what the boards report.')
+    const B = this.act.boards, on = [...new Set([...live.keys(), ...B.links.keys(), ...this.log.map(r => r.tid)])], real = B.links.size > 0
+    const written = [...app.builds].filter(([id, b]) => b.real && id === 'pico' && !B.links.has(id)).map(([id]) => h('p.note', `The ${target(id).short} runs your program. Over its own USB port the IDE cannot read yet what it reports. Connect a USB-serial adapter for that.`))
+    if (this.only && !on.includes(this.only)) this.only = null
+    if (!on.length) return [B.view(), written.length ? written : h('p.empty', 'Upload the program to see what the boards report, or connect a board that already runs it.')]
     const silent = [...live].filter(([, f]) => !f.reports), rows = this.log.filter(r => !this.only || r.tid === this.only)
-    return [h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, h('button', { 'aria-pressed': String(!this.only), onclick: () => { this.only = null; this.render() } }, 'All boards'), [...live.keys()].map(id => h('button', { 'aria-pressed': String(this.only === id), onclick: () => { this.only = id; this.render() } }, target(id).short))), h('button', { onclick: () => { app.hold = !app.hold; this.render() } }, app.hold ? 'Resume' : 'Pause'), h('button', { onclick: () => { this.log = []; this.render() } }, 'Clear'), h('span.dim.fine', 'Simulated readings. Event names come from your source.')),
-      [...live.keys()].map(target).filter(t => /adapter/.test(t.serial || '')).map(t => h('p.dim.fine', `${t.short} talks over ${t.serial}, not over its own USB port.`)),
+    return [B.view(), h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, h('button', { 'aria-pressed': String(!this.only), onclick: () => { this.only = null; this.render() } }, 'All boards'), on.map(id => h('button', { 'aria-pressed': String(this.only === id), onclick: () => { this.only = id; this.render() } }, target(id).short))), h('button', { onclick: () => { app.hold = !app.hold; this.render() } }, app.hold ? 'Resume' : 'Pause'), h('button', { onclick: () => { this.log = []; this.render() } }, 'Clear'), real && h('label.fine', 'Show as ', h('select', { id: 'show-as', onchange: e => B.setMode(e.target.value) }, [['events', 'Events'], ['text', 'Text'], ['hex', 'Bytes']].map(([v, t]) => h('option', { value: v, selected: B.mode === v }, t)))),
+      h('span.dim.fine', `${live.size ? `${[...live.keys()].map(t => target(t).short).join(', ')}: simulated readings. ` : ''}${real ? 'Readings stay in this browser. ' : ''}Event names come from your source.`)),
       written, silent.map(([id]) => h('p.note', `${target(id).short}: this program reports no events.`)),
       h('table.log', { id: 'log' }, h('thead', h('tr', ['Time', 'Board', 'Event', 'Value'].map(x => h('th', { scope: 'col' }, x)))), h('tbody', rows.map(r => this.logRow(r))))]
   }
-  logRow(r) { return h('tr', h('td', r.time.toFixed(1) + ' s'), h('td', target(r.tid).short), h('td', h('button.link', { onclick: () => this.act.event(r.name, r.tid) }, r.name)), h('td', r.value ?? '')) }
-  push(r) {
-    this.log.push(r); if (this.log.length > 300) this.log.shift()
-    if (this.tab !== 'monitor' || (this.only && this.only !== r.tid)) return
-    const t = $('log')?.tBodies[0]; if (!t) return
-    const b = $('panel-body'), end = b.scrollHeight - b.scrollTop - b.clientHeight < 40; t.append(this.logRow(r)); if (t.rows.length > 300) t.rows[0].remove(); if (end) this.bottom()
+  logRow(r) {
+    const name = s => `${s.unit.name}.${s.name}`
+    return h('tr', h('td', r.time.toFixed(1) + ' s'), h('td', target(r.tid).short, r.sim && h('span.dim', ' (simulated)')), r.text !== undefined ? h('td', { colSpan: 2, class: r.bytes ? 'dim' : 'said' }, r.text) :
+      [h('td', r.level && h('span.level', r.level), r.syms?.length ? r.syms.map((s, i) => [i > 0 && ' or ', h('button.link', { onclick: () => s.unit.crate ? this.app.goto(s) : this.act.event(name(s), r.tid) }, name(s))]) : r.name), h('td', String(r.value ?? ''))])
+  }
+  push(...l) {
+    this.log.push(...l); if (this.log.length > 300) this.log.splice(0, this.log.length - 300)
+    if (this.tab !== 'monitor' || this.app.hold) return
+    const t = $('log')?.tBodies[0]; if (!t) return this.render()
+    const b = $('panel-body'), end = b.scrollHeight - b.scrollTop - b.clientHeight < 40; t.append(...l.filter(r => !this.only || this.only === r.tid).slice(-300).map(r => this.logRow(r))); while (t.rows.length > 300) t.rows[0].remove(); if (end) this.bottom()
   }
   bottom() { const b = $('panel-body'); b.scrollTop = b.scrollHeight }
 }
