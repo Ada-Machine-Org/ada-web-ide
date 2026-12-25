@@ -1,13 +1,14 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
-with Tokens; use Tokens;
+with Tokens;
+use Tokens;
 
 package body Model is
 
-   Matching : Number_Lists.List;                   --  of each opening parenthesis: the closing one, or the last token
+   Order : Number_Lists.List;  --  scopes, outer ones first
 
-   procedure Match (T : Tree) is
+   procedure Match (T : Tree; Matching : in out Number_Lists.List) is
       Size : constant Natural := T.Source.List.Count;
-      Top  : Integer := None;                      --  a stack within Matching: each open one names the one around it
+      Top  : Integer := None;  --  a stack within Matching: each open one names the one around it
       Up   : Integer;
    begin
       Number_Lists.Clear (Matching);
@@ -24,7 +25,8 @@ package body Model is
                   Matching.Data (Top) := K;
                   Top := Up;
                end if;
-            when others => null;
+            when others =>
+               null;
          end case;
       end loop;
       while Top >= 0 loop
@@ -61,9 +63,9 @@ package body Model is
          return U.Symbols.Count - 1;
       end New_Symbol;
 
-      function Close (K : Integer) return Integer is (if V (K) = Open_Paren then Matching.Data (K) else Size - 1);
+      function Close (K : Integer) return Integer is (if V (K) = Open_Paren then U.Matching.Data (K) else Size - 1);
 
-      function Find (A, B : Integer; W : Words) return Integer is      --  outside parentheses; -1 if there is none
+      function Find (A, B : Integer; W : Words) return Integer is  --  outside parentheses; -1 if there is none
          K : Integer := A;
       begin
          while K < B loop
@@ -75,14 +77,15 @@ package body Model is
          return -1;
       end Find;
 
-      --  `A, B : in out T := E` over tokens A .. B - 1, without the semicolon. The result is the number of names.
+      --  `A, B : in out T := E` over tokens A .. B - 1, without the semicolon. The
+      --  result is the number of names.
       function Declare_Objects (A, B : Integer; Into : Integer; Form : Symbol) return Natural is
          Names_End : Integer := A;
-         X         : Integer;
+         X : Integer;
          Aspect, Limit, Assigned, Renamed, Type_End : Integer;
-         Count     : Natural := 0;
-         S         : Symbol := Form;
-         Ignored   : Integer;
+         Count : Natural := 0;
+         S : Symbol := Form;
+         Ignored : Integer;
          Is_Out, Is_Constant : Boolean := False;
       begin
          loop
@@ -109,7 +112,10 @@ package body Model is
          S.Has_Mode := True;
          Assigned := Find (X, Limit, Assign);
          Renamed := Find (X, Limit, K_Renames);
-         Type_End := Integer'Min (Limit, Integer'Min ((if Assigned < 0 then Limit else Assigned), (if Renamed < 0 then Limit else Renamed)));
+         Type_End :=
+           Integer'Min
+             (Limit,
+              Integer'Min ((if Assigned < 0 then Limit else Assigned), (if Renamed < 0 then Limit else Renamed)));
          S.Is_Constant := Form.Is_Constant or else Is_Constant or else (Form.Kind = Parameter and then not Is_Out);
          if V (X) = K_Exception then
             S.Kind := Exception_Symbol;
@@ -170,11 +176,17 @@ package body Model is
                C := T.Parts.Data (P).First;
                while C /= 0 loop
                   case T.Items.Data (C).Kind is
-                     when Variant => Declare_Components (C, S, Into);
+                     when Variant =>
+                        Declare_Components (C, S, Into);
                      when Plain =>
-                        Ignored := Declare_Objects
-                          (T.Items.Data (C).A, T.Items.Data (C).B - 1, Into, (Kind => Component, Item => C, Owner => S, others => <>));
-                     when others => null;
+                        Ignored :=
+                          Declare_Objects
+                            (T.Items.Data (C).A,
+                             T.Items.Data (C).B - 1,
+                             Into,
+                             (Kind => Component, Item => C, Owner => S, others => <>));
+                     when others =>
+                        null;
                   end case;
                   C := T.Items.Data (C).Next;
                end loop;
@@ -199,7 +211,7 @@ package body Model is
          E : constant Token_Range := T.Parts.Data (T.Items.Data (I).Last_Part).End_Name;
       begin
          if Is_Set (E) then
-            Place_Lists.Append (U.Ends, (S, (E.Last - 1, E.Last)));
+            Place_Lists.Append (U.Ends, (S, (E.Last - 1, E.Last), others => <>));
          end if;
       end Add_End;
 
@@ -212,19 +224,40 @@ package body Model is
       begin
          if V (F.A) = K_Type then
             K := Find (F.A, F.B, K_Is);
-            S := New_Symbol
-              ((Kind => Type_Symbol, Item => I, Is_Formal => True, Definition => (if K < 0 then No_Range else (K + 1, F.B - 1)), others => <>),
-               F.A + 1, Into);
+            S :=
+              New_Symbol
+                ((Kind       => Type_Symbol,
+                  Item       => I,
+                  Is_Formal  => True,
+                  Definition => (if K < 0 then No_Range else (K + 1, F.B - 1)),
+                  others     => <>),
+                 F.A + 1,
+                 Into);
          elsif V (F.A) = K_With then
             if V (F.A + 1) = K_Package then
-               S := New_Symbol
-                 ((Kind => Package_Symbol, Item => I, Is_Formal => True, Is_Instance => True, Target => Find (F.A, F.B, K_Is) + 2, others => <>),
-                  F.A + 2, Into);
+               S :=
+                 New_Symbol
+                   ((Kind        => Package_Symbol,
+                     Item        => I,
+                     Is_Formal   => True,
+                     Is_Instance => True,
+                     Target      => Find (F.A, F.B, K_Is) + 2,
+                     others      => <>),
+                    F.A + 2,
+                    Into);
                return;
             end if;
-            S := New_Symbol
-              ((Kind => Subprogram_Symbol, Item => I, Is_Formal => True, Is_Function => V (F.A + 1) = K_Function, Has_Profile => True,
-                Side => In_Spec, others => <>), F.A + 2, Into);
+            S :=
+              New_Symbol
+                ((Kind        => Subprogram_Symbol,
+                  Item        => I,
+                  Is_Formal   => True,
+                  Is_Function => V (F.A + 1) = K_Function,
+                  Has_Profile => True,
+                  Side        => In_Spec,
+                  others      => <>),
+                 F.A + 2,
+                 Into);
             Inner := New_Scope (S, Into, F.A + 3, F.B);
             K := F.A + 3;
             if V (K) = Open_Paren then
@@ -239,24 +272,30 @@ package body Model is
                U.Symbols.Data (S).Subtype_Mark := (K + 1, E);
             end if;
          else
-            Ignored := Declare_Objects
-              (F.A, F.B - 1, Into, (Kind => Object, Item => I, Is_Formal => True, Is_Constant => True, others => <>));
+            Ignored :=
+              Declare_Objects
+                (F.A, F.B - 1, Into, (Kind => Object, Item => I, Is_Formal => True, Is_Constant => True, others => <>));
          end if;
       end Declare_Formal;
 
       function Declare_Item (Id : Positive; Outside : Integer; Given : Options) return Integer is
-         I       : constant Item := T.Items.Data (Id);
-         O       : Options := Given;
-         Inner   : Integer := Outside;
-         Into    : constant Integer := (if Given.Is_Library then None else Outside);
-         Tok     : constant Integer := (if Is_Set (I.Name) then I.Name.Last - 1 else I.A);
-         S       : Integer;
-         Mine    : Integer;
-         K, E, N : Integer;
+         I         : constant Item := T.Items.Data (Id);
+         O         : Options := Given;
+         Inner     : Integer := Outside;
+         Into      : constant Integer := (if Given.Is_Library then None else Outside);
+         Tok       : constant Integer := (if Is_Set (I.Name) then I.Name.Last - 1 else I.A);
+         S         : Integer;
+         Mine      : Integer;
+         K, E, N   : Integer;
          Is_Record : constant Boolean := I.Kind = Type_Decl and then T.Parts.Data (I.Last_Part).Closes;
 
          function Common (Kind : Symbol_Kinds) return Symbol is
-           ((Kind => Kind, Item => Id, Is_Private => O.Is_Private, Formals => O.Formals, Is_Generic => I.Is_Generic, others => <>));
+           ((Kind       => Kind,
+             Item       => Id,
+             Is_Private => O.Is_Private,
+             Formals    => O.Formals,
+             Is_Generic => I.Is_Generic,
+             others     => <>));
 
          function Nested (Owner : Integer) return Integer is
          begin
@@ -282,7 +321,11 @@ package body Model is
          end if;
          case I.Kind is
             when Package_Spec | Package_Body =>
-               S := New_Symbol ((Common (Package_Symbol) with delta Side => (if I.Kind = Package_Spec then In_Spec else In_Body)), Tok, Into);
+               S :=
+                 New_Symbol
+                   ((Common (Package_Symbol) with delta Side => (if I.Kind = Package_Spec then In_Spec else In_Body)),
+                    Tok,
+                    Into);
                Mine := Nested (S);
                U.Symbols.Data (S).Has_Members := True;
                Declare_Items (List_Of (Id, Declarations), Mine);
@@ -297,20 +340,33 @@ package body Model is
                if N >= 0 and then (K < 0 or else N < K) then
                   K := N;
                end if;
-               S := New_Symbol
-                 ((Common (if V (I.What) = K_Package then Package_Symbol else Subprogram_Symbol) with delta
-                     Is_Instance => I.Kind = Instance, Target => (if V (K) = K_Is then K + 2 else K + 1), Is_Function => V (I.What) = K_Function,
-                     Has_Profile => True, Has_Full => True), Tok, Into);
+               S :=
+                 New_Symbol
+                   ((Common
+                       (if V (I.What) = K_Package then Package_Symbol else Subprogram_Symbol) with delta Is_Instance =>
+                       I.Kind = Instance,
+                     Target => (if V (K) = K_Is then K + 2 else K + 1),
+                     Is_Function => V (I.What) = K_Function,
+                     Has_Profile => True,
+                     Has_Full => True),
+                    Tok,
+                    Into);
                return S;
             when Stub =>
-               return New_Symbol (Common (if V (I.What) = K_Package then Package_Symbol else Subprogram_Symbol), Tok, Into);
+               return
+                 New_Symbol (Common (if V (I.What) = K_Package then Package_Symbol else Subprogram_Symbol), Tok, Into);
             when Subprogram | Subprogram_Body | Entry_Spec | Entry_Body =>
                N := (if Is_Set (I.Name) then Tok else I.A + 1);
-               S := New_Symbol
-                 ((Common (Subprogram_Symbol) with delta
-                     Is_Function => I.What >= 0 and then V (I.What) = K_Function, Is_Entry => I.Kind in Entry_Spec | Entry_Body,
-                     Side => (if I.Kind in Subprogram_Body | Entry_Body then In_Body else In_Spec), Is_Complete => I.Is_Complete,
-                     Has_Profile => True, Has_Full => True), N, Into);
+               S :=
+                 New_Symbol
+                   ((Common (Subprogram_Symbol) with delta Is_Function => I.What >= 0 and then V (I.What) = K_Function,
+                     Is_Entry => I.Kind in Entry_Spec | Entry_Body,
+                     Side => (if I.Kind in Subprogram_Body | Entry_Body then In_Body else In_Spec),
+                     Is_Complete => I.Is_Complete,
+                     Has_Profile => True,
+                     Has_Full => True),
+                    N,
+                    Into);
                Mine := Nested (S);
                K := N + 1;
                if I.Kind = Entry_Body and then V (K) = Open_Paren and then V (K + 1) = K_For then
@@ -322,21 +378,29 @@ package body Model is
                end if;
                if V (K) = K_Return then
                   E := K + 1;
-                  while E < I.B and then not (Kind (E) = Keyword and then V (E) in K_Is | K_With | K_Renames) and then V (E) /= Semicolon loop
+                  while E < I.B
+                          and then not (Kind (E) = Keyword and then V (E) in K_Is | K_With | K_Renames)
+                          and then V (E) /= Semicolon
+                  loop
                      E := E + 1;
                   end loop;
                   U.Symbols.Data (S).Subtype_Mark := (K + 1, E);
                end if;
                U.Symbols.Data (S).Profile_End := K;
-               U.Symbols.Data (S).Is_Abstract := I.Kind not in Subprogram_Body | Entry_Body and then Find (K, I.B, K_Abstract) >= 0;
+               U.Symbols.Data (S).Is_Abstract :=
+                 I.Kind not in Subprogram_Body | Entry_Body and then Find (K, I.B, K_Abstract) >= 0;
                Declare_Items (List_Of (Id, Declarations), Mine);
                Declare_Statements (List_Of (Id, Statements), Mine);
                Add_End (Id, S);
                return S;
             when Task_Unit | Protected_Unit | Task_Body | Protected_Body =>
-               S := New_Symbol
-                 ((Common (if I.Kind in Task_Unit | Task_Body then Task_Symbol else Protected_Symbol) with delta
-                     Side => (if I.Kind in Task_Body | Protected_Body then In_Body else In_Spec)), Tok, Into);
+               S :=
+                 New_Symbol
+                   ((Common
+                       (if I.Kind in Task_Unit | Task_Body then Task_Symbol else Protected_Symbol) with delta Side =>
+                       (if I.Kind in Task_Body | Protected_Body then In_Body else In_Spec)),
+                    Tok,
+                    Into);
                Mine := Nested (S);
                U.Symbols.Data (S).Has_Members := True;
                if V (Tok + 1) = Open_Paren then
@@ -360,15 +424,17 @@ package body Model is
                   K := Close (K) + 1;
                end if;
                if V (K) = K_Is then
-                  U.Symbols.Data (S).Definition := (K + 1, (if Is_Record then T.Parts.Data (I.Parts).Line.Last else I.B - 1));
+                  U.Symbols.Data (S).Definition :=
+                    (K + 1, (if Is_Record then T.Parts.Data (I.Parts).Line.Last else I.B - 1));
                   if V (K + 1) = Open_Paren and then I.Kind = Type_Decl then
                      E := Close (K + 1);
                      N := K + 2;
                      while N < E loop
                         if Kind (N) in Identifier | Char then
                            declare
-                              Ignored : constant Integer := New_Symbol
-                                ((Kind => Literal, Of_Type => S, Is_Private => O.Is_Private, others => <>), N, Into);
+                              Ignored : constant Integer :=
+                                New_Symbol
+                                  ((Kind => Literal, Of_Type => S, Is_Private => O.Is_Private, others => <>), N, Into);
                               pragma Unreferenced (Ignored);
                            begin
                               null;
@@ -388,9 +454,10 @@ package body Model is
                K := Declare_Objects (I.A, I.B - 1, Outside, Common (Object));
                return (if K = 0 then None else N);
             when Use_Clause =>
-               Place_Lists.Append (U.Uses, (Outside, (I.A, I.B)));
+               Place_Lists.Append (U.Uses, (Outside, (I.A, I.B), others => <>));
                return None;
-            when others => return None;
+            when others =>
+               return None;
          end case;
       end Declare_Item;
 
@@ -428,17 +495,29 @@ package body Model is
                      Inner := New_Scope (None, Into, I.A, I.B);
                      K := I.A + (if I.Label >= 0 then 3 else 1);
                      if Kind (K) = Identifier then
-                        Ignored := New_Symbol
-                          ((Kind => Object, Item => Id, Is_Constant => True, Is_Loop => True,
-                            Subtype_Mark => (if V (K + 1) = Colon then (K + 2, Find (K, I.B, K_Of)) else No_Range), others => <>), K, Inner);
+                        Ignored :=
+                          New_Symbol
+                            ((Kind         => Object,
+                              Item         => Id,
+                              Is_Constant  => True,
+                              Is_Loop      => True,
+                              Subtype_Mark => (if V (K + 1) = Colon then (K + 2, Find (K, I.B, K_Of)) else No_Range),
+                              others       => <>),
+                             K,
+                             Inner);
                      end if;
                   when Return_Stmt =>
                      if Kind (I.A + 1) = Identifier and then V (I.A + 2) = Colon then
                         Inner := New_Scope (None, Into, I.A, I.B);
-                        Unused := Declare_Objects
-                          (I.A + 1, T.Parts.Data (I.Parts).Line.Last - 1, Inner, (Kind => Object, Item => Id, others => <>));
+                        Unused :=
+                          Declare_Objects
+                            (I.A + 1,
+                             T.Parts.Data (I.Parts).Line.Last - 1,
+                             Inner,
+                             (Kind => Object, Item => Id, others => <>));
                      end if;
-                  when others => null;
+                  when others =>
+                     null;
                end case;
                P := I.Parts;
                while P /= 0 loop
@@ -452,7 +531,7 @@ package body Model is
          end loop;
       end Declare_Statements;
 
-      function Scope_Around (From, To : Integer) return Integer is      --  the latest one that holds From .. To - 1
+      function Scope_Around (From, To : Integer) return Integer is  --  the latest one that holds From .. To - 1
          R : Integer := 0;
       begin
          for I in 0 .. U.Scopes.Count - 1 loop
@@ -474,7 +553,7 @@ package body Model is
          From := K;
          while K < I.B loop
             if V (K) in Comma | Semicolon then
-               Place_Lists.Append (U.Withs, (Id, (From, K)));
+               Place_Lists.Append (U.Withs, (Id, (From, K), others => <>));
                From := K + 1;
             end if;
             K := K + 1;
@@ -487,9 +566,12 @@ package body Model is
       begin
          while Id /= 0 loop
             case T.Items.Data (Id).Kind is
-               when With_Clause => Read_Withs (Id);
-               when Use_Clause => Place_Lists.Append (U.Uses, (0, (T.Items.Data (Id).A, T.Items.Data (Id).B)));
-               when Pragma_Item | Error => null;
+               when With_Clause =>
+                  Read_Withs (Id);
+               when Use_Clause =>
+                  Place_Lists.Append (U.Uses, (0, (T.Items.Data (Id).A, T.Items.Data (Id).B), others => <>));
+               when Pragma_Item | Error =>
+                  null;
                when others =>
                   if U.Main = None then
                      S := Declare_Item (Id, 0, (Is_Library => True, others => <>));
@@ -509,11 +591,13 @@ package body Model is
          First : Natural;
       begin
          for K in 2 .. Size - 1 loop
-            if V (K) in K_Procedure | K_Function and then V (K + 1) = Open_Paren and then
-              (V (K - 1) = K_Access or else (V (K - 1) = K_Protected and then V (K - 2) = K_Access))
+            if V (K) in K_Procedure | K_Function
+                 and then V (K + 1) = Open_Paren
+                 and then (V (K - 1) = K_Access or else (V (K - 1) = K_Protected and then V (K - 2) = K_Access))
             then
                First := U.Symbols.Count;
-               Declare_Parameters (K + 1, New_Scope (None, Scope_Around (K, Close (K + 1)), K, Close (K + 1) + 1), A_Parameter);
+               Declare_Parameters
+                 (K + 1, New_Scope (None, Scope_Around (K, Close (K + 1)), K, Close (K + 1) + 1), A_Parameter);
                for I in First .. U.Symbols.Count - 1 loop
                   U.Symbols.Data (I).Is_Callback := True;
                end loop;
@@ -535,13 +619,17 @@ package body Model is
                      U.Scopes.Data (I).Parent := Mine;
                   end if;
                end loop;
-               Ignored := New_Symbol
-                 ((Kind => Object, Is_Constant => True, Is_Loop => True, Is_Handler => True, others => <>), K + 1, Mine);
+               Ignored :=
+                 New_Symbol
+                   ((Kind => Object, Is_Constant => True, Is_Loop => True, Is_Handler => True, others => <>),
+                    K + 1,
+                    Mine);
             end if;
          end loop;
       end Declare_Handlers;
 
-      --  Quantified expressions and iterated associations introduce a name inside their parentheses.
+      --  Quantified expressions and iterated associations introduce a name inside their
+      --  parentheses.
       procedure Declare_Iterators is
          N, E, D : Integer;
          Ignored : Integer;
@@ -554,26 +642,32 @@ package body Model is
                   D := 0;
                   while E < Size loop
                      case V (E) is
-                        when Open_Paren => D := D + 1;
+                        when Open_Paren =>
+                           D := D + 1;
                         when Close_Paren =>
                            D := D - 1;
                            exit when D < 0;
-                        when Semicolon => exit when D <= 0;
-                        when others => null;
+                        when Semicolon =>
+                           exit when D <= 0;
+                        when others =>
+                           null;
                      end case;
                      E := E + 1;
                   end loop;
-                  Ignored := New_Symbol
-                    ((Kind => Object, Is_Constant => True, Is_Loop => True, others => <>), N, New_Scope (None, Scope_Around (K, E), K, E));
+                  Ignored :=
+                    New_Symbol
+                      ((Kind => Object, Is_Constant => True, Is_Loop => True, others => <>),
+                       N,
+                       New_Scope (None, Scope_Around (K, E), K, E));
                end if;
             end if;
          end loop;
       end Declare_Iterators;
 
-      --  The innermost scope of each token: outer ones first, each paints over those around it.
+      --  The innermost scope of each token: outer ones first, each paints over those
+      --  around it.
       procedure Paint_Scopes is
-         Order : Number_Lists.List renames Matching;               --  not needed any more
-         J     : Integer;
+         J : Integer;
 
          function Is_Ahead (X, Y : Scope) return Boolean is (X.A < Y.A or else (X.A = Y.A and then X.B > Y.B));
       begin
@@ -598,7 +692,7 @@ package body Model is
 
       Context : Integer;
    begin
-      Match (T);
+      Match (T, U.Matching);
       Symbol_Lists.Clear (U.Symbols);
       Scope_Lists.Clear (U.Scopes);
       Place_Lists.Clear (U.Uses);
@@ -615,5 +709,16 @@ package body Model is
       Declare_Iterators;
       Paint_Scopes;
    end Declare_All;
+
+   procedure Free (U : in out Declarations_Of_Unit) is
+   begin
+      Symbol_Lists.Free (U.Symbols);
+      Scope_Lists.Free (U.Scopes);
+      Place_Lists.Free (U.Uses);
+      Place_Lists.Free (U.Withs);
+      Place_Lists.Free (U.Ends);
+      Number_Lists.Free (U.Matching);
+      Number_Lists.Free (U.Scope_At);
+   end Free;
 
 end Model;

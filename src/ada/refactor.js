@@ -8,7 +8,7 @@
 // program is refused with the reason.
 import { applyEdits, format } from './format.js'
 import { isIdentifier, KEYWORDS } from './syntax.js'
-import { signature, num, whereIs, PREDEFINED, STANDARD } from './model.js'
+import { signature, num, whereIs, argsAt, PREDEFINED, STANDARD } from './model.js'
 import { analyse, docId, docInfo, unitOf, needsBody } from '../platform/project.js'
 
 const T = u => u.tree.toks
@@ -70,7 +70,7 @@ function actualOf(an, doc, a, e) {
   if (op <= 0 || t[op - 1].k !== 'id') return null
   for (const w of an.worlds.values()) {
     const c = w.refs.get(doc)?.refs.get(op - 1); if (!c?.params) continue
-    const i = w.args(t, op).findIndex(x => x.a === s)
+    const i = argsAt(t, op).findIndex(x => x.a === s)
     const p = name ? c.params.find(q => q.lower === name) : c.params[i]
     if (p) return { p, w, callee: c }
   }
@@ -361,7 +361,7 @@ export function toggleNamed(project, library, doc, pos) {
   for (; o > 0; o = open(t, o - 1)) {
     for (const w of an.worlds.values()) {
       const s = w.refs.get(doc)?.refs.get(o - 1); if (!s?.params?.length || u.declAt.has(o - 1)) continue
-      const args = w.args(t, o); if (!args.length) continue
+      const args = argsAt(t, o); if (!args.length) continue
       const edits = new Map(), named = args.every(x => x.name)
       if (named) {
         if (!args.every((x, i) => s.params[i]?.lower === x.name)) return { error: 'The arguments are not in declaration order, so their names have to stay.' }
@@ -431,7 +431,7 @@ export function createSubprogram(project, library, doc, p) {
   let a = k; while (t[a - 1].v === '.') a -= 2
   const isStmt = /^(;|then|else|loop|begin|=>|is|do)$/.test(t[a - 1].v) && /^[(;]$/.test(t[k + 1].v)
   if (!isStmt) return { error: 'Only a procedure can be created from a call.' }
-  const used = new Set(), formals = t[k + 1].v !== '(' ? [] : w.args(t, k + 1).map((x, i) => {
+  const used = new Set(), formals = t[k + 1].v !== '(' ? [] : argsAt(t, k + 1).map((x, i) => {
     const s0 = x.name ? x.a + 2 : x.a, s = refs.get(x.b - 1), solo = s && x.b - s0 <= 3
     let type = 'Integer', nm = x.name ? t[x.a].s : solo && s.kind !== 'literal' ? s.name : null
     if (/^(true|false)$/.test(t[s0].v)) { type = 'Boolean'; nm ||= 'Enable' } else if (t[s0].k === 'str') { type = 'String'; nm ||= 'Text' }

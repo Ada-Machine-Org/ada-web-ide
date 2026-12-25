@@ -1,0 +1,1820 @@
+--  SPDX-License-Identifier: AGPL-3.0-or-later
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded;
+use Ada.Strings.Unbounded;
+with Ada.Unchecked_Deallocation;
+with Syntax;
+use Syntax;
+with Tokens;
+use Tokens;
+with Unicode_Text;
+
+package body Worlds is
+
+   use type Maps.Key;
+
+   None : constant := Model.None;
+
+   procedure Free_World is new Ada.Unchecked_Deallocation (World, World_Access);
+
+   type Symbol_Pointer is access all Symbol;
+   function Sym (R : Ref) return Symbol_Pointer is (R.U.D.Symbols.Data (R.S)'Unchecked_Access) with Inline;
+
+   function Is_Kind (R : Ref; K : Symbol_Kinds) return Boolean is (R.U /= null and then Sym (R).Kind = K) with Inline;
+   function Item_Of (R : Ref) return Item is
+     (if Sym (R).Item = None then (others => <>) else R.U.Tree.Items.Data (Sym (R).Item));
+   function Parameter_Of (R : Ref; I : Natural) return Ref is
+     (if I < Sym (R).Parameters then (R.U, Sym (R).First_Parameter + I) else Nothing);
+   function Is_Main (R : Ref) return Boolean is (R.U /= null and then R.U.D.Main = R.S);
+   function Is_Record (R : Ref) return Boolean is
+     (Item_Of (R).Kind = Type_Decl and then R.U.Tree.Parts.Data (Item_Of (R).Last_Part).Closes);
+   function Scope_At (U : Unit_Access; K : Integer) return Integer is
+     (if K in 0 .. Size (U) - 1 then U.D.Scope_At.Data (K) else 0);
+
+   Standard_Set, Predefined_Set : Maps.Map;
+   Type_Classes                 : Maps.Map;  --  of the types of package Standard
+
+   type Classes is (No_Class, Truth, Whole, Real, Letters, Letter, Enumeration, Structure);
+
+   function Is_In (M : Maps.Map; N : Name) return Boolean is
+     (N /= Nameless and then Maps.Get (M, Maps.Key (N)) /= Maps.Absent);
+
+   function Class_Of (N : Name) return Classes is
+     (if Is_In (Type_Classes, N) then Classes'Val (Maps.Get (Type_Classes, Maps.Key (N))) else No_Class);
+
+   --------------------
+   --  Units by name --
+   --------------------
+
+   function Unit_In (L : Unit_Lists.List; M : Maps.Map; N : Name) return Unit_Access is
+      I : constant Integer := (if N = Nameless then Maps.Absent else Maps.Get (M, Maps.Key (N)));
+   begin
+      return (if I = Maps.Absent then null else L.Data (I));
+   end Unit_In;
+
+   function Spec (W : World; N : Name) return Unit_Access is (Unit_In (W.Specs, W.Spec_Of, N));
+   function Body_Unit (W : World; N : Name) return Unit_Access is (Unit_In (W.Bodies, W.Body_Of, N));
+   function Main (U : Unit_Access) return Ref is ((U, U.D.Main));
+
+   function New_World return World_Access is (new World);
+
+   procedure Free (W : in out World_Access) is
+   begin
+      Unit_Lists.Free (W.Units);
+      Unit_Lists.Free (W.Specs);
+      Unit_Lists.Free (W.Bodies);
+      Maps.Clear (W.Spec_Of);
+      Maps.Clear (W.Body_Of);
+      Link_Lists.Free (W.Links);
+      Maps.Clear (W.Declared_At);
+      Maps.Clear (W.Completed_At);
+      Maps.Clear (W.Cache);
+      Meaning_Lists.Free (W.Meanings);
+      Maps.Clear (W.Withed);
+      Segment_Lists.Free (W.Segments);
+      Name_Lists.Free (W.Withed_Names);
+      Name_Lists.Free (W.Absent_Units);
+      Free_World (W);
+   end Free;
+
+   ----------------------------------
+   --  Declarations and completions --
+   ----------------------------------
+
+   function Key_Of (R : Ref) return Maps.Key is (Maps.Pair (R.U.Slot, R.S));
+
+   function Canonical (W : World; R : Ref) return Ref is
+      I : constant Integer := (if Is_Symbol (R) then Maps.Get (W.Declared_At, Key_Of (R)) else Maps.Absent);
+   begin
+      return (if I = Maps.Absent then R else W.Links.Data (I).Declaration);
+   end Canonical;
+
+   function Completion (W : World; R : Ref) return Ref is
+      I : constant Integer := (if Is_Symbol (R) then Maps.Get (W.Completed_At, Key_Of (R)) else Maps.Absent);
+   begin
+      return (if I = Maps.Absent then Nothing else W.Links.Data (I).Completion);
+   end Completion;
+
+   procedure Add_Link (W : in out World; Declaration, Completion : Ref; Is_Both : Boolean := False) is
+   begin
+      Link_Lists.Append (W.Links, (Declaration, Completion, Is_Both));
+      Maps.Set (W.Declared_At, Key_Of (Completion), W.Links.Count - 1);
+      if Is_Both then
+         Maps.Set (W.Completed_At, Key_Of (Declaration), W.Links.Count - 1);
+      end if;
+   end Add_Link;
+
+   procedure Link_Both (W : in out World; D, C : Ref) is
+   begin
+      Add_Link (W, D, C, Is_Both => True);
+      for I in 0 .. Integer'Min (Sym (D).Parameters, Sym (C).Parameters) - 1 loop
+         if Sym (Parameter_Of (D, I)).Lower = Sym (Parameter_Of (C, I)).Lower then
+            Add_Link (W, Parameter_Of (D, I), Parameter_Of (C, I));
+         end if;
+      end loop;
+   end Link_Both;
+
+   --  Are two subtype marks the same, whatever they are selected from?
+   function Same_Mark (X, Y : Ref) return Boolean is
+      A : Token_Range := Sym (X).Subtype_Mark;
+      B : Token_Range := Sym (Y).Subtype_Mark;
+
+      procedure Skip (U : Unit_Access; R : in out Token_Range) is
+      begin
+         while R.First < R.Last
+                 and then (V (U, R.First) = Dot or else (R.First + 1 < R.Last and then V (U, R.First + 1) = Dot))
+         loop
+            R.First := R.First + 1;
+         end loop;
+      end Skip;
+   begin
+      loop
+         Skip (X.U, A);
+         Skip (Y.U, B);
+         if A.First >= A.Last or else B.First >= B.Last then
+            return A.First >= A.Last and then B.First >= B.Last;
+         elsif Value (X.U, A.First) /= Value (Y.U, B.First) then
+            return False;
+         end if;
+         A.First := A.First + 1;
+         B.First := B.First + 1;
+      end loop;
+   end Same_Mark;
+
+   function Has_Same_Types (X, Y : Ref) return Boolean is
+     ((for all I in 0 .. Sym (X).Parameters - 1 => Same_Mark (Parameter_Of (X, I), Parameter_Of (Y, I)))
+        and then Same_Mark (X, Y));
+
+   function Has_Same_Names (X, Y : Ref) return Boolean is
+     (Sym (X).Is_Function = Sym (Y).Is_Function
+        and then Sym (X).Has_Profile = Sym (Y).Has_Profile
+        and then Sym (X).Parameters = Sym (Y).Parameters
+        and then (for all I in 0 .. Sym (X).Parameters - 1 =>
+                    Sym (Parameter_Of (X, I)).Lower = Sym (Parameter_Of (Y, I)).Lower));
+
+   function First_In (U : Unit_Access; Scope : Integer) return Integer is
+     (if Scope = None then None else U.D.Scopes.Data (Scope).First);
+   function Members_Of (R : Ref) return Integer is (if Sym (R).Has_Members then Sym (R).Inside else None);
+
+   procedure Next (R : in out Ref) is
+   begin
+      R.S := Sym (R).Next;
+   end Next;
+
+   --  A private or incomplete type and its full declaration are one type; so are
+   --  deferred constants.
+   procedure Pair_Views (W : in out World; U : Unit_Access; Scope : Integer) is
+      P    : Ref := (U, First_In (U, Scope));
+      F, M : Ref;
+      Q    : Integer;
+
+      function Has_Private (R : Token_Range) return Boolean is
+        (for some K in R.First .. R.Last - 1 => V (U, K) = K_Private);
+   begin
+      while P.S /= None loop
+         if Sym (P).Is_First then
+            F := (U, Sym (P).Next_Same);
+            while F.S /= None loop
+               if Is_Kind (P, Type_Symbol)
+                    and then Is_Kind (F, Type_Symbol)
+                    and then Completion (W, P) = Nothing
+                    and then (not Is_Set (Sym (P).Definition) or else Has_Private (Sym (P).Definition))
+               then
+                  Link_Both (W, P, F);
+                  M := (U, First_In (U, Members_Of (F)));
+                  while M.S /= None loop
+                     Q := First_Of (U, Members_Of (P), Sym (M).Lower);
+                     if Q /= None then
+                        Add_Link (W, (U, Q), M);
+                     end if;
+                     Next (M);
+                  end loop;
+               elsif Is_Kind (P, Object)
+                       and then Is_Kind (F, Object)
+                       and then Sym (P).Is_Constant
+                       and then not Is_Set (Sym (P).Init)
+                       and then Is_Set (Sym (F).Init)
+                       and then Completion (W, P) = Nothing
+               then
+                  Link_Both (W, P, F);
+               end if;
+               F.S := Sym (F).Next_Same;
+            end loop;
+         end if;
+         Next (P);
+      end loop;
+      P := (U, First_In (U, Scope));
+      while P.S /= None loop
+         if Is_Kind (P, Package_Symbol) and then Members_Of (P) /= None then
+            Pair_Views (W, U, Members_Of (P));
+         end if;
+         Next (P);
+      end loop;
+   end Pair_Views;
+
+   --  Overloads belong to the body with the same types; names alone decide only where
+   --  that leaves no choice.
+   procedure Pair_Scopes
+     (W : in out World; Spec_Unit : Unit_Access; Spec_Scope : Integer; Body_Unit : Unit_Access; Body_Scope : Integer)
+   is
+      C, D  : Ref;
+      First : Ref;
+      Count : Natural;
+
+      function Is_Body (R : Ref) return Boolean is
+        (Sym (R).Side = In_Body or else (Sym (R).Side = In_Spec and then Sym (R).Is_Complete));  --  is null, is (...)
+
+      procedure Consider (U : Unit_Access; Scope : Integer; By_Type : Boolean) is
+         X : Ref := (U, (if Scope = None then None else First_Of (U, Scope, Sym (C).Lower)));
+      begin
+         while X.S /= None loop
+            if X /= C
+                 and then not Sym (X).Is_Complete
+                 and then not Sym (X).Is_Abstract
+                 and then Sym (X).Side = In_Spec
+                 and then Sym (X).Kind = Sym (C).Kind
+                 and then Completion (W, X) = Nothing
+                 and then (Sym (C).Kind /= Subprogram_Symbol
+                             or else (Has_Same_Names (X, C) and then (not By_Type or else Has_Same_Types (X, C))))
+            then
+               Count := Count + 1;
+               if Count = 1 then
+                  First := X;
+               end if;
+            end if;
+            X.S := Sym (X).Next_Same;
+         end loop;
+      end Consider;
+   begin
+      if Body_Scope = None then
+         return;
+      end if;
+      for By_Type in reverse Boolean loop
+         C := (Body_Unit, First_In (Body_Unit, Body_Scope));
+         while C.S /= None loop
+            if By_Type and then Sym (C).Kind = Type_Symbol and then Spec_Scope /= None then
+               D := (Spec_Unit, First_Of (Spec_Unit, Spec_Scope, Sym (C).Lower));
+               if D.S /= None
+                    and then Sym (D).Kind = Type_Symbol
+                    and then not Is_Set (Sym (D).Definition)
+                    and then Completion (W, D) = Nothing
+               then
+                  Link_Both (W, D, C);
+               end if;
+            end if;
+            if Is_Body (C) and then Maps.Get (W.Declared_At, Key_Of (C)) = Maps.Absent then
+               Count := 0;
+               Consider (Spec_Unit, Spec_Scope, By_Type);
+               Consider (Body_Unit, Body_Scope, By_Type);
+               if Count = 1 or else (Count > 1 and then By_Type) then
+                  Link_Both (W, First, C);
+               end if;
+            end if;
+            Next (C);
+         end loop;
+      end loop;
+      C := (Body_Unit, First_In (Body_Unit, Body_Scope));
+      while C.S /= None loop
+         if Is_Body (C) then
+            if Sym (C).Kind in Package_Symbol | Protected_Symbol then
+               D := Canonical (W, C);
+               if Maps.Get (W.Declared_At, Key_Of (C)) = Maps.Absent then
+                  Pair_Scopes (W, null, None, Body_Unit, Members_Of (C));
+               else
+                  Pair_Scopes (W, D.U, Members_Of (D), Body_Unit, Members_Of (C));
+               end if;
+            else
+               Pair_Scopes (W, null, None, Body_Unit, Sym (C).Inside);
+            end if;
+         end if;
+         Next (C);
+      end loop;
+   end Pair_Scopes;
+
+   procedure Pair (W : in out World) is
+      procedure Add (L : in out Unit_Lists.List; M : in out Maps.Map; U : Unit_Access) is
+      begin
+         if not Is_In (M, U.Name) then
+            Unit_Lists.Append (L, U);
+            Maps.Set (M, Maps.Key (U.Name), L.Count - 1);
+         end if;
+      end Add;
+
+      U, S : Unit_Access;
+   begin
+      for I in 0 .. W.Units.Count - 1 loop
+         U := W.Units.Data (I);
+         if U.Name /= Nameless then
+            if (U.Is_Body and then Is_Kind (Main (U), Package_Symbol))
+                 or else (Sym (Main (U)).Side = In_Body and then Is_In (W.Spec_Of, U.Name))
+            then
+               Add (W.Bodies, W.Body_Of, U);
+            else
+               Add (W.Specs, W.Spec_Of, U);
+            end if;
+         end if;
+      end loop;
+      for I in 0 .. W.Specs.Count + W.Bodies.Count - 1 loop
+         U := (if I < W.Specs.Count then W.Specs.Data (I) else W.Bodies.Data (I - W.Specs.Count));
+         Pair_Views (W, U, Members_Of (Main (U)));
+      end loop;
+      for I in 0 .. W.Bodies.Count - 1 loop
+         U := W.Bodies.Data (I);
+         S := Spec (W, U.Name);
+         if S /= null then
+            Link_Both (W, Main (S), Main (U));
+            if Members_Of (Main (S)) /= None and then Members_Of (Main (U)) /= None then
+               Pair_Scopes (W, S, Members_Of (Main (S)), U, Members_Of (Main (U)));
+            end if;
+         end if;
+      end loop;
+      for I in 0 .. W.Specs.Count - 1 loop
+         U := W.Specs.Data (I);
+         if Is_Kind (Main (U), Subprogram_Symbol) and then Sym (Main (U)).Inside /= None then
+            Pair_Scopes (W, null, None, U, Sym (Main (U)).Inside);
+         else
+            Pair_Scopes (W, null, None, U, Members_Of (Main (U)));
+         end if;
+      end loop;
+   end Pair;
+
+   ------------------
+   --  Outer scopes --
+   ------------------
+
+   type Scope_Ref is record
+      U : Unit_Access;
+      S : Integer := None;
+   end record;
+   Nowhere : constant Scope_Ref := (null, None);
+   package Scope_Lists is new Growing (Scope_Ref);
+   Chains : Scope_Lists.List;  --  used like a stack: a segment for each chain that is being walked
+
+   function Scope_Of (R : Scope_Ref) return Scope is (R.U.D.Scopes.Data (R.S)) with Inline;
+   function Owner_Of (R : Scope_Ref) return Ref is
+     (if Scope_Of (R).Owner = None then Nothing else (R.U, Scope_Of (R).Owner));
+
+   --  The enclosing scope, continuing into the spec and parent units
+   function Outer (W : World; R : Scope_Ref) return Scope_Ref is
+      S         : constant Scope := Scope_Of (R);
+      Spec_Unit : Unit_Access;
+   begin
+      if S.Parent /= None and then not S.Is_Around and then (S.Owner = None or else S.Parent /= 0) then
+         return (R.U, S.Parent);
+      elsif not S.Is_Around and then (S.Owner = None or else R.S /= R.U.D.Root) then
+         return Nowhere;
+      end if;
+      Spec_Unit := Spec (W, R.U.Name);
+      if S.Is_Around or else Body_Unit (W, R.U.Name) /= R.U or else Spec_Unit = null or else Spec_Unit = R.U then
+         Spec_Unit := Spec (W, Parent (R.U.Name));
+      end if;
+      return (if Spec_Unit = null then Nowhere else (Spec_Unit, Spec_Unit.D.Root));
+   end Outer;
+
+   procedure Append_Chain (W : World; From : Scope_Ref) is
+      Start        : constant Natural := Chains.Count;
+      At_Scope, Up : Scope_Ref := From;
+      Owner, D     : Ref;
+
+      function Is_Seen (R : Scope_Ref) return Boolean is
+        (for some I in Start .. Chains.Count - 1 => Chains.Data (I) = R);
+
+      procedure Add (U : Unit_Access; Scope : Integer) is
+      begin
+         if Scope /= None and then not Is_Seen ((U, Scope)) then
+            Scope_Lists.Append (Chains, (U, Scope));
+         end if;
+      end Add;
+   begin
+      while At_Scope.S /= None and then not Is_Seen (At_Scope) loop
+         Scope_Lists.Append (Chains, At_Scope);
+         Owner := Owner_Of (At_Scope);
+         --  A protected, task or nested package body sees its own declaration's private
+         --  parts.
+         if Is_Symbol (Owner)
+              and then not Is_Main (Owner)
+              and then Maps.Get (W.Declared_At, Key_Of (Owner)) /= Maps.Absent
+         then
+            D := Canonical (W, Owner);
+            Add (D.U, Members_Of (D));
+            Add (D.U, Sym (D).Formals);
+         end if;
+         Up := Outer (W, At_Scope);
+         if Up.S = None
+              and then Is_Symbol (Owner)
+              and then Sym (Main (Owner.U)).Formals /= None
+              and then At_Scope.S = Owner.U.D.Root
+         then
+            Add (Owner.U, Sym (Main (Owner.U)).Formals);
+         end if;
+         At_Scope := Up;
+      end loop;
+   end Append_Chain;
+
+   -------------
+   --  Look up --
+   -------------
+
+   function Base_Type (W : in out World; R : Ref; Depth : Natural := 0) return Ref;
+   function Member (W : in out World; R : Ref; N : Name) return Meanings;
+
+   Undeclared : constant Meanings := (Nothing, False);
+   function One (R : Ref) return Meanings is ((R, False));
+   function All_Of (U : Unit_Access; S : Integer) return Meanings is (if S = None then Undeclared else ((U, S), True));
+   function Is_Declared (M : Meanings) return Boolean is (M.First /= Nothing);
+
+   function Declared_In (U : Unit_Access; Scope : Integer; N : Name) return Meanings is
+     (All_Of (U, First_Of (U, Scope, N)));
+
+   Packages : Ref_Lists.List;  --  used like a stack
+
+   --  The packages that use clauses open up in Scope
+   procedure Append_Used (W : in out World; Scope : Scope_Ref; U : Unit_Access) is
+      Start : constant Natural := Chains.Count;
+
+      procedure Take (Uses_Unit : Unit_Access; Uses_Scope : Integer; From : Scope_Ref) is
+         I : Integer := Uses_Unit.D.Scopes.Data (Uses_Scope).First_Use;
+         C : Token_Range;
+         R : Ref;
+      begin
+         while I /= None loop
+            C := Uses_Unit.D.Uses.Data (I).Tokens;
+            I := Uses_Unit.D.Uses.Data (I).Next;
+            if V (Uses_Unit, C.First + 1) not in K_Type | K_All and then not Uses_Unit.Flag.Data (C.First).Is_Busy then
+               Uses_Unit.Flag.Data (C.First).Is_Busy := True;
+                       --  names in use clauses must not resolve through themselves
+               for K in C.First + 1 .. C.Last - 1 loop
+                  if Kind (Uses_Unit, K) = Identifier and then V (Uses_Unit, K - 1) /= Dot then
+                     R := Name_At (W, Uses_Unit, K, From.S, From.U).Last;
+                     if Is_Kind (R, Package_Symbol) then
+                        Ref_Lists.Append (Packages, R);
+                     end if;
+                  end if;
+               end loop;
+               Uses_Unit.Flag.Data (C.First).Is_Busy := False;
+            end if;
+         end loop;
+      end Take;
+
+      S : Scope_Ref;
+   begin
+      Append_Chain (W, Scope);
+      for I in Start .. Chains.Count - 1 loop
+         S := Chains.Data (I);
+         Take (S.U, S.S, S);
+         if Scope_Of (S).Owner /= None and then S.S = S.U.D.Root then
+            Take (S.U, 0, S);
+         end if;
+      end loop;
+      Take (U, 0, Scope);
+      Chains.Count := Start;
+   end Append_Used;
+
+   --  Does a use clause name a package whose spec is not here?
+   function Uses_Opaque (W : in out World; Scope : Scope_Ref; U : Unit_Access) return Boolean is
+      Start : constant Natural := Chains.Count;
+
+      function Has (U : Unit_Access; Scope : Integer) return Boolean is
+         I : Integer := U.D.Scopes.Data (Scope).First_Use;
+         C : Token_Range;
+         R : Ref;
+      begin
+         while I /= None loop
+            C := U.D.Uses.Data (I).Tokens;
+            I := U.D.Uses.Data (I).Next;
+            if V (U, C.First + 1) not in K_Type | K_All then
+               for K in C.First + 1 .. C.Last - 1 loop
+                  if Kind (U, K) = Identifier and then V (U, K - 1) /= Dot and then not U.Flag.Data (K).Is_Busy then
+                     U.Flag.Data (K).Is_Busy := True;
+                     R := Name_At (W, U, K).Last;
+                     U.Flag.Data (K).Is_Busy := False;
+                     if Is_Opaque (R) then
+                        return True;
+                     end if;
+                  end if;
+               end loop;
+            end if;
+         end loop;
+         return False;
+      end Has;
+
+      S     : Scope_Ref;
+      Found : Boolean := False;
+   begin
+      Append_Chain (W, Scope);
+      for I in Start .. Chains.Count - 1 loop
+         S := Chains.Data (I);
+         Found := Has (S.U, S.S) or else (Scope_Of (S).Owner /= None and then S.S = S.U.D.Root and then Has (S.U, 0));
+         exit when Found;
+      end loop;
+      Chains.Count := Start;
+      return Found or else Has (U, 0);
+   end Uses_Opaque;
+
+   function Withed (W : in out World; U : Unit_Access) return Segment is
+      Known : constant Integer := Maps.Get (W.Withed, Maps.Key (U.Slot));
+      Start : constant Natural := W.Withed_Names.Count;
+
+      procedure Add (N : Name) is
+      begin
+         if (for all I in Start .. W.Withed_Names.Count - 1 => W.Withed_Names.Data (I) /= N) then
+            Name_Lists.Append (W.Withed_Names, N);
+         end if;
+      end Add;
+
+      procedure Add_Withs (U : Unit_Access) is
+         R : Token_Range;
+      begin
+         for I in 0 .. U.D.Withs.Count - 1 loop
+            R := U.D.Withs.Data (I).Tokens;
+            Add (Name_Of (Unicode_Text.Lower (Joined (U.Tree.Source, R.First, R.Last))));
+         end loop;
+      end Add_Withs;
+
+      S : Unit_Access := Spec (W, U.Name);
+      P : Name := Parent (U.Name);
+   begin
+      if Known /= Maps.Absent then
+         return W.Segments.Data (Known);
+      end if;
+      Add_Withs (U);
+      if S /= null and then S /= U then
+         Add_Withs (S);
+      end if;
+      while P /= Nameless loop
+         S := Spec (W, P);
+         if S /= null then
+            Add_Withs (S);
+         end if;
+         Add (P);
+         P := Parent (P);
+      end loop;
+      Segment_Lists.Append (W.Segments, (Start, W.Withed_Names.Count));
+      Maps.Set (W.Withed, Maps.Key (U.Slot), W.Segments.Count - 1);
+      return (Start, W.Withed_Names.Count);
+   end Withed;
+
+   --  Is N, or a unit below it, named by a with clause?
+   function Is_Withed (W : in out World; U : Unit_Access; N : Name) return Boolean is
+      R : constant Segment := Withed (W, U);
+   begin
+      return
+        (for some I in R.First .. R.Last - 1 =>
+           W.Withed_Names.Data (I) = N or else Is_Below (W.Withed_Names.Data (I), N));
+   end Is_Withed;
+
+   function Look_Up_New (W : in out World; N : Name; Scope : Scope_Ref; U : Unit_Access) return Meanings is
+      Start : constant Natural := Chains.Count;
+      First : constant Natural := Packages.Count;
+      S     : Scope_Ref;
+      R     : Meanings := Undeclared;
+      P     : Unit_Access;
+   begin
+      Append_Chain (W, Scope);
+      for I in Start .. Chains.Count - 1 loop
+         S := Chains.Data (I);
+         R := Declared_In (S.U, S.S, N);
+         if not Is_Declared (R) and then Scope_Of (S).Owner /= None and then Sym (Owner_Of (S)).Lower = N then
+            R := One (Owner_Of (S));  --  the unit itself
+         end if;
+         exit when Is_Declared (R);
+      end loop;
+      Chains.Count := Start;
+      if not Is_Declared (R) then
+         R := Declared_In (U, 0, N);
+      end if;
+      if Is_Declared (R) then
+         return R;
+      end if;
+      Append_Used (W, Scope, U);
+      for I in First .. Packages.Count - 1 loop
+         R := Member (W, Packages.Data (I), N);
+         exit when Is_Declared (R);
+      end loop;
+      Packages.Count := First;
+      if Is_Declared (R) then
+         return R;
+      end if;
+      P := Spec (W, N);
+      if Is_Withed (W, U, N) then
+         return One (if P = null then Opaque else Main (P));
+      elsif P /= null and then (U.Name = N or else Is_Below (U.Name, N)) then
+         return One (Main (P));
+      elsif Is_In (Standard_Set, N) then
+         return One (Opaque_Standard);
+      end if;
+      --  Names from a used package whose spec is not here cannot be called undefined.
+      return (if Uses_Opaque (W, Scope, U) then One (Opaque_Guessed) else Undeclared);
+   end Look_Up_New;
+
+   function Look_Up (W : in out World; N : Name; Scope : Integer; Scope_Unit, U : Unit_Access) return Meanings is
+      Key   : constant Maps.Key := Maps.Key (Scope_Unit.Slot) * 2**48 + Maps.Key (Scope) * 2**24 + Maps.Key (N);
+      Known : constant Integer := Maps.Get (W.Cache, Key);
+      R     : Meanings;
+   begin
+      if Known /= Maps.Absent then
+         return W.Meanings.Data (Known);
+      end if;
+      R := Look_Up_New (W, N, (Scope_Unit, Scope), U);
+      Meaning_Lists.Append (W.Meanings, R);
+      Maps.Set (W.Cache, Key, W.Meanings.Count - 1);
+      return R;
+   end Look_Up;
+
+   ---------------------
+   --  Types, members --
+   ---------------------
+
+   --  What a renaming, instance or formal package stands for
+   function Follow (W : in out World; R : Ref; Depth : Natural := 0) return Ref is
+      T : Ref;
+   begin
+      if not Is_Symbol (R) or else Depth > 8 or else Sym (R).Target = None or else Sym (R).Is_Followed then
+         return R;
+      end if;
+      Sym (R).Is_Followed := True;
+      T := Name_At (W, R.U, Sym (R).Target, Scope_At (R.U, Item_Of (R).A), R.U, Is_Plain => True).Last;
+      Sym (R).Is_Followed := False;
+      return (if T = Nothing or else T = R then T else Follow (W, T, Depth + 1));
+   end Follow;
+
+   --  The type that a subtype mark denotes
+   function Type_At (W : in out World; R : Token_Range; U : Unit_Access) return Ref is
+      K : Integer := R.First;
+      T : Ref;
+   begin
+      if not Is_Set (R) then
+         return Nothing;
+      end if;
+      while K < R.Last and then Kind (U, K) = Keyword and then V (U, K) /= K_Array loop
+         K := K + 1;
+      end loop;
+      if Kind (U, K) /= Identifier or else U.Flag.Data (K).Is_Deep then  --  "Climate : Climate.Reading" names itself
+         return Nothing;
+      end if;
+      U.Flag.Data (K).Is_Deep := True;
+      T := Name_At (W, U, K).Last;
+      U.Flag.Data (K).Is_Deep := False;
+      return (if Is_Kind (T, Type_Symbol) then T else Nothing);
+   end Type_At;
+
+   function Type_Of (W : in out World; R : Ref) return Ref is
+     (if not Is_Symbol (R)
+      then Nothing
+      elsif Is_Set (Sym (R).Subtype_Mark)
+      then Type_At (W, Sym (R).Subtype_Mark, R.U)
+      elsif Sym (R).Of_Type /= None
+      then (R.U, Sym (R).Of_Type)
+      else Nothing);
+
+   --  Through subtypes and derivations, to the one with structure
+   function Base_Type (W : in out World; R : Ref; Depth : Natural := 0) return Ref is
+      T : Ref := R;
+      P : Ref;
+   begin
+      if Is_Kind (Completion (W, T), Type_Symbol) then
+         T := Completion (W, T);
+      end if;
+      if not Is_Symbol (T) or else not Is_Set (Sym (T).Definition) or else Depth > 8 then
+         return T;
+      end if;
+      if Sym (T).Is_Subtype or else V (T.U, Sym (T).Definition.First) = K_New then
+         P := Type_At (W, Sym (T).Definition, T.U);
+         return (if P /= Nothing and then P /= T then Base_Type (W, P, Depth + 1) else T);
+      end if;
+      return T;
+   end Base_Type;
+
+   function Is_Written_As_Private (T : Ref) return Boolean is
+     (Is_Set (Sym (T).Definition) and then V (T.U, Sym (T).Definition.First) = K_Private);
+
+   --  Declarations named N selected from R: a package, object, call, protected object,
+   --  ...
+   function Member (W : in out World; R : Ref; N : Name) return Meanings is
+      F : constant Ref := (if Is_Symbol (R) then Follow (W, R) else R);
+      T : Ref;
+      M : Meanings;
+      U : Unit_Access;
+   begin
+      if not Is_Symbol (F) then
+         return One (Opaque);
+      end if;
+      case Sym (F).Kind is
+         when Package_Symbol =>
+            M := Declared_In (F.U, Members_Of (F), N);
+            if not Is_Declared (M) and then (Sym (R).Is_Instance or else Sym (R).Is_Formal) then
+               M := Declared_In (F.U, Sym (F).Formals, N);
+            end if;
+            if not Is_Declared (M) and then Is_Main (F) and then Sym (F).Has_Full then
+               U := Spec (W, Child (F.U.Name, N));
+               if U /= null then
+                  M := One (Main (U));
+               end if;
+            end if;
+            return (if Is_Declared (M) or else F.U.Tree.Source.Problems.Count = 0 then M else One (Opaque));
+         when Task_Symbol | Protected_Symbol =>
+            T := Canonical (W, F);
+            M := Declared_In (T.U, Members_Of (T), N);
+            return (if Is_Declared (M) then M else Declared_In (F.U, Members_Of (F), N));
+         when Type_Symbol =>
+            return One (Opaque);
+         when others =>
+            if Is_Kind (F, Subprogram_Symbol) and then Sym (F).Inside /= None and then not Is_Set (Sym (F).Subtype_Mark)
+            then
+               return Declared_In (F.U, Sym (F).Inside, N);
+            end if;
+            T := Base_Type (W, Type_Of (W, F));
+            if T = Nothing or else First_In (T.U, Members_Of (T)) = None then
+               return One (Opaque);
+            end if;
+            M := Declared_In (T.U, Members_Of (T), N);
+            return
+              (if not Is_Declared (M) and then (Sym (T).Is_Private or else Is_Written_As_Private (T))
+               then One (Opaque)
+               else M);
+      end case;
+   end Member;
+
+   ---------------
+   --  Overloads --
+   ---------------
+
+   type Argument is record
+      A, B : Integer;  --  tokens A .. B - 1, the name included
+      Name : Names.Name := Nameless;
+   end record;
+   package Argument_Lists is new Growing (Argument);
+   Arguments : Argument_Lists.List;  --  used like a stack
+
+   function Value_At (A : Argument) return Integer is (if A.Name = Nameless then A.A else A.A + 2);
+
+   procedure Append_Arguments (U : Unit_Access; Open : Integer) is
+      Last  : constant Integer := Close (U, Open);
+      Start : Integer := Open + 1;
+      Depth : Integer := 0;
+   begin
+      for K in Open + 1 .. Last loop
+         if V (U, K) = Open_Paren then
+            Depth := Depth + 1;
+         elsif V (U, K) = Close_Paren and then K < Last then
+            Depth := Depth - 1;
+         elsif (V (U, K) = Comma and then Depth = 0) or else K = Last then
+            if K > Start then
+               Argument_Lists.Append
+                 (Arguments,
+                  (Start,
+                   K,
+                   (if Kind (U, Start) = Identifier and then V (U, Start + 1) = Arrow
+                    then Value (U, Start)
+                    else Nameless)));
+            end if;
+            Start := K + 1;
+         end if;
+      end loop;
+   end Append_Arguments;
+
+   function Parameter_Named (R : Ref; N : Name) return Ref is
+   begin
+      for I in 0 .. Sym (R).Parameters - 1 loop
+         if Sym (Parameter_Of (R, I)).Lower = N then
+            return Parameter_Of (R, I);
+         end if;
+      end loop;
+      return Nothing;
+   end Parameter_Named;
+
+   function Class_Of_Mark (R : Ref) return Classes is (Class_Of (Value (R.U, Sym (R).Subtype_Mark.Last - 1)));
+
+   --  Can this argument be meant for the parameter? Only plain mismatches count.
+   function May_Fit (W : in out World; P : Ref; U : Unit_Access; A : Argument) return Boolean is
+      From          : constant Integer := Value_At (A);
+      Want, Got     : Classes;
+      Base, Last, T : Ref;
+   begin
+      if P = Nothing or else not Is_Set (Sym (P).Subtype_Mark) then
+         return True;
+      end if;
+      Want := Class_Of_Mark (P);
+      Base := Base_Type (W, Type_Of (W, P));
+      if Base /= Nothing and then Is_Set (Sym (Base).Definition) then
+         Want :=
+           (case V (Base.U, Sym (Base).Definition.First) is
+              when K_Range | K_Mod => Whole,
+              when K_Digits | K_Delta => Real,
+              when Open_Paren => Enumeration,
+              when others => (if Is_Record (Base) then Structure else No_Class));
+      end if;
+      if Want = No_Class then
+         return True;
+      end if;
+      if A.B - From = 1 then
+         Got :=
+           (case Kind (U, From) is
+              when Number => (if Ada.Strings.Fixed.Index (Image (U, From), ".") > 0 then Real else Whole),
+              when Text => Letters,
+              when Char => Letter,
+              when others => (if Image (Value (U, From)) in "true" | "false" then Truth else No_Class));
+         if Got /= No_Class then
+            return Got = Want;
+         end if;
+      end if;
+      if Kind (U, From) = Identifier and then A.B - From <= 3 then
+         Last := Name_At (W, U, From).Last;
+         if Is_Symbol (Last) then
+            T := Type_Of (W, Last);
+            if Is_Set (Sym (Last).Subtype_Mark) then
+               T := Base_Type (W, T);
+            end if;
+            if T /= Nothing and then Base /= Nothing then
+               return T = Base;
+            end if;
+            if T = Nothing and then Is_Set (Sym (Last).Subtype_Mark) then
+               Got := Class_Of_Mark (Last);
+               if Got /= No_Class then
+                  return Got = Want and then Base = Nothing;
+               end if;
+            end if;
+         end if;
+      end if;
+      return True;
+   end May_Fit;
+
+   Choices : Ref_Lists.List;  --  used like a stack
+
+   --  Overloads: choose by argument count and names
+   function Pick (W : in out World; M : Meanings; U : Unit_Access; K : Integer) return Ref is
+      First_Argument : constant Natural := Arguments.Count;
+      First_Choice   : constant Natural := Choices.Count;
+      Count          : Natural;  --  of arguments
+      Own            : constant Integer := (if K in 0 .. Size (U) - 1 then U.Flag.Data (K).Declared else None);
+
+      function Following (R : Ref) return Ref is
+        (if Sym (R).Next_Same = None then Nothing else (R.U, Sym (R).Next_Same));
+
+      function Fits (R : Ref) return Boolean is
+         Needed : Natural := 0;
+      begin
+         if not Is_Kind (R, Subprogram_Symbol) or else not Sym (R).Has_Profile or else Count > Sym (R).Parameters then
+            return False;
+         end if;
+         for I in 0 .. Sym (R).Parameters - 1 loop
+            Needed := Needed + (if Is_Set (Sym (Parameter_Of (R, I)).Init) then 0 else 1);
+         end loop;
+         return
+           Needed <= Count
+             and then (for all I in First_Argument .. Arguments.Count - 1 =>
+                         Arguments.Data (I).Name = Nameless
+                           or else Parameter_Named (R, Arguments.Data (I).Name) /= Nothing);
+      end Fits;
+
+      function Takes_Arguments (R : Ref) return Boolean is
+         A : Argument;
+      begin
+         for I in 0 .. Count - 1 loop
+            A := Arguments.Data (First_Argument + I);
+            if not May_Fit (W, (if A.Name = Nameless then Parameter_Of (R, I) else Parameter_Named (R, A.Name)), U, A)
+            then
+               return False;
+            end if;
+         end loop;
+         return True;
+      end Takes_Arguments;
+
+      R, First_Body, First_Other : Ref := Nothing;
+      From, To                   : Natural;  --  the segment of Choices that counts
+      Result                     : Ref;
+   begin
+      if not M.Is_All or else Sym (M.First).Next_Same = None then
+         return M.First;
+      end if;
+      if Own /= None then
+         R := M.First;
+         while R /= Nothing loop
+            if R = (U, Own) then
+               return R;
+            end if;
+            R := Following (R);
+         end loop;
+      end if;
+      if V (U, K + 1) = Open_Paren then
+         Append_Arguments (U, K + 1);
+      end if;
+      Count := Arguments.Count - First_Argument;
+      R := M.First;
+      while R /= Nothing loop
+         if Sym (R).Side = In_Body then
+            if First_Body = Nothing and then Fits (R) then
+               First_Body := R;
+            end if;
+         else
+            First_Other := (if First_Other = Nothing then R else First_Other);
+            if Fits (R) then
+               Ref_Lists.Append (Choices, R);
+            end if;
+         end if;
+         R := Following (R);
+      end loop;
+      From := First_Choice;
+      To := Choices.Count;
+      if To - From > 1 then
+         for I in From .. To - 1 loop
+            R := Choices.Data (I);
+            if Takes_Arguments (R) then
+               Ref_Lists.Append (Choices, R);
+            end if;
+         end loop;
+         if Choices.Count > To then
+            From := To;
+            To := Choices.Count;
+         end if;
+      elsif To = From and then First_Body /= Nothing then  --  only bodies fit
+         R := M.First;
+         while R /= Nothing loop
+            if Fits (R) then
+               Ref_Lists.Append (Choices, R);
+            end if;
+            R := Following (R);
+         end loop;
+         To := Choices.Count;
+      end if;
+      if (for some I in From + 1 .. To - 1 => Canonical (W, Choices.Data (I)) /= Canonical (W, Choices.Data (From)))
+      then
+         Token_Lists.Append (Unsure, (U, K));
+      end if;
+      Result := (if To > From then Choices.Data (From) elsif First_Other /= Nothing then First_Other else M.First);
+      Choices.Count := First_Choice;
+      Arguments.Count := First_Argument;
+      return Result;
+   end Pick;
+
+   ------------------
+   --  Dotted names --
+   ------------------
+
+   --  The name that starts at token K. What its parts mean is left in Parts and
+   --  Skipped.
+   function Read_Name
+     (W : in out World; U : Unit_Access; K : Integer; Scope : Integer; Scope_Unit : Unit_Access; Is_Plain : Boolean)
+      return Name_End
+   is
+      M         : Meanings;
+      Sym, From : Ref;
+      At_Token  : Integer := K;
+      N         : Integer;
+   begin
+      if K not in 0 .. Size (U) - 1 then
+         return (Nothing, K);
+      end if;
+      M :=
+        Look_Up
+          (W,
+           (if Kind (U, K) in Text | Char then Name_Of (Unicode_Text.Lower (Image (U, K))) else Value (U, K)),
+           Scope,
+           Scope_Unit,
+           U);
+      Sym := (if Is_Declared (M) then Pick (W, M, U, K) else Nothing);
+      Part_Lists.Append (Parts, (K, M, Sym, Nothing, False));
+      while V (U, At_Token + 1) = Dot
+              or else (not Is_Plain
+                         and then V (U, At_Token + 1) = Open_Paren
+                         and then V (U, Close (U, At_Token + 1) + 1) = Dot)
+      loop
+         if V (U, At_Token + 1) = Open_Paren then
+            Skipped_Lists.Append (Skipped, (At_Token + 1, Close (U, At_Token + 1), Sym));
+            At_Token := Close (U, At_Token + 1);
+         end if;
+         N := At_Token + 2;
+         exit when Kind (U, N) not in Identifier | Text;
+         At_Token := N;
+         if Sym /= Nothing then
+            From := Sym;
+            M := (if Is_Symbol (From) then Member (W, From, Value (U, N)) else One (Opaque));
+            Sym := (if Is_Declared (M) then Pick (W, M, U, N) else Nothing);
+            Part_Lists.Append (Parts, (N, M, Sym, From, True));
+            exit when not Is_Declared (M);
+         end if;
+      end loop;
+      return (Sym, At_Token);
+   end Read_Name;
+
+   function Name_At
+     (W          : in out World;
+      U          : Unit_Access;
+      K          : Integer;
+      Scope      : Integer;
+      Scope_Unit : Unit_Access;
+      Is_Plain   : Boolean := False)
+      return Name_End
+   is
+      First_Part    : constant Natural := Parts.Count;
+      First_Skipped : constant Natural := Skipped.Count;
+   begin
+      return R : constant Name_End := Read_Name (W, U, K, Scope, Scope_Unit, Is_Plain) do
+         Parts.Count := First_Part;
+         Skipped.Count := First_Skipped;
+      end return;
+   end Name_At;
+
+   function Name_At (W : in out World; U : Unit_Access; K : Integer) return Name_End is
+     (Name_At (W, U, K, Scope_At (U, K), U));
+
+   procedure Read_Parts
+     (W : in out World; U : Unit_Access; K, Scope : Integer; Is_Plain : Boolean; Result : out Name_End)
+   is
+   begin
+      Result := Read_Name (W, U, K, Scope, U, Is_Plain);
+   end Read_Parts;
+
+   -----------------
+   --  Suggestions --
+   -----------------
+
+   procedure Append_Members (W : in out World; R : Ref; Into : in out Ref_Lists.List) is
+      F : constant Ref := Follow (W, R);
+      M : Ref;
+      T : Ref;
+   begin
+      if not Is_Symbol (F) then
+         return;
+      end if;
+      if Sym (F).Kind in Package_Symbol | Task_Symbol | Protected_Symbol then
+         M := (F.U, First_In (F.U, Members_Of (F)));
+         while M.S /= None loop
+            if not Sym (M).Is_Private then
+               Ref_Lists.Append (Into, M);
+            end if;
+            Next (M);
+         end loop;
+         if Is_Kind (F, Package_Symbol) and then Is_Main (F) and then not Sym (R).Is_Instance then
+            for I in 0 .. W.Specs.Count - 1 loop
+               if Parent (W.Specs.Data (I).Name) = F.U.Name then
+                  Ref_Lists.Append (Into, Main (W.Specs.Data (I)));
+               end if;
+            end loop;
+         end if;
+      else
+         T := Base_Type (W, Type_Of (W, F));
+         if T /= Nothing then
+            M := (T.U, First_In (T.U, Members_Of (T)));
+            while M.S /= None loop
+               Ref_Lists.Append (Into, M);
+               Next (M);
+            end loop;
+         end if;
+      end if;
+   end Append_Members;
+
+   procedure Find_Members (W : in out World; R : Ref) is
+   begin
+      Append_Members (W, R, Found);
+   end Find_Members;
+
+   --  Names usable at token K, innermost first
+   procedure Find_Visible (W : in out World; U : Unit_Access; K : Integer) is
+      Scope : constant Scope_Ref := (U, Scope_At (U, Integer'Min (K, Size (U) - 1)));
+      First : constant Natural := Chains.Count;
+      Used  : constant Natural := Packages.Count;
+      Seen  : Maps.Map;
+
+      procedure Add (R : Ref) is
+      begin
+         if not Is_In (Seen, Sym (R).Lower) then
+            Maps.Set (Seen, Maps.Key (Sym (R).Lower), 1);
+            Ref_Lists.Append (Found, R);
+         end if;
+      end Add;
+
+      R    : Ref;
+      Last : Natural;
+      List : Segment;
+      P    : Unit_Access;
+   begin
+      Append_Chain (W, Scope);
+      for I in First .. Chains.Count - 1 loop
+         R := (Chains.Data (I).U, First_In (Chains.Data (I).U, Chains.Data (I).S));
+         while R.S /= None loop
+            Add (R);
+            Next (R);
+         end loop;
+      end loop;
+      Chains.Count := First;
+      Append_Used (W, Scope, U);
+      for I in Used .. Packages.Count - 1 loop
+         Last := Packages.Count;
+         Append_Members (W, Packages.Data (I), Packages);
+         for J in Last .. Packages.Count - 1 loop
+            Add (Packages.Data (J));
+         end loop;
+         Packages.Count := Last;
+      end loop;
+      Packages.Count := Used;
+      List := Withed (W, U);
+      for I in List.First .. List.Last - 1 loop
+         P := Spec (W, First_Part (W.Withed_Names.Data (I)));
+         if P /= null then
+            Add (Main (P));
+         end if;
+      end loop;
+      Maps.Clear (Seen);
+   end Find_Visible;
+
+   -------------
+   --  Resolve --
+   -------------
+
+   procedure Report
+     (U         : Unit_Access;
+      Tok       : Integer;
+      Code      : Codes;
+      Message   : String;
+      Unit_Name : String := "";
+      From      : Integer := None;
+      Owner     : Ref := Nothing;
+      Near      : Segment := (0, 0))
+   is
+   begin
+      Problem_Lists.Append
+        (Problems,
+         ((if From = None then Tok else From),
+          Tok,
+          Code,
+          To_Unbounded_String (Message),
+          To_Unbounded_String (Unit_Name),
+          Owner,
+          Near,
+          others => <>));
+      pragma Assert (Tok < Size (U));
+   end Report;
+
+   --  Static bounds of an integer type, when they are plain literals
+   procedure Find_Bounds (W : in out World; R : Ref; Low, High : out Numerals.Number) is
+      T    : Ref := R;
+      D    : Token_Range;
+      Last : Integer;
+   begin
+      Low := Numerals.Not_A_Number;
+      High := Numerals.Not_A_Number;
+      for I in 1 .. 8 loop
+         exit when T = Nothing or else not Is_Set (Sym (T).Definition);
+         D := Sym (T).Definition;
+         Last := D.Last - 1;
+         while Last >= D.First and then V (T.U, Last) /= K_Range loop
+            Last := Last - 1;
+         end loop;
+         if Last >= D.First and then D.Last = Last + 4 and then V (T.U, Last + 2) = Dots then
+            Low := Numerals.Value (Image (T.U, Last + 1));
+            High := Numerals.Value (Image (T.U, Last + 3));
+            return;
+         end if;
+         exit when not Sym (T).Is_Subtype and then V (T.U, D.First) /= K_New;
+         T := Type_At (W, D, T.U);
+      end loop;
+   end Find_Bounds;
+
+   procedure Check_Literal (W : in out World; U : Unit_Access; Formal : Ref; A, B : Integer) is
+      use type Numerals.Number;
+      T            : Ref;
+      Low, High, N : Numerals.Number;
+   begin
+      if B - A /= 1 or else Kind (U, A) /= Number then
+         return;
+      end if;
+      T := Type_Of (W, Formal);
+      Find_Bounds (W, T, Low, High);
+      N := Numerals.Value (Image (U, A));
+      if Numerals.Is_Finite (Low)
+           and then Numerals.Is_Finite (High)
+           and then N /= Numerals.Not_A_Number
+           and then (N < Low or else N > High)
+      then
+         Report (U, A, Out_Of_Range, Image (U, A) & " is not in " & Image (T.U, Sym (T).Tok));
+         Problems.Data (Problems.Count - 1).Low := Low;
+         Problems.Data (Problems.Count - 1).High := High;
+      end if;
+   end Check_Literal;
+
+   procedure Resolve (W : in out World; U : Unit_Access) is
+      Count : constant Natural := Size (U);
+
+      type Marks is record
+         Is_Silent  : Boolean := False;  --  aspects and pragmas: resolve, but do not complain
+         Is_Skipped : Boolean := False;
+      end record;
+      package Mark_Lists is new Growing (Marks);
+      Mark : Mark_Lists.List;
+
+      procedure Skip (K : Integer) is
+      begin
+         if K in 0 .. Count - 1 then
+            Mark.Data (K).Is_Skipped := True;
+         end if;
+      end Skip;
+
+      procedure Set (K : Integer; R : Ref) is
+      begin
+         if Refs.Data (K) = Nothing then
+            Number_Lists.Append (Order, K);
+         end if;
+         Refs.Data (K) := R;
+      end Set;
+
+      procedure Know (K : Integer) is
+      begin
+         Known.Data (K) := 1;
+      end Know;
+
+      procedure Mark_Tokens is
+         Is_With  : Boolean;
+         Depth    : Integer;
+         Is_Start : Boolean;
+      begin
+         for K in 0 .. Count - 1 loop
+            if V (U, K) = K_Pragma then
+               for I in K .. Count - 1 loop
+                  exit when V (U, I) = Semicolon;
+                  Mark.Data (I).Is_Silent := True;
+               end loop;
+               Skip (K + 1);
+            end if;
+            Is_With :=
+              Is_Keyword (U.Tree.Source, K, K_With)
+                and then K > 0
+                and then V (U, K - 1) not in Semicolon | K_Generic | K_Limited | K_Private
+                and then V (U, K + 1) not in K_Package | K_Procedure | K_Function | K_Private | K_Record
+                and then (for all I in 0 .. U.D.Withs.Count - 1 =>
+                            U.Tree.Items.Data (U.D.Withs.Data (I).Of_What).A /= K);
+            if Is_With then
+               Depth := 0;
+               Is_Start := True;
+               for I in K + 1 .. Count - 1 loop
+                  if V (U, I) = Open_Paren then
+                     Depth := Depth + 1;
+                  elsif V (U, I) = Close_Paren then
+                     Depth := Depth - 1;
+                     exit when Depth < 0;
+                  end if;
+                  exit when Depth = 0 and then (V (U, I) = Semicolon or else Is_Keyword (U.Tree.Source, I, K_Is));
+                  Mark.Data (I).Is_Silent := True;
+                  if Is_Start and then Depth = 0 then
+                     Skip (I);
+                  end if;
+                  Is_Start := Depth = 0 and then V (U, I) = Comma;
+                  if V (U, I) = Tick then
+                     Skip (I + 1);
+                  end if;
+               end loop;
+            end if;
+            if V (U, K) = Tick and then V (U, K + 1) /= Open_Paren then
+               Skip (K + 1);
+            end if;
+         end loop;
+      end Mark_Tokens;
+
+      --  A.B.C at token K: A and A.B, and the whole name if Is_Full, mean units.
+      procedure Set_Units (N : Name; K : Integer; Is_Full : Boolean) is
+         Text : constant String := Image (N);
+         I    : Natural := 0;
+         P    : Unit_Access;
+      begin
+         for C in 1 .. Text'Last + 1 loop
+            if C > Text'Last or else Text (C) = '.' then
+               exit when C > Text'Last and then not Is_Full;
+               P := Spec (W, Name_Of (Text (1 .. C - 1)));
+               if P /= null and then K + I < Count then
+                  Set (K + I, Main (P));
+               end if;
+               if not Is_Full then
+                  Skip (K + I);
+               end if;
+               I := I + 2;
+            end if;
+         end loop;
+      end Set_Units;
+
+      procedure Read_Withs is
+         R : Token_Range;
+      begin
+         for I in 0 .. U.D.Withs.Count - 1 loop
+            R := U.D.Withs.Data (I).Tokens;
+            declare
+               Full  : constant String := Joined (U.Tree.Source, R.First, R.Last);
+               N     : constant Name := Name_Of (Unicode_Text.Lower (Full));
+               Dot   : constant Natural := Ada.Strings.Fixed.Index (Full, ".");
+               First : constant Name :=
+                 Name_Of (Unicode_Text.Lower (if Dot = 0 then Full else Full (Full'First .. Dot - 1)));
+
+               function Is_Absent (N : Name) return Boolean is
+                 (for some I in 0 .. W.Absent_Units.Count - 1 => W.Absent_Units.Data (I) = N);
+            begin
+               if Spec (W, N) /= null then
+                  Set_Units (N, R.First, Is_Full => True);
+               elsif not Is_In (Predefined_Set, First) and then not Is_Absent (N) and then not Is_Absent (First) then
+                  Report
+                    (U,
+                     R.Last - 1,
+                     No_Unit,
+                     "no package """ & Full & """ in this project or its crates",
+                     Unit_Name => Full,
+                     From => R.First);
+               end if;
+            end;
+            for K in R.First .. R.Last - 1 loop
+               Skip (K);
+            end loop;
+         end loop;
+      end Read_Withs;
+
+      procedure Read_Declarations is
+         I : Item;
+      begin
+         for S in 0 .. U.D.Symbols.Count - 1 loop
+            Set (U.D.Symbols.Data (S).Tok, (U, S));
+         end loop;
+         for E in 0 .. U.D.Ends.Count - 1 loop
+            Set (U.D.Ends.Data (E).Tokens.First, (U, U.D.Ends.Data (E).Of_What));
+         end loop;
+         if U.D.Main_Item /= None then  --  package A.B is ... end A.B;
+            I := U.Tree.Items.Data (U.D.Main_Item);
+            if Is_Set (I.Name) then
+               Set_Units (U.Name, I.Name.First, Is_Full => False);
+               if I.Kind /= Type_Decl
+                    and then I.Last_Part /= 0
+                    and then Is_Set (U.Tree.Parts.Data (I.Last_Part).End_Name)
+               then
+                  Set_Units (U.Name, U.Tree.Parts.Data (I.Last_Part).End_Name.First, Is_Full => False);
+               end if;
+            end if;
+         end if;
+      end Read_Declarations;
+
+      type Frame is record  --  an open parenthesis
+         Callee   : Ref;
+         Of_Type  : Ref;
+         Argument : Natural := 0;
+      end record;
+      package Frame_Lists is new Growing (Frame);
+      Frames   : Frame_Lists.List;
+      Bottom   : Natural := 0;  --  frames below are those of an outer walk
+      Pending  : Ref;  --  what the next open parenthesis belongs to
+      Expected : Ref;  --  type expected by an aggregate that starts here
+
+      function Argument_Type (F : Frame; K : Integer) return Ref is
+      begin
+         if F.Callee /= Nothing then
+            return
+              (if Is_Opaque (F.Callee)
+                    or else Sym (F.Callee).Is_Instance
+                    or else Is_Kind (F.Callee, Package_Symbol)
+                    or else V (U, K + 1) = Arrow
+                    or else F.Argument >= Sym (F.Callee).Parameters
+               then Nothing
+               else Type_Of (W, Parameter_Of (F.Callee, F.Argument)));
+         end if;
+         return (if F.Argument = 0 and then V (U, K) = Open_Paren then F.Of_Type else Nothing);
+      end Argument_Type;
+
+      function Is_In_When (K : Integer) return Boolean is
+      begin
+         for I in reverse 1 .. K - 1 loop
+            case V (U, I) is
+               when K_When =>
+                  return True;
+               when Open_Paren | Semicolon | Comma =>
+                  return False;
+               when others =>
+                  null;
+            end case;
+         end loop;
+         return False;
+      end Is_In_When;
+
+      --  What the names in `(Name => ...)` can be: formals of a generic, parameters or
+      --  components
+      type Choice_Set is record
+         U             : Unit_Access;  --  null: it is not known
+         Scope         : Integer := None;  --  its symbols, or
+         Of_Subprogram : Ref;  --  the parameters of this one
+      end record;
+
+      function Names_In (F : Frame) return Choice_Set is
+         R : Ref;
+      begin
+         if F.Callee = Nothing then
+            R := Base_Type (W, F.Of_Type);
+            return
+              (if R = Nothing or else Members_Of (R) = None then (others => <>) else (R.U, Members_Of (R), Nothing));
+         elsif Is_Opaque (F.Callee) then
+            return (others => <>);
+         end if;
+         R := Follow (W, F.Callee);
+         if Is_Symbol (R)
+              and then Sym (R).Formals /= None
+              and then (Sym (F.Callee).Is_Instance or else Sym (F.Callee).Is_Generic)
+         then
+            return (R.U, Sym (R).Formals, Nothing);
+         end if;
+         return (if Sym (F.Callee).Has_Profile then (F.Callee.U, None, F.Callee) else (others => <>));
+      end Names_In;
+
+      function Find (C : Choice_Set; N : Name) return Ref is
+         S : Integer;
+      begin
+         if C.U = null then
+            return Nothing;
+         elsif C.Scope = None then
+            return Parameter_Named (C.Of_Subprogram, N);
+         end if;
+         S := First_Of (C.U, C.Scope, N);
+         return (if S = None then Nothing else (C.U, S));
+      end Find;
+
+      function Listed (C : Choice_Set) return Segment is
+         Start : constant Natural := Found.Count;
+         R     : Ref;
+      begin
+         if C.U /= null then
+            if C.Scope = None then
+               for I in 0 .. Sym (C.Of_Subprogram).Parameters - 1 loop
+                  Ref_Lists.Append (Found, Parameter_Of (C.Of_Subprogram, I));
+               end loop;
+            else
+               R := (C.U, First_In (C.U, C.Scope));
+               while R.S /= None loop
+                  Ref_Lists.Append (Found, R);
+                  Next (R);
+               end loop;
+            end if;
+         end if;
+         return (Start, Found.Count);
+      end Listed;
+
+      --  The first name is not declared: perhaps it is that of a unit.
+      procedure Report_Undefined (K, Last : Integer) is
+         N     : constant Name := Value (U, K);
+         Lib   : Unit_Access;  --  the first one of this name or below it
+         Best  : Unit_Access;
+         Full  : Name := Nameless;
+         Start : Natural;
+      begin
+         for I in 0 .. W.Specs.Count - 1 loop
+            if W.Specs.Data (I).Name = N or else Is_Below (W.Specs.Data (I).Name, N) then
+               Lib := W.Specs.Data (I);
+               exit;
+            end if;
+         end loop;
+         if Lib /= null and then V (U, K + 1) = Dot then
+            for I in K .. Last loop
+               exit when Kind (U, I) /= Identifier and then V (U, I) /= Dot;
+               if V (U, I) /= Dot then
+                  Full := (if Full = Nameless then Value (U, I) else Child (Full, Value (U, I)));
+                  Best := (if Spec (W, Full) = null then Best else Spec (W, Full));
+               end if;
+            end loop;
+            Report
+              (U,
+               K,
+               Missing_With,
+               """" & (if Best = null then Image (U, K) else Full_Name (Best)) & """ needs a with clause",
+               Unit_Name => Full_Name (if Best = null then Lib else Best));
+         elsif Is_In (Predefined_Set, N) then
+            Report
+              (U,
+               K,
+               Missing_With,
+               """" & Image (U, K) & """ needs a with clause",
+               Unit_Name => Joined (U.Tree.Source, K, Integer'Min (K + 3, Count)));
+         else
+            Start := Found.Count;
+            Find_Visible (W, U, K);
+            Report (U, K, Undefined, """" & Image (U, K) & """ is undefined", Near => (Start, Found.Count));
+         end if;
+      end Report_Undefined;
+
+      procedure Report_Member (P : Part) is
+         Start : constant Natural := Found.Count;
+      begin
+         if Kind (U, P.Tok) = Text then
+            Know (P.Tok);  --  Data."+": operators of a type are not declared anywhere
+            return;
+         end if;
+         Find_Members (W, P.From);
+         Report
+           (U,
+            P.Tok,
+            No_Member,
+            """" & Image (U, P.Tok) & """ is not declared in """ & Image (P.From.U, Sym (P.From).Tok) & """",
+            Owner => P.From,
+            Near => (Start, Found.Count));
+      end Report_Member;
+
+      procedure Check_Arguments (K : Integer; Callee : Ref) is
+         Last  : constant Integer := Name_At (W, U, K).Tok;
+         First : constant Natural := Arguments.Count;
+         A     : Argument;
+         P     : Ref;
+      begin
+         if not Is_Kind (Callee, Subprogram_Symbol)
+              or else not Sym (Callee).Has_Profile
+              or else V (U, Last + 1) /= Open_Paren
+         then
+            return;
+         end if;
+         Append_Arguments (U, Last + 1);
+         for I in First .. Arguments.Count - 1 loop
+            A := Arguments.Data (I);
+            P := (if A.Name = Nameless then Parameter_Of (Callee, I - First) else Parameter_Named (Callee, A.Name));
+            if P /= Nothing then
+               Check_Literal (W, U, P, Value_At (A), A.B);
+            end if;
+         end loop;
+         Arguments.Count := First;
+      end Check_Arguments;
+
+      procedure Walk (From, To : Integer);
+
+      --  The name that starts at token K; K becomes the last token that is done
+      procedure Read_Name_At (K : in out Integer) is
+         First_Part    : constant Natural := Parts.Count;
+         First_Skipped : constant Natural := Skipped.Count;
+         R             : Name_End;
+         P             : Part;
+         Bad           : Natural;
+         Last          : Ref;
+      begin
+         Read_Parts (W, U, K, Scope_At (U, K), False, R);
+         Bad := Parts.Count;
+         for I in First_Part .. Parts.Count - 1 loop
+            P := Parts.Data (I);
+            if Is_Symbol (P.Sym) then
+               Set (P.Tok, P.Sym);
+            elsif Is_Opaque (P.Sym)
+                    and then (P.Tok = K or else Is_Kind (P.From, Package_Symbol) or else Is_Opaque (P.From))
+            then
+               Know (P.Tok);
+            end if;
+            if Bad = Parts.Count and then not Is_Declared (P.Means) then
+               Bad := I;
+            end if;
+         end loop;
+         if Is_Opaque (Parts.Data (First_Part).Sym) then
+            for I in K .. R.Tok loop
+               Know (I);
+            end loop;
+         end if;
+         if Bad < Parts.Count and then not Mark.Data (Parts.Data (Bad).Tok).Is_Silent then
+            if Parts.Data (Bad).Tok = K then
+               Report_Undefined (K, R.Tok);
+            else
+               Report_Member (Parts.Data (Bad));
+            end if;
+         else
+            --  `with Machine.UART` does not make Machine.UART.Generic_Port visible.
+            for I in First_Part + 1 .. Parts.Count - 1 loop
+               P := Parts.Data (I);
+               if Is_Main (P.Sym)
+                    and then P.Sym.U.Has_Origin
+                    and then not Mark.Data (P.Tok).Is_Silent
+                    and then not Is_Withed (W, U, P.Sym.U.Name)
+                    and then P.Sym.U.Name /= U.Name
+               then
+                  Report
+                    (U,
+                     P.Tok,
+                     Missing_With,
+                     """" & Full_Name (P.Sym.U) & """ needs a with clause",
+                     Unit_Name => Full_Name (P.Sym.U));
+                  exit;
+               end if;
+            end loop;
+         end if;
+         --  Table (I).Field: the index is an expression of its own.
+         for I in First_Skipped .. Skipped.Count - 1 loop
+            declare
+               S            : constant Skipped_Range := Skipped.Data (I);
+               Was_Expected : constant Ref := Expected;
+               Was_Bottom   : constant Natural := Bottom;
+               Was_Top      : constant Natural := Frames.Count;
+            begin
+               Bottom := Was_Top;
+               Pending := (if Is_Kind (S.Of_What, Subprogram_Symbol) then S.Of_What else Opaque);
+               Expected := Nothing;
+               Walk (S.Open, S.Close + 1);
+               Frames.Count := Was_Top;
+               Bottom := Was_Bottom;
+               Pending := Nothing;
+               Expected := Was_Expected;
+            end;
+         end loop;
+         Parts.Count := First_Part;
+         Skipped.Count := First_Skipped;
+
+         Last := R.Last;
+         while V (U, R.Tok + 1) = Tick and then Kind (U, R.Tok + 2) = Identifier loop
+            R.Tok := R.Tok + 2;
+            Last := Nothing;
+         end loop;
+         if V (U, R.Tok + 1) = Tick and then V (U, R.Tok + 2) = Open_Paren then
+            Expected := (if Is_Kind (Last, Type_Symbol) then Last else Nothing);
+            K := R.Tok + 1;
+            return;
+         end if;
+         if V (U, R.Tok + 1) = Open_Paren then
+            Pending :=
+              (if Is_Symbol (Last)
+                    and then (Sym (Last).Kind in Subprogram_Symbol | Package_Symbol or else Sym (Last).Is_Generic)
+               then Last
+               else Opaque);
+         end if;
+         if V (U, R.Tok + 1) = Assign then
+            Expected := (if Is_Kind (Last, Type_Symbol) then Last else Type_Of (W, Last));
+         end if;
+         if Last /= Nothing then
+            Check_Arguments (K, Last);
+         end if;
+         K := R.Tok;
+      end Read_Name_At;
+
+      --  `(Name => ...` and `| Name`: a parameter, a formal or a component
+      procedure Read_Choice (F : Frame; K : Integer) is
+         C : constant Choice_Set := Names_In (F);
+         P : constant Ref := Find (C, Value (U, K));
+         M : Meanings;
+         L : Segment;
+      begin
+         if P /= Nothing then
+            Set (K, P);
+            Expected := (if Is_Set (Sym (P).Subtype_Mark) then Type_Of (W, P) else Nothing);
+            return;
+         end if;
+         if F.Callee /= Nothing then
+            L := Listed (C);
+            if L.First < L.Last and then not Mark.Data (K).Is_Silent and then not Is_Opaque (F.Callee) then
+               Report
+                 (U,
+                  K,
+                  No_Param,
+                  """" & Image (F.Callee.U, Sym (F.Callee).Tok) & """ has no parameter """ & Image (U, K) & """",
+                  Near => L);
+            else
+               Know (K);  --  belongs to the callee; unknown callee, unknown name
+            end if;
+            return;
+         end if;
+         M := Look_Up (W, Value (U, K), Scope_At (U, K), U, U);
+         if Is_Symbol (M.First)
+              and then (Sym (M.First).Kind in Literal | Type_Symbol
+                          or else (Is_Kind (M.First, Object) and then Sym (M.First).Is_Constant))
+         then
+            Set (K, M.First);
+         end if;
+      end Read_Choice;
+
+      procedure Open_Frame (K : Integer) is
+         S : Integer;
+      begin
+         if Pending = Nothing and then V (U, K - 1) in K_Return | K_Is then
+            S := Scope_At (U, K);
+            while S /= None and then not Is_Kind (Owner_Of ((U, S)), Subprogram_Symbol) loop
+               S := U.D.Scopes.Data (S).Parent;
+            end loop;
+            if S /= None and then Is_Set (Sym (Owner_Of ((U, S))).Subtype_Mark) then
+               Expected := Type_Of (W, Owner_Of ((U, S)));
+            end if;
+         end if;
+         Frame_Lists.Append (Frames, (Pending, (if Pending = Nothing then Expected else Nothing), 0));
+         Pending := Nothing;
+         Expected := Argument_Type (Frames.Data (Frames.Count - 1), K + 1);
+      end Open_Frame;
+
+      procedure Walk (From, To : Integer) is
+         K        : Integer := From;
+         Top      : Integer;
+         Is_Delta : Boolean;
+         T        : Ref;
+      begin
+         while K < To loop
+            Top := Frames.Count - 1;
+            case V (U, K) is
+               when Open_Paren =>
+                  Open_Frame (K);
+               when Close_Paren =>
+                  if Frames.Count > Bottom then
+                     Frames.Count := Top;
+                  end if;
+                  Expected := Nothing;
+               when Semicolon =>
+                  Frames.Count := Bottom;
+                  Pending := Nothing;
+                  Expected := Nothing;
+               when others =>
+                  if V (U, K) = Comma and then Frames.Count > Bottom then
+                     Frames.Data (Top).Argument := Frames.Data (Top).Argument + 1;
+                     Expected := Argument_Type (Frames.Data (Top), K + 1);
+                  elsif Kind (U, K) /= Identifier then
+                     null;
+                  elsif Refs.Data (K) /= Nothing then
+                     if Is_Set (Sym (Refs.Data (K)).Subtype_Mark) and then V (U, K + 1) = Colon then
+                        Expected := Type_Of (W, Refs.Data (K));
+                     end if;
+                  elsif Mark.Data (K).Is_Skipped or else V (U, K - 1) = Dot then
+                     null;  --  a selected name is handled with its prefix
+                  else
+                     Is_Delta := V (U, K - 1) = K_Delta and then V (U, K - 2) = K_With;
+                             --  (X with delta Component => ...)
+                     if Frames.Count > Bottom and then Is_Delta and then Frames.Data (Top).Callee = Nothing then
+                        T := (if K >= 3 then Type_Of (W, Refs.Data (K - 3)) else Nothing);
+                        if T /= Nothing then
+                           Frames.Data (Top).Of_Type := T;
+                        end if;
+                     end if;
+                     if Frames.Count > Bottom
+                          and then (Is_Delta or else V (U, K - 1) in Open_Paren | Comma | Bar)
+                          and then V (U, K + 1) in Arrow | Bar
+                          and then not (V (U, K - 1) = Bar and then Is_In_When (K))
+                     then
+                        Read_Choice (Frames.Data (Top), K);
+                     else
+                        Read_Name_At (K);
+                     end if;
+                  end if;
+            end case;
+            K := K + 1;
+         end loop;
+      end Walk;
+
+   begin
+      Mark_Lists.Reserve (Mark, Count);
+      Ref_Lists.Reserve (Refs, Count);
+      Number_Lists.Reserve (Known, Count);
+      for K in 0 .. Count - 1 loop
+         Mark_Lists.Append (Mark, (others => <>));
+         Ref_Lists.Append (Refs, Nothing);
+         Number_Lists.Append (Known, 0);
+      end loop;
+      Mark_Tokens;
+      Read_Withs;
+      Read_Declarations;
+      Walk (0, Count);
+      for S in 0 .. U.D.Symbols.Count - 1 loop
+         if Is_Set (U.D.Symbols.Data (S).Init) and then Is_Set (U.D.Symbols.Data (S).Subtype_Mark) then
+            Check_Literal (W, U, (U, S), U.D.Symbols.Data (S).Init.First, U.D.Symbols.Data (S).Init.Last);
+         end if;
+      end loop;
+      for K in 0 .. Count - 1 loop
+         if Mark.Data (K).Is_Silent or else Mark.Data (K).Is_Skipped then
+            Know (K);
+         end if;
+      end loop;
+      Mark_Lists.Free (Mark);
+      Frame_Lists.Free (Frames);
+   end Resolve;
+
+   procedure Reset is
+   begin
+      Ref_Lists.Clear (Found);
+      Part_Lists.Clear (Parts);
+      Skipped_Lists.Clear (Skipped);
+      Token_Lists.Clear (Unsure);
+      Problem_Lists.Clear (Problems);
+      Ref_Lists.Clear (Refs);
+      Number_Lists.Clear (Order);
+      Number_Lists.Clear (Known);
+      Scope_Lists.Clear (Chains);
+      Ref_Lists.Clear (Packages);
+      Ref_Lists.Clear (Choices);
+      Argument_Lists.Clear (Arguments);
+   end Reset;
+
+   procedure Drop_Marks (W : in out World) is
+   begin
+      for I in 0 .. W.Units.Count - 1 loop
+         for K in 0 .. Size (W.Units.Data (I)) - 1 loop
+            W.Units.Data (I).Flag.Data (K).Is_Busy := False;
+            W.Units.Data (I).Flag.Data (K).Is_Deep := False;
+         end loop;
+         for S in 0 .. W.Units.Data (I).D.Symbols.Count - 1 loop
+            W.Units.Data (I).D.Symbols.Data (S).Is_Followed := False;
+         end loop;
+      end loop;
+   end Drop_Marks;
+
+   procedure Add_Words (M : in out Maps.Map; List : String; Value : Integer := 1) is
+      Start : Positive := List'First;
+   begin
+      for I in List'First .. List'Last + 1 loop
+         if I > List'Last or else List (I) = ' ' then
+            Maps.Set (M, Maps.Key (Name_Of (List (Start .. I - 1))), Value);
+            Start := I + 1;
+         end if;
+      end loop;
+   end Add_Words;
+
+begin
+   Add_Words (Standard_Set, Standard_Names);
+   Add_Words (Predefined_Set, Predefined_Names);
+   Add_Words (Type_Classes, "boolean", Classes'Pos (Truth));
+   Add_Words (Type_Classes, "integer natural positive long_integer short_integer", Classes'Pos (Whole));
+   Add_Words (Type_Classes, "float long_float duration", Classes'Pos (Real));
+   Add_Words (Type_Classes, "string", Classes'Pos (Letters));
+   Add_Words (Type_Classes, "character", Classes'Pos (Letter));
+end Worlds;

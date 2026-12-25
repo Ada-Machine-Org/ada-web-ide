@@ -1,6 +1,7 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Handling;
-with Unicode_Tables; use Unicode_Tables;
+with Unicode_Tables;
+use Unicode_Tables;
 
 package body Unicode_Text is
 
@@ -13,18 +14,23 @@ package body Unicode_Text is
       return N;
    end Units;
 
-   function Is_Wide_Space (S : String) return Boolean is        --  one character beyond ASCII
+   function Is_Wide_Space (S : String) return Boolean is  --  one character beyond ASCII
      (case S (S'First) is
-         when Character'Val (16#C2#) => S'Length = 2 and then S (S'Last) = Character'Val (16#A0#),
-         when Character'Val (16#E1#) => S'Length = 3 and then S (S'First + 1) = Character'Val (16#9A#) and then S (S'Last) = Character'Val (16#80#),
-         when Character'Val (16#E2#) => S'Length = 3 and then
-           (case S (S'First + 1) is
-               when Character'Val (16#80#) => Character'Pos (S (S'Last)) in 16#80# .. 16#8A# | 16#A8# | 16#A9# | 16#AF#,
-               when Character'Val (16#81#) => S (S'Last) = Character'Val (16#9F#),
-               when others => False),
-         when Character'Val (16#E3#) => S'Length = 3 and then S (S'First + 1) = Character'Val (16#80#) and then S (S'Last) = Character'Val (16#80#),
-         when Character'Val (16#EF#) => S'Length = 3 and then S (S'First + 1) = Character'Val (16#BB#) and then S (S'Last) = Character'Val (16#BF#),
-         when others => False);
+        when Character'Val (16#C2#) => S'Length = 2 and then S (S'Last) = Character'Val (16#A0#),
+        when Character'Val (16#E1#) =>
+          S'Length = 3 and then S (S'First + 1) = Character'Val (16#9A#) and then S (S'Last) = Character'Val (16#80#),
+        when Character'Val (16#E2#) =>
+          S'Length = 3
+            and then (case S (S'First + 1) is
+                        when Character'Val (16#80#) =>
+                          Character'Pos (S (S'Last)) in 16#80# .. 16#8A# | 16#A8# | 16#A9# | 16#AF#,
+                        when Character'Val (16#81#) => S (S'Last) = Character'Val (16#9F#),
+                        when others => False),
+        when Character'Val (16#E3#) =>
+          S'Length = 3 and then S (S'First + 1) = Character'Val (16#80#) and then S (S'Last) = Character'Val (16#80#),
+        when Character'Val (16#EF#) =>
+          S'Length = 3 and then S (S'First + 1) = Character'Val (16#BB#) and then S (S'Last) = Character'Val (16#BF#),
+        when others => False);
 
    function Space_At (S : String; I : Integer) return Natural is
    begin
@@ -72,7 +78,14 @@ package body Unicode_Text is
                R (N) := R (N) * 64 + B - 16#80#;
             else
                N := N + 1;
-               R (N) := (if B < 16#80# then B elsif B < 16#E0# then B - 16#C0# elsif B < 16#F0# then B - 16#E0# else B - 16#F0#);
+               R (N) :=
+                 (if B < 16#80#
+                  then B
+                  elsif B < 16#E0#
+                  then B - 16#C0#
+                  elsif B < 16#F0#
+                  then B - 16#E0#
+                  else B - 16#F0#);
             end if;
          end;
       end loop;
@@ -80,12 +93,18 @@ package body Unicode_Text is
    end Decode;
 
    function Encode (C : Natural) return String is
-     (if C < 16#80# then [Character'Val (C)]
-      elsif C < 16#800# then [Character'Val (16#C0# + C / 64), Character'Val (16#80# + C mod 64)]
-      elsif C < 16#1_0000# then
-        [Character'Val (16#E0# + C / 4096), Character'Val (16#80# + C / 64 mod 64), Character'Val (16#80# + C mod 64)]
-      else [Character'Val (16#F0# + C / 2 ** 18), Character'Val (16#80# + C / 4096 mod 64),
-            Character'Val (16#80# + C / 64 mod 64), Character'Val (16#80# + C mod 64)]);
+     (if C < 16#80#
+      then [Character'Val (C)]
+      elsif C < 16#800#
+      then [Character'Val (16#C0# + C / 64), Character'Val (16#80# + C mod 64)]
+      elsif C < 16#1_0000#
+      then [Character'Val (16#E0# + C / 4096),
+            Character'Val (16#80# + C / 64 mod 64),
+            Character'Val (16#80# + C mod 64)]
+      else [Character'Val (16#F0# + C / 2**18),
+            Character'Val (16#80# + C / 4096 mod 64),
+            Character'Val (16#80# + C / 64 mod 64),
+            Character'Val (16#80# + C mod 64)]);
 
    function Contains (L : Range_List; C : Natural) return Boolean is
       A : Integer := L'First;
@@ -163,11 +182,16 @@ package body Unicode_Text is
    begin
       for I in P'Range loop
          case P (I) is
-            when 16#41# .. 16#5A# => Put ([Character'Val (P (I) + 32)]);
-            when 0 .. 16#40# | 16#5B# .. 16#7F# => Put ([Character'Val (P (I))]);
-            when 16#130# => Put ("i" & Encode (16#307#));
-            when 16#3A3# => Put (Encode (if Ends_Word (I) then 16#3C2# else 16#3C3#));
-            when others => Put (Encode (Lower_Of (P (I))));
+            when 16#41# .. 16#5A# =>
+               Put ([Character'Val (P (I) + 32)]);
+            when 0 .. 16#40# | 16#5B# .. 16#7F# =>
+               Put ([Character'Val (P (I))]);
+            when 16#130# =>
+               Put ("i" & Encode (16#307#));
+            when 16#3A3# =>
+               Put (Encode (if Ends_Word (I) then 16#3C2# else 16#3C3#));
+            when others =>
+               Put (Encode (Lower_Of (P (I))));
          end case;
       end loop;
       return R (1 .. N);

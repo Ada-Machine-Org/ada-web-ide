@@ -1,33 +1,50 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
-with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
-with Tokens;                use Tokens;
+with Ada.Strings.Unbounded;
+use Ada.Strings.Unbounded;
+with Tokens;
+use Tokens;
 with Unicode_Text;
 
 package body Syntax is
 
    Syntax_Error : exception;
 
-   No_Words   : constant Word_Set := [others => False];
-   At_End     : constant Word_Set := [K_End => True, others => False];
+   No_Words       : constant Word_Set := [others => False];
+   At_End         : constant Word_Set := [K_End => True, others => False];
    Begin_Or_End   : constant Word_Set := [K_Begin | K_End => True, others => False];
    Private_Or_End : constant Word_Set := [K_Private | K_End => True, others => False];
-   Barrier    : constant Word_Set :=
-     [K_Begin | K_Loop | K_Elsif | K_Declare | K_Exit | K_Procedure | K_Function | K_Package | K_Pragma | K_End | K_Case |
-      K_While | K_Generic | K_Type | K_Subtype => True, others => False];
-   Statement_End : constant Word_Set := [K_End | K_Exception | K_Else | K_Elsif | K_When | K_Or | K_Then => True, others => False];
+   Barrier        : constant Word_Set :=
+     [K_Begin
+      | K_Loop
+      | K_Elsif
+      | K_Declare
+      | K_Exit
+      | K_Procedure
+      | K_Function
+      | K_Package
+      | K_Pragma
+      | K_End
+      | K_Case
+      | K_While
+      | K_Generic
+      | K_Type
+      | K_Subtype => True,
+      others => False];
+   Statement_End  : constant Word_Set :=
+     [K_End | K_Exception | K_Else | K_Elsif | K_When | K_Or | K_Then => True, others => False];
 
    function Only (W : Words) return Word_Set is ([for X in Words => X = W]);
 
    procedure Parse (T : in out Tree) is
       S     : Source renames T.Source;
-      P     : Integer := 0;                        --  the token to read next
+      P     : Integer := 0;  --  the token to read next
       Depth : Natural := 0;
 
-      Failed_At      : Integer := 0;               --  of the latest Syntax_Error
+      Failed_At      : Integer := 0;  --  of the latest Syntax_Error
       Failed_Because : Unbounded_String;
       Failed_Missing : Boolean := False;
 
-      type Chain is record                         --  a list that is being built
+      type Chain is record  --  a list that is being built
          First, Last : Natural := 0;
       end record;
 
@@ -50,7 +67,7 @@ package body Syntax is
       end Fail;
 
       ----------------------------
-      -- Building items, parts  --
+      --  Building items, parts --
       ----------------------------
 
       function New_Item (Kind : Item_Kinds; A : Integer; B : Integer := 0) return Positive is
@@ -81,7 +98,7 @@ package body Syntax is
          Add_Part (I, (Is_List => True, First => First, Indent => Indent, Role => Role, others => <>));
       end Add_List;
 
-      procedure Put_First (I : Positive; Value : Part) is      --  a part ahead of the others
+      procedure Put_First (I : Positive; Value : Part) is  --  a part ahead of the others
          Id : constant Natural := T.Parts.Count;
       begin
          Part_Lists.Append (T.Parts, Value);
@@ -100,27 +117,31 @@ package body Syntax is
       end Link;
 
       ---------------
-      -- Searching --
+      --  Searching --
       ---------------
 
-      --  Index of the first token outside parentheses, from K on, that is one of Plain or a keyword of Kw not after Not_After.
-      function Scan
-        (K : Integer; Plain, Kw : Word_Set; What : String; Not_After : Words := No_Word) return Integer
-      is
+      --  Index of the first token outside parentheses, from K on, that is one of Plain
+      --  or a keyword of Kw not after Not_After.
+      function Scan (K : Integer; Plain, Kw : Word_Set; What : String; Not_After : Words := No_Word) return Integer is
          D : Integer := 0;
       begin
          for I in K .. Size - 1 loop
             declare
                X : Token renames S.List.Data (I);
             begin
-               if D = 0 and then
-                 (Plain (X.Word) or else (Kw (X.Word) and then X.Kind = Keyword and then (Not_After = No_Word or else V (I - 1) /= Not_After)))
+               if D = 0
+                    and then (Plain (X.Word)
+                                or else (Kw (X.Word)
+                                           and then X.Kind = Keyword
+                                           and then (Not_After = No_Word or else V (I - 1) /= Not_After)))
                then
                   return I;
                end if;
                case X.Word is
-                  when No_Word => null;
-                  when Open_Paren | Open_Bracket => D := D + 1;
+                  when No_Word =>
+                     null;
+                  when Open_Paren | Open_Bracket =>
+                     D := D + 1;
                   when Close_Paren | Close_Bracket =>
                      D := D - 1;
                      if D < 0 then
@@ -131,9 +152,11 @@ package body Syntax is
                         Fail ("missing " & What, I);
                      end if;
                   when others =>
-                     if X.Kind = Keyword and then I > K and then Barrier (X.Word) and then
-                       not (D > 0 and then X.Word in K_Case | K_Declare | K_Begin | K_Elsif) and then
-                       V (I - 1) not in K_Access | K_Protected | K_Use | K_All
+                     if X.Kind = Keyword
+                          and then I > K
+                          and then Barrier (X.Word)
+                          and then not (D > 0 and then X.Word in K_Case | K_Declare | K_Begin | K_Elsif)
+                          and then V (I - 1) not in K_Access | K_Protected | K_Use | K_All
                      then
                         Fail ((if D > 0 then "missing "")""" else "missing " & What), I - 1);
                      end if;
@@ -165,9 +188,13 @@ package body Syntax is
          End_Name : Token_Range;
       begin
          if not Here (K_End) then
-            Fail ((if P >= Size then "missing ""end" & (if Word /= No_Word then " " & Image (Word) elsif Name /= "" then " " & Name else "") & ";"""
-                   else "unexpected """ & Img (P) & """"),
-                  Integer'Min (P, Size - 1));
+            Fail
+              ((if P >= Size
+                then "missing ""end"
+                     & (if Word /= No_Word then " " & Image (Word) elsif Name /= "" then " " & Name else "")
+                     & ";"""
+                else "unexpected """ & Img (P) & """"),
+               Integer'Min (P, Size - 1));
          end if;
          P := P + 1;
          if Word /= No_Word then
@@ -216,10 +243,19 @@ package body Syntax is
                      X : Token renames S.List.Data (if Failed_At in 0 .. Size - 1 then Failed_At else Size - 1);
                      I : Positive;
                   begin
-                     Report (S, X.At_Unit, X.At_Unit + X.Length, To_String (Failed_Because), After => Failed_Missing, By_Parser => True);
-                     --  Resynchronise after the next semicolon that follows the failure.
+                     Report
+                       (S,
+                        X.At_Unit,
+                        X.At_Unit + X.Length,
+                        To_String (Failed_Because),
+                        After => Failed_Missing,
+                        By_Parser => True);
+                     --  Resynchronise after the next semicolon that follows the
+                     --  failure.
                      P := Integer'Max (Failed_At, At_Token);
-                     while P < Size and then V (P) /= Semicolon and then not (P > At_Token and then K_Of (P) = Keyword and then Stops (V (P)))
+                     while P < Size
+                             and then V (P) /= Semicolon
+                             and then not (P > At_Token and then K_Of (P) = Keyword and then Stops (V (P)))
                      loop
                         P := P + 1;
                      end loop;
@@ -238,13 +274,13 @@ package body Syntax is
          return List.First;
       end Read_Items;
 
-      procedure Keyword_Line (I : Positive) is     --  a keyword on a line of its own, such as begin or else
+      procedure Keyword_Line (I : Positive) is  --  a keyword on a line of its own, such as begin or else
       begin
          Add_Line (I, P, P + 1);
          P := P + 1;
       end Keyword_Line;
 
-      procedure Arms (I : Positive; Indent : Natural) is      --  `when ... =>`
+      procedure Arms (I : Positive; Indent : Natural) is  --  `when ... =>`
          A : Integer;
       begin
          if not Here (K_When) and then not Here (K_End) then
@@ -268,7 +304,7 @@ package body Syntax is
          end if;
       end Handled;
 
-      function Qualified (From : Integer) return Integer is      --  A.B.C -> the token behind it
+      function Qualified (From : Integer) return Integer is  --  A.B.C -> the token behind it
          K : Integer := From;
       begin
          if K_Of (K) not in Identifier | Text then
@@ -331,7 +367,9 @@ package body Syntax is
          Name := (P, Qualified (P));
          K := Scan (Name.Last, Semicolons, Is_Or_Renames, """is""");
          if V (K) = K_Renames or else (V (K) = K_Is and then V (K + 1) in K_New | K_Separate) then
-            I := Simple ((if V (K) = K_Renames then Renaming elsif V (K + 1) = K_New then Instance else Stub), A, Semi (K + 1));
+            I :=
+              Simple
+                ((if V (K) = K_Renames then Renaming elsif V (K + 1) = K_New then Instance else Stub), A, Semi (K + 1));
             T.Items.Data (I).Name := Name;
             T.Items.Data (I).What := A;
             return I;
@@ -396,10 +434,14 @@ package body Syntax is
          elsif V (K) = K_Renames then
             I := Simple (Subprogram, A, Semi (K + 1));
             T.Items.Data (I).Is_Renaming := True;
-         elsif V (K + 1) in Open_Paren | K_New | K_Abstract | K_Separate | Box or else
-           (V (K + 1) = K_Null and then V (K + 2) in Semicolon | K_With)
+         elsif V (K + 1) in Open_Paren | K_New | K_Abstract | K_Separate | Box
+                 or else (V (K + 1) = K_Null and then V (K + 2) in Semicolon | K_With)
          then
-            I := Simple ((case V (K + 1) is when K_New => Instance, when K_Separate => Stub, when others => Subprogram), A, Semi (K + 1));
+            I :=
+              Simple
+                ((case V (K + 1) is when K_New => Instance, when K_Separate => Stub, when others => Subprogram),
+                 A,
+                 Semi (K + 1));
             T.Items.Data (I).Is_Complete := V (K + 1) in Open_Paren | K_Null;
          else
             I := Read_Body (A, K, Subprogram_Body, Joined (S, Name.First, Name.Last));
@@ -409,13 +451,13 @@ package body Syntax is
          return I;
       end Read_Subprogram;
 
-      function Read_Concurrent (A : Integer) return Positive is      --  task and protected
-         What    : constant Integer := P;
-         Is_Task : constant Boolean := Here (K_Task);
+      function Read_Concurrent (A : Integer) return Positive is  --  task and protected
+         What             : constant Integer := P;
+         Is_Task          : constant Boolean := Here (K_Task);
          Is_Body, Is_Type : Boolean;
-         Name    : Token_Range;
-         K       : Integer;
-         I       : Positive;
+         Name             : Token_Range;
+         K                : Integer;
+         I                : Positive;
       begin
          P := P + 1;
          Is_Body := Here (K_Body);
@@ -450,7 +492,8 @@ package body Syntax is
          return I;
       end Read_Concurrent;
 
-      --  Statements that contain others. A is where the line starts: at the label, if there is one.
+      --  Statements that contain others. A is where the line starts: at the label, if
+      --  there is one.
       function Read_Compound (A : Integer; Label : Integer := -1) return Positive is
          Opener : constant Integer := P;
          W      : constant Words := V (P);
@@ -459,7 +502,14 @@ package body Syntax is
 
          function Head (From : Integer; Word : Words) return Token_Range is
          begin
-            P := Scan (P, No_Words, Only (Word), """" & Image (Word) & """", Not_After => (if Word = K_Then then K_And else No_Word)) + 1;
+            P :=
+              Scan
+                (P,
+                 No_Words,
+                 Only (Word),
+                 """" & Image (Word) & """",
+                 Not_After => (if Word = K_Then then K_And else No_Word))
+                + 1;
             Add_Line (I, From, P);
             return (From, P);
          end Head;
@@ -467,10 +517,18 @@ package body Syntax is
          H : Token_Range;
          K : Integer;
       begin
-         I := New_Item
-           ((case W is
-                when K_If => If_Stmt, when K_Case => Case_Stmt, when K_Loop => Loop_Stmt, when K_While => While_Stmt, when K_For => For_Stmt,
-                when K_Declare | K_Begin => Block_Stmt, when K_Accept => Accept_Stmt, when others => Select_Stmt), A);
+         I :=
+           New_Item
+             ((case W is
+                 when K_If => If_Stmt,
+                 when K_Case => Case_Stmt,
+                 when K_Loop => Loop_Stmt,
+                 when K_While => While_Stmt,
+                 when K_For => For_Stmt,
+                 when K_Declare | K_Begin => Block_Stmt,
+                 when K_Accept => Accept_Stmt,
+                 when others => Select_Stmt),
+              A);
          case W is
             when K_If =>
                P := P + 1;
@@ -519,7 +577,7 @@ package body Syntax is
                P := K + 1;
                Handled (I, No_Role);
                Closing (I, No_Word, Img (Opener + 1), Opener);
-            when others =>                         --  select
+            when others =>  --  select
                P := P + 1;
                Add_Line (I, A, P);
                loop
@@ -548,18 +606,21 @@ package body Syntax is
          List : Chain;
          I    : Positive;
 
-         function Formal_End return Integer is     --  formals may contain procedure, package, function and type
+         function Formal_End return Integer is  --  formals may contain procedure, package, function and type
             D : Integer := 0;
          begin
             for K in P .. Size - 1 loop
                case V (K) is
-                  when Open_Paren => D := D + 1;
-                  when Close_Paren => D := D - 1;
+                  when Open_Paren =>
+                     D := D + 1;
+                  when Close_Paren =>
+                     D := D - 1;
                   when Semicolon =>
                      if D = 0 then
                         return K;
                      end if;
-                  when others => null;
+                  when others =>
+                     null;
                end case;
             end loop;
             Fail ("missing "";""", Size - 1);
@@ -597,8 +658,10 @@ package body Syntax is
                return Simple (Label, A, Scan (P + 1, Only (Close_Label), No_Words, """>>"""));
             elsif K_Of (P) not in Identifier | Text and then V (P) /= Target_Name then
                Fail ("unexpected """ & Img (P) & """");
-            elsif K_Of (P) = Identifier and then V (P + 1) = Colon and then K_Of (P + 2) = Keyword and then
-              V (P + 2) in K_Loop | K_While | K_For | K_Declare | K_Begin
+            elsif K_Of (P) = Identifier
+                    and then V (P + 1) = Colon
+                    and then K_Of (P + 2) = Keyword
+                    and then V (P + 2) in K_Loop | K_While | K_For | K_Declare | K_Begin
             then
                P := P + 2;
                I := Read_Compound (A, A);
@@ -609,7 +672,8 @@ package body Syntax is
             return Simple (Plain, A, Semi (P));
          end if;
          case V (P) is
-            when K_If | K_Case | K_Loop | K_While | K_Declare | K_Begin | K_Accept | K_Select => return Read_Compound (A);
+            when K_If | K_Case | K_Loop | K_While | K_Declare | K_Begin | K_Accept | K_Select =>
+               return Read_Compound (A);
             when K_For =>
                K := P + 1;
                while K < Size and then V (K) not in K_In | K_Of | K_Use | K_Loop | Semicolon loop
@@ -630,16 +694,21 @@ package body Syntax is
                Closing (I, K_Record, "", A);
                T.Items.Data (I).B := P;
                return I;
-            when K_Generic => return Read_Generic (A);
-            when K_Package => return Read_Package (A);
+            when K_Generic =>
+               return Read_Generic (A);
+            when K_Package =>
+               return Read_Package (A);
             when K_Overriding | K_Not =>
                P := P + (if V (P) = K_Not then 2 else 1);
                return Read_Subprogram (A);
-            when K_Procedure | K_Function => return Read_Subprogram (A);
-            when K_Task | K_Protected => return Read_Concurrent (A);
+            when K_Procedure | K_Function =>
+               return Read_Subprogram (A);
+            when K_Task | K_Protected =>
+               return Read_Concurrent (A);
             when K_Entry =>
                K := Scan (P + 1, Semicolons, Only (K_Is), """;""");
-               return (if V (K) = Semicolon then Simple (Entry_Spec, A, K) else Read_Body (A, K, Entry_Body, Img (A + 1)));
+               return
+                 (if V (K) = Semicolon then Simple (Entry_Spec, A, K) else Read_Body (A, K, Entry_Body, Img (A + 1)));
             when K_Separate =>
                K := Scan (P + 1, No_Words, [Keywords => True, others => False], "unit");
                P := K;
@@ -675,7 +744,7 @@ package body Syntax is
                if V (P + 1) not in K_Package | K_Procedure | K_Function | K_Generic then
                   return Simple (With_Clause, A);
                end if;
-               P := P + 1;                         --  a private child unit
+               P := P + 1;  --  a private child unit
                I := Read_Item;
                declare
                   X : Item renames T.Items.Data (I);
@@ -689,19 +758,32 @@ package body Syntax is
                   end if;
                end;
                return I;
-            when K_Use => return Simple (Use_Clause, A);
-            when K_With | K_Limited => return Simple (With_Clause, A);
-            when K_Subtype => return Simple (Subtype_Decl, A);
-            when K_Pragma => return Simple (Pragma_Item, A);
-            when K_Null => return Simple (Null_Stmt, A, Semi (P));
-            when K_Exit => return Simple (Exit_Stmt, A, Semi (P));
-            when K_Goto => return Simple (Goto_Stmt, A, Semi (P));
-            when K_Raise => return Simple (Raise_Stmt, A, Semi (P));
-            when K_Delay => return Simple (Delay_Stmt, A, Semi (P));
-            when K_Requeue => return Simple (Requeue_Stmt, A, Semi (P));
-            when K_Abort => return Simple (Abort_Stmt, A, Semi (P));
-            when K_Terminate => return Simple (Terminate_Stmt, A, Semi (P));
-            when others => Fail ("unexpected """ & Img (P) & """");
+            when K_Use =>
+               return Simple (Use_Clause, A);
+            when K_With | K_Limited =>
+               return Simple (With_Clause, A);
+            when K_Subtype =>
+               return Simple (Subtype_Decl, A);
+            when K_Pragma =>
+               return Simple (Pragma_Item, A);
+            when K_Null =>
+               return Simple (Null_Stmt, A, Semi (P));
+            when K_Exit =>
+               return Simple (Exit_Stmt, A, Semi (P));
+            when K_Goto =>
+               return Simple (Goto_Stmt, A, Semi (P));
+            when K_Raise =>
+               return Simple (Raise_Stmt, A, Semi (P));
+            when K_Delay =>
+               return Simple (Delay_Stmt, A, Semi (P));
+            when K_Requeue =>
+               return Simple (Requeue_Stmt, A, Semi (P));
+            when K_Abort =>
+               return Simple (Abort_Stmt, A, Semi (P));
+            when K_Terminate =>
+               return Simple (Terminate_Stmt, A, Semi (P));
+            when others =>
+               Fail ("unexpected """ & Img (P) & """");
          end case;
       end Read_One;
 
@@ -717,7 +799,8 @@ package body Syntax is
          return I;
       end Read_Item;
 
-      --  Two operands in a row: what is missing between them is a semicolon, or an operator.
+      --  Two operands in a row: what is missing between them is a semicolon, or an
+      --  operator.
       procedure Find_Neighbours is
          D : Integer := 0;
       begin
@@ -727,28 +810,38 @@ package body Syntax is
                Y : Token renames S.List.Data (K);
             begin
                case X.Word is
-                  when Open_Paren => D := D + 1;
-                  when Close_Paren => D := D - 1;
-                  when Semicolon => D := 0;
-                  when others => null;
+                  when Open_Paren =>
+                     D := D + 1;
+                  when Close_Paren =>
+                     D := D - 1;
+                  when Semicolon =>
+                     D := 0;
+                  when others =>
+                     null;
                end case;
-               if (X.Kind in Identifier | Number | Text | Char or else X.Word = Close_Paren or else
-                     (X.Word = K_Null and then X.Kind = Keyword and then V (K - 2) /= K_Not))
-                 and then
-                   (Y.Kind in Identifier | Number | Text | Char or else
-                      (Y.Kind = Keyword and then Y.Word in K_Null | K_Raise | K_Delay | K_Goto | K_Pragma))
+               if (X.Kind in Identifier | Number | Text | Char
+                     or else X.Word = Close_Paren
+                     or else (X.Word = K_Null and then X.Kind = Keyword and then V (K - 2) /= K_Not))
+                    and then (Y.Kind in Identifier | Number | Text | Char
+                                or else (Y.Kind = Keyword
+                                           and then Y.Word in K_Null | K_Raise | K_Delay | K_Goto | K_Pragma))
                then
-                  Report (S, X.At_Unit, X.At_Unit + X.Length, (if D > 0 then "missing operator or "",""" else "missing "";"""),
-                          After => True, By_Parser => True);
+                  Report
+                    (S,
+                     X.At_Unit,
+                     X.At_Unit + X.Length,
+                     (if D > 0 then "missing operator or "",""" else "missing "";"""),
+                     After => True,
+                     By_Parser => True);
                end if;
             end;
          end loop;
       end Find_Neighbours;
 
-      procedure Sort_Problems is                   --  by place; the order of those at one place stays
+      procedure Sort_Problems is  --  by place; the order of those at one place stays
          L : Problem_Lists.List renames S.Problems;
 
-         procedure Sort (A, B : Integer) is        --  A .. B - 1
+         procedure Sort (A, B : Integer) is  --  A .. B - 1
             M : constant Integer := (A + B) / 2;
          begin
             if B - A < 2 then
@@ -799,11 +892,25 @@ package body Syntax is
          declare
             X : Token renames S.List.Data (S.Unpaired);
          begin
-            Report (S, X.At_Unit, X.At_Unit + X.Length, (case X.Word is when Open_Paren => "missing "")""", when Open_Bracket => "missing ""]""", when others => "unexpected """ & Img (S.Unpaired) & """"),
-                    By_Parser => True);
+            Report
+              (S,
+               X.At_Unit,
+               X.At_Unit + X.Length,
+               (case X.Word is
+                  when Open_Paren => "missing "")""",
+                  when Open_Bracket => "missing ""]""",
+                  when others => "unexpected """ & Img (S.Unpaired) & """"),
+               By_Parser => True);
          end;
       end if;
       Sort_Problems;
    end Parse;
+
+   procedure Free (T : in out Tree) is
+   begin
+      Tokens.Free (T.Source);
+      Item_Lists.Free (T.Items);
+      Part_Lists.Free (T.Parts);
+   end Free;
 
 end Syntax;

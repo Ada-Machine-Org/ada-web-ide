@@ -1,7 +1,8 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Handling;
 with Ada.Unchecked_Deallocation;
-with Unicode_Text; use Unicode_Text;
+with Unicode_Text;
+use Unicode_Text;
 
 package body Tokens is
 
@@ -10,15 +11,16 @@ package body Tokens is
    subtype Digit is Character range '0' .. '9';
    subtype Continuation is Character range Character'Val (16#80#) .. Character'Val (16#BF#);
 
-   --  What JavaScript's \w is, and what an identifier may hold besides: everything from U+00C0 on
+   --  What JavaScript's \w is, and what an identifier may hold besides: everything from
+   --  U+00C0 on
    function Is_Word (C : Character) return Boolean is (C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_') with Inline;
    function Is_Wide (C : Character) return Boolean is (C >= Character'Val (16#C3#)) with Inline;
 
    --------------
-   -- Keywords --
+   --  Keywords --
    --------------
 
-   Max_Word : constant := 12;                                   --  synchronized
+   Max_Word : constant := 12;  --  synchronized
    type Spelling is record
       Text   : String (1 .. Max_Word);
       Length : Natural := 0;
@@ -51,7 +53,8 @@ package body Tokens is
       return No_Word;
    end Word_Of;
 
-   --  ASCII letters in lower case, and the Kelvin sign, whose lower case is an ordinary k
+   --  ASCII letters in lower case, and the Kelvin sign, whose lower case is an ordinary
+   --  k
    function Keyword_Of (S : String) return Words is
       L : String (1 .. Max_Word);
       N : Natural := 0;
@@ -66,16 +69,22 @@ package body Tokens is
          end if;
          N := N + 1;
          case S (I) is
-            when 'A' .. 'Z' => L (N) := Character'Val (Character'Pos (S (I)) + 32);
-            when 'a' .. 'z' => L (N) := S (I);
+            when 'A' .. 'Z' =>
+               L (N) := Character'Val (Character'Pos (S (I)) + 32);
+            when 'a' .. 'z' =>
+               L (N) := S (I);
             when Character'Val (16#E2#) =>
-               if I + 2 <= S'Last and then S (I + 1) = Character'Val (16#84#) and then S (I + 2) = Character'Val (16#AA#) then
+               if I + 2 <= S'Last
+                    and then S (I + 1) = Character'Val (16#84#)
+                    and then S (I + 2) = Character'Val (16#AA#)
+               then
                   L (N) := 'k';
                   I := I + 2;
                else
                   return No_Word;
                end if;
-            when others => return No_Word;
+            when others =>
+               return No_Word;
          end case;
          I := I + 1;
       end loop;
@@ -83,18 +92,21 @@ package body Tokens is
    end Keyword_Of;
 
    --------------
-   -- Comments --
+   --  Comments --
    --------------
 
-   --  After the two dashes: nothing, no blank, at least three blanks, or a line of dashes at the end
+   --  After the two dashes: nothing, no blank, at least three blanks, or a line of
+   --  dashes at the end
    function Is_Verbatim (T : String) return Boolean is
       I : Integer := T'First + 2;
       N : Natural := 0;
 
       function Ends_Line (K : Positive) return Boolean is
-        (T (K) in ASCII.LF | ASCII.CR or else
-         (K + 2 <= T'Last and then T (K) = Character'Val (16#E2#) and then T (K + 1) = Character'Val (16#80#) and then
-            Character'Pos (T (K + 2)) in 16#A8# | 16#A9#));
+        (T (K) in ASCII.LF | ASCII.CR
+           or else (K + 2 <= T'Last
+                      and then T (K) = Character'Val (16#E2#)
+                      and then T (K + 1) = Character'Val (16#80#)
+                      and then Character'Pos (T (K + 2)) in 16#A8# | 16#A9#));
    begin
       if I > T'Last or else T (I) /= ' ' then
          return True;
@@ -104,24 +116,35 @@ package body Tokens is
          I := I + Space_At (T, I);
          N := N + 1;
       end loop;
-      return N = 3 or else
-        (T'Length >= 6 and then T (T'Last - 3 .. T'Last) = "----" and then (for all K in T'First + 2 .. T'Last - 4 => not Ends_Line (K)));
+      return
+        N = 3
+          or else (T'Length >= 6
+                     and then T (T'Last - 3 .. T'Last) = "----"
+                     and then (for all K in T'First + 2 .. T'Last - 4 => not Ends_Line (K)));
    end Is_Verbatim;
 
-   --  The end of a line of code: a semicolon or one of these words, perhaps with a comment behind it
+   --  The end of a line of code: a semicolon or one of these words, perhaps with a
+   --  comment behind it
    function Is_Code (T : String) return Boolean is
 
       function Starts (I : Positive; Word : String) return Boolean is
         (I + Word'Length - 1 <= T'Last and then Ada.Characters.Handling.To_Lower (T (I .. I + Word'Length - 1)) = Word);
 
-      function Head (I : Positive) return Natural is            --  length of what may end the code at I
-        (if T (I) = ';' then 1
-         elsif T (I) not in 'A' .. 'Z' | 'a' .. 'z' or else (I > T'First and then Is_Word (T (I - 1))) then 0
-         elsif Starts (I, "is") then 2
-         elsif Starts (I, "then") or else Starts (I, "loop") or else Starts (I, "else") then 4
-         elsif Starts (I, "begin") then 5
-         elsif Starts (I, "record") then 6
-         elsif Starts (I, "declare") then 7
+      function Head (I : Positive) return Natural is  --  length of what may end the code at I
+        (if T (I) = ';'
+         then 1
+         elsif T (I) not in 'A' .. 'Z' | 'a' .. 'z' or else (I > T'First and then Is_Word (T (I - 1)))
+         then 0
+         elsif Starts (I, "is")
+         then 2
+         elsif Starts (I, "then") or else Starts (I, "loop") or else Starts (I, "else")
+         then 4
+         elsif Starts (I, "begin")
+         then 5
+         elsif Starts (I, "record")
+         then 6
+         elsif Starts (I, "declare")
+         then 7
          else 0);
 
       function Is_End (From : Positive) return Boolean is
@@ -130,17 +153,24 @@ package body Tokens is
          while Space_At (T, I) > 0 loop
             I := I + Space_At (T, I);
          end loop;
-         return I > T'Last or else
-           (I < T'Last and then T (I .. I + 1) = "--" and then
-              (for all K in I .. T'Last => T (K) not in ASCII.LF | ASCII.CR and then
-                 not (K + 2 <= T'Last and then T (K) = Character'Val (16#E2#) and then T (K + 1) = Character'Val (16#80#) and then
-                        Character'Pos (T (K + 2)) in 16#A8# | 16#A9#)));
+         return
+           I > T'Last
+             or else (I < T'Last
+                        and then T (I .. I + 1) = "--"
+                        and then (for all K in I .. T'Last =>
+                                    T (K) not in ASCII.LF | ASCII.CR
+                                      and then not
+                                        (K + 2 <= T'Last
+                                           and then T (K) = Character'Val (16#E2#)
+                                           and then T (K + 1) = Character'Val (16#80#)
+                                           and then Character'Pos (T (K + 2)) in 16#A8# | 16#A9#)));
       end Is_End;
    begin
       return (for some I in T'Range => Head (I) > 0 and then Is_End (I + Head (I)));
    end Is_Code;
 
-   --  Commented-out code ("-- " and a statement) keeps its lines; prose ("--  ") is refilled.
+   --  Commented-out code ("-- " and a statement) keeps its lines; prose ("-- ") is
+   --  refilled.
    procedure Mark_Code (S : in out Source; L : Slice) is
       Data : Comment_Lists.Elements renames S.Comments.Data.all;
 
@@ -157,7 +187,9 @@ package body Tokens is
    begin
       while I < L.Last loop
          J := I;
-         while J < L.Last and then (Starts_Code (J) or else (J > I and then Data (J).Verbatim)) and then (J = I or else not Data (J).Blank)
+         while J < L.Last
+                 and then (Starts_Code (J) or else (J > I and then Data (J).Verbatim))
+                 and then (J = I or else not Data (J).Blank)
          loop
             J := J + 1;
          end loop;
@@ -175,19 +207,20 @@ package body Tokens is
    end Mark_Code;
 
    ----------
-   -- Read --
+   --  Read --
    ----------
 
    procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False) is
    begin
-      Problem_Lists.Append (S.Problems, (From, To, After, By_Parser, Ada.Strings.Unbounded.To_Unbounded_String (Message)));
+      Problem_Lists.Append
+        (S.Problems, (From, To, After, By_Parser, Ada.Strings.Unbounded.To_Unbounded_String (Message)));
    end Report;
 
    procedure Match_Parentheses (S : in out Source) is
       T : Token_Lists.Elements renames S.List.Data.all;
 
       procedure Pair (Open, Close : Words) is
-         Top   : Integer := -1;                                 --  a stack within Match: each opening one names the one around it
+         Top   : Integer := -1;  --  a stack within Match: each opening one names the one around it
          Depth : Natural := 0;
          Up    : Integer;
       begin
@@ -225,7 +258,9 @@ package body Tokens is
                Top := Top + 1;
                Opened (Top) := K;
             elsif T (K).Word in Close_Paren | Close_Bracket then
-               if Top = 0 or else T (Opened (Top)).Word /= (if T (K).Word = Close_Paren then Open_Paren else Open_Bracket) then
+               if Top = 0
+                    or else T (Opened (Top)).Word /= (if T (K).Word = Close_Paren then Open_Paren else Open_Bracket)
+               then
                   S.Unpaired := K;
                   return;
                end if;
@@ -246,17 +281,17 @@ package body Tokens is
    procedure Read (S : in out Source; Text : String) is
       N : constant Natural := Text'Length;
 
-      I : Natural := 0;                                         --  bytes read
-      U : Natural := 0;                                         --  the same in UTF-16 units
+      I : Natural := 0;  --  bytes read
+      U : Natural := 0;  --  the same in UTF-16 units
 
-      Lines           : Natural := 0;                           --  line breaks since the last token or comment
-      Line_Start      : Natural := 0;                           --  in units, as columns are
-      Code_Column     : Natural := 0;                           --  first column of the latest line with code
-      Line_Has_Code   : Boolean := False;
-      Lead            : Slice;                                  --  comments that wait for their token
+      Lines         : Natural := 0;  --  line breaks since the last token or comment
+      Line_Start    : Natural := 0;  --  in units, as columns are
+      Code_Column   : Natural := 0;  --  first column of the latest line with code
+      Line_Has_Code : Boolean := False;
+      Lead          : Slice;  --  comments that wait for their token
 
-      function At_Offset (K : Natural) return Character is
-        (if K < N then Text (Text'First + K) else ASCII.NUL) with Inline;
+      function At_Offset (K : Natural) return Character is (if K < N then Text (Text'First + K) else ASCII.NUL)
+        with Inline;
 
       procedure Push (Kind : Kinds; Word : Words; To, Length : Natural) is
          Column : constant Natural := U - Line_Start;
@@ -267,9 +302,18 @@ package body Tokens is
          end if;
          Token_Lists.Append
            (S.List,
-            (Kind => Kind, Word => Word, From => I, To => To, At_Unit => U, Length => Length, Column => Column,
-             Blank => Lines > 1 or else (not Is_Empty (Lead) and then S.Comments.Data (Lead.First).Blank), Gap_Blank => Lines > 1,
-             Lead => Lead, Trail => (S.Comments.Count, S.Comments.Count), Match => 0));
+            (Kind      => Kind,
+             Word      => Word,
+             From      => I,
+             To        => To,
+             At_Unit   => U,
+             Length    => Length,
+             Column    => Column,
+             Blank     => Lines > 1 or else (not Is_Empty (Lead) and then S.Comments.Data (Lead.First).Blank),
+             Gap_Blank => Lines > 1,
+             Lead      => Lead,
+             Trail     => (S.Comments.Count, S.Comments.Count),
+             Match     => 0));
          Lead := (S.Comments.Count, S.Comments.Count);
          Lines := 0;
          I := To;
@@ -292,13 +336,20 @@ package body Tokens is
          declare
             T        : String renames Text (Text'First + I .. Text'First + To - 1);
             Attached : constant Boolean :=
-              S.List.Count > 0 and then Is_Empty (Lead) and then
-              (Line_Has_Code or else (Lines = 1 and then Column >= Code_Column + 8));
+              S.List.Count > 0
+                and then Is_Empty (Lead)
+                and then (Line_Has_Code or else (Lines = 1 and then Column >= Code_Column + 8));
          begin
             Comment_Lists.Append
               (S.Comments,
-               (From => I, To => To, At_Unit => U, Length => Units (T), Column => Column, Verbatim => Is_Verbatim (T),
-                Blank => Lines > 1, Own => not Line_Has_Code));
+               (From     => I,
+                To       => To,
+                At_Unit  => U,
+                Length   => Units (T),
+                Column   => Column,
+                Verbatim => Is_Verbatim (T),
+                Blank    => Lines > 1,
+                Own      => not Line_Has_Code));
             if Attached then
                S.List.Data (S.List.Count - 1).Trail.Last := S.Comments.Count;
                Lead := (S.Comments.Count, S.Comments.Count);
@@ -332,8 +383,10 @@ package body Tokens is
          declare
             W : constant Words := Keyword_Of (Text (Text'First + I .. Text'First + E - 1));
          begin
-            --  Access'Access, Integer'Range, ... : an attribute name is never a keyword.
-            Push ((if W /= No_Word and then Word_At (S, S.List.Count - 1) /= Tick then Keyword else Identifier), W, E, L);
+            --  Access'Access, Integer'Range, ... : an attribute name is never a
+            --  keyword.
+            Push
+              ((if W /= No_Word and then Word_At (S, S.List.Count - 1) /= Tick then Keyword else Identifier), W, E, L);
          end;
       end Read_Word;
 
@@ -342,9 +395,11 @@ package body Tokens is
          E, F  : Natural := I;
 
          function Is_In (K : Natural; Hex, Low_Line, Point : Boolean) return Boolean is
-           (K < Limit and then
-              (Text (Text'First + K) in Digit or else (Hex and then Text (Text'First + K) in 'a' .. 'f' | 'A' .. 'F') or else
-                 (Low_Line and then Text (Text'First + K) = '_') or else (Point and then Text (Text'First + K) = '.')));
+           (K < Limit
+              and then (Text (Text'First + K) in Digit
+                          or else (Hex and then Text (Text'First + K) in 'a' .. 'f' | 'A' .. 'F')
+                          or else (Low_Line and then Text (Text'First + K) = '_')
+                          or else (Point and then Text (Text'First + K) = '.')));
 
          procedure Digits_From (K : in out Natural; Hex, Low_Line, Point : Boolean) is
          begin
@@ -408,7 +463,7 @@ package body Tokens is
 
       procedure Read_Tick is
          Last : constant Integer := S.List.Count - 1;
-         Size : Natural := 0;                                   --  bytes of the character between two quotes; only one UTF-16 unit counts
+         Size : Natural := 0;  --  bytes of the character between two quotes; only one UTF-16 unit counts
       begin
          if I + 1 < N then
             Size := 1;
@@ -416,8 +471,11 @@ package body Tokens is
                Size := Size + 1;
             end loop;
          end if;
-         if not (Kind_At (S, Last) in Identifier | Tokens.Text | Char or else Word_At (S, Last) in Close_Paren | Close_Bracket | K_All)
-           and then Size in 1 .. 3 and then At_Offset (I + 1 + Size) = '''
+         if not
+              (Kind_At (S, Last) in Identifier | Tokens.Text | Char
+                 or else Word_At (S, Last) in Close_Paren | Close_Bracket | K_All)
+              and then Size in 1 .. 3
+              and then At_Offset (I + 1 + Size) = '''
          then
             Push (Char, No_Word, I + 2 + Size, 3);
          else
@@ -426,24 +484,39 @@ package body Tokens is
       end Read_Tick;
 
       procedure Read_Operator is
-         C : constant Character := At_Offset (I);
-         D : constant Character := At_Offset (I + 1);
-         Two : constant Words :=
+         C    : constant Character := At_Offset (I);
+         D    : constant Character := At_Offset (I + 1);
+         Two  : constant Words :=
            (case C is
-               when '=' => (if D = '>' then Arrow else No_Word),
-               when '.' => (if D = '.' then Dots else No_Word),
-               when '*' => (if D = '*' then Power else No_Word),
-               when ':' => (if D = '=' then Assign else No_Word),
-               when '/' => (if D = '=' then Not_Equal else No_Word),
-               when '>' => (if D = '=' then At_Least elsif D = '>' then Close_Label else No_Word),
-               when '<' => (if D = '=' then At_Most elsif D = '<' then Open_Label elsif D = '>' then Box else No_Word),
-               when others => No_Word);
-         One : constant Words :=
+              when '=' => (if D = '>' then Arrow else No_Word),
+              when '.' => (if D = '.' then Dots else No_Word),
+              when '*' => (if D = '*' then Power else No_Word),
+              when ':' => (if D = '=' then Assign else No_Word),
+              when '/' => (if D = '=' then Not_Equal else No_Word),
+              when '>' => (if D = '=' then At_Least elsif D = '>' then Close_Label else No_Word),
+              when '<' => (if D = '=' then At_Most elsif D = '<' then Open_Label elsif D = '>' then Box else No_Word),
+              when others => No_Word);
+         One  : constant Words :=
            (case C is
-               when '-' => Minus, when '+' => Plus, when '*' => Star, when '/' => Slash, when '&' => Ampersand, when '=' => Equal,
-               when '<' => Less, when '>' => Greater, when '|' => Bar, when ':' => Colon, when ';' => Semicolon, when ',' => Comma,
-               when '.' => Dot, when '(' => Open_Paren, when ')' => Close_Paren, when '[' => Open_Bracket, when ']' => Close_Bracket,
-               when '@' => Target_Name, when others => No_Word);
+              when '-' => Minus,
+              when '+' => Plus,
+              when '*' => Star,
+              when '/' => Slash,
+              when '&' => Ampersand,
+              when '=' => Equal,
+              when '<' => Less,
+              when '>' => Greater,
+              when '|' => Bar,
+              when ':' => Colon,
+              when ';' => Semicolon,
+              when ',' => Comma,
+              when '.' => Dot,
+              when '(' => Open_Paren,
+              when ')' => Close_Paren,
+              when '[' => Open_Bracket,
+              when ']' => Close_Bracket,
+              when '@' => Target_Name,
+              when others => No_Word);
          Size : Positive := 1;
       begin
          if Two /= No_Word then
@@ -461,7 +534,11 @@ package body Tokens is
       end Read_Operator;
 
    begin
-      Free (S);
+      Free (S.Text);
+      Token_Lists.Clear (S.List);
+      Comment_Lists.Clear (S.Comments);
+      Problem_Lists.Clear (S.Problems);
+      S.Tail := (0, 0);
       S.Text := new String (1 .. N);
       S.Text.all := Text;
       while I < N loop
@@ -475,17 +552,22 @@ package body Tokens is
             when ' ' | ASCII.HT | ASCII.CR | ASCII.FF =>
                I := I + 1;
                U := U + 1;
-            when 'A' .. 'Z' | 'a' .. 'z' | Character'Val (16#C3#) .. Character'Val (16#FF#) => Read_Word;
-            when Digit => Read_Number;
-            when '"' => Read_String;
-            when ''' => Read_Tick;
+            when 'A' .. 'Z' | 'a' .. 'z' | Character'Val (16#C3#) .. Character'Val (16#FF#) =>
+               Read_Word;
+            when Digit =>
+               Read_Number;
+            when '"' =>
+               Read_String;
+            when ''' =>
+               Read_Tick;
             when '-' =>
                if At_Offset (I + 1) = '-' then
                   Read_Comment;
                else
                   Read_Operator;
                end if;
-            when others => Read_Operator;
+            when others =>
+               Read_Operator;
          end case;
       end loop;
       S.Units := U;
@@ -500,10 +582,9 @@ package body Tokens is
    procedure Free (S : in out Source) is
    begin
       Free (S.Text);
-      Token_Lists.Clear (S.List);
-      Comment_Lists.Clear (S.Comments);
-      Problem_Lists.Clear (S.Problems);
-      S.Tail := (0, 0);
+      Token_Lists.Free (S.List);
+      Comment_Lists.Free (S.Comments);
+      Problem_Lists.Free (S.Problems);
    end Free;
 
    function Joined (S : Source; A, B : Integer) return String is

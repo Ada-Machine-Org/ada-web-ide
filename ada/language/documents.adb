@@ -1,13 +1,13 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 package body Documents is
 
-   Waiting : Part_Lists.List;                      --  collected, but not in a node yet
+   Waiting : Part_Lists.List;  --  collected, but not in a node yet
 
    --  The nodes without parts that every document needs
-   Hard_Node : constant Node := 1;
+   Hard_Node       : constant Node := 1;
    Empty_Line_Node : constant Node := 2;
-   Line_Node : constant Node := 3;
-   Space_Node : constant Node := 4;
+   Line_Node       : constant Node := 3;
+   Space_Node      : constant Node := 4;
 
    function New_Node (D : Description) return Node is
    begin
@@ -19,8 +19,15 @@ package body Documents is
       Ignored : Node;
       Break   : constant Reach := (0, True);
       Hard    : constant Description :=
-        (Kind => Line, Is_Hard => True, Broken => True, Can_Break => True, Width => Endless, First => Break, When_Broken => Break,
-         When_Flat => Break, others => <>);
+        (Kind        => Line,
+         Is_Hard     => True,
+         Broken      => True,
+         Can_Break   => True,
+         Width       => Endless,
+         First       => Break,
+         When_Broken => Break,
+         When_Flat   => Break,
+         others      => <>);
    begin
       Descriptions.Clear (Nodes);
       Part_Lists.Clear (Parts);
@@ -28,10 +35,23 @@ package body Documents is
       Ignored := New_Node ((others => <>));
       Ignored := New_Node (Hard);
       Ignored := New_Node ((Hard with delta Is_Blank => True));
-      Ignored := New_Node
-        ((Kind => Line, Can_Break => True, Width => 1, First => Break, When_Broken => Break, When_Flat => (1, False), others => <>));
-      Ignored := New_Node
-        ((Kind => Space, Width => 1, First => (1, False), When_Broken => (1, False), When_Flat => (1, False), others => <>));
+      Ignored :=
+        New_Node
+          ((Kind        => Line,
+            Can_Break   => True,
+            Width       => 1,
+            First       => Break,
+            When_Broken => Break,
+            When_Flat   => (1, False),
+            others      => <>));
+      Ignored :=
+        New_Node
+          ((Kind        => Space,
+            Width       => 1,
+            First       => (1, False),
+            When_Broken => (1, False),
+            When_Flat   => (1, False),
+            others      => <>));
    end Reset;
 
    function Hard_Line return Node is (Hard_Node);
@@ -40,22 +60,41 @@ package body Documents is
    function Blank return Node is (Space_Node);
 
    function Token (K, Length : Natural) return Node is
-     (New_Node ((Kind => Atom, A => K, Is_Solid => True, Width => Length, First | When_Broken | When_Flat => (Length, False), others => <>)));
+     (New_Node
+        ((Kind => Atom,
+          A => K,
+          Is_Solid => True,
+          Width => Length,
+          First | When_Broken | When_Flat => (Length, False),
+          others => <>)));
 
    function Comments (First, Last : Natural; Own : Boolean) return Node is
      (New_Node
-        ((Kind => Notes, A => First, B => Last, Is_Own => Own, Broken => Own, Ends_In_Comment => True, Is_Solid => True,
-          Width => (if Own then Endless else 0), First | When_Broken | When_Flat => (0, True), others => <>)));
+        ((Kind => Notes,
+          A => First,
+          B => Last,
+          Is_Own => Own,
+          Broken => Own,
+          Ends_In_Comment => True,
+          Is_Solid => True,
+          Width => (if Own then Endless else 0),
+          First | When_Broken | When_Flat => (0, True),
+          others => <>)));
 
    function Pad (N : Natural; Always : Boolean := False) return Node is
      (New_Node
-        ((Kind => Padding, A => N, Always => Always, Width => (if Always then N else 0), When_Broken => (N, False),
-          When_Flat => ((if Always then N else 0), False), others => <>)));
+        ((Kind        => Padding,
+          A           => N,
+          Always      => Always,
+          Width       => (if Always then N else 0),
+          When_Broken => (N, False),
+          When_Flat   => ((if Always then N else 0), False),
+          others      => <>)));
 
    --  A node over Parts (A .. B - 1), seen as a sequence
    function Sum (A, B : Natural) return Description is
-      D       : Description := (A => A, B => B, others => <>);
-      Behind  : Boolean := False;                  --  is something solid behind this part?
+      D      : Description := (A => A, B => B, others => <>);
+      Behind : Boolean := False;  --  is something solid behind this part?
 
       procedure Go_On (R : in out Reach; X : Reach) is
       begin
@@ -113,7 +152,8 @@ package body Documents is
                  ((if D.B > D.A then Nodes.Data (Parts.Data (D.A)).Width else 0), D.B - D.A > 1 or else D.Can_Break);
             end if;
             R.When_Flat := R.When_Broken;
-         when others => null;
+         when others =>
+            null;
       end case;
       return New_Node (R);
    end Made;

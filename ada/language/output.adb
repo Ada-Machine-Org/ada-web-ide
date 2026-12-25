@@ -1,8 +1,10 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded;
 with Bridge;
-with Syntax; use Syntax;
-with Tokens; use Tokens;
+with Syntax;
+use Syntax;
+with Tokens;
+use Tokens;
 
 package body Output is
 
@@ -11,7 +13,8 @@ package body Output is
       Integer_Lists.Append (Numbers, N);
    end Put;
 
-   function Bits (A, B, C : Boolean := False) return Integer is (Boolean'Pos (A) + 2 * Boolean'Pos (B) + 4 * Boolean'Pos (C));
+   function Bits (A, B, C : Boolean := False) return Integer is
+     (Boolean'Pos (A) + 2 * Boolean'Pos (B) + 4 * Boolean'Pos (C));
 
    procedure Put (S : Source) is
    begin
@@ -27,7 +30,8 @@ package body Output is
             Put (Bits (C.Verbatim, C.Blank, C.Own));
          end;
       end loop;
-      --  Comments come in the order of the text, so a token only says how many of them are its own.
+      --  Comments come in the order of the text, so a token only says how many of them
+      --  are its own.
       Put (S.List.Count);
       for I in 0 .. S.List.Count - 1 loop
          declare
@@ -70,8 +74,11 @@ package body Output is
             Parts    : Natural := 0;
          begin
             Put (Item_Kinds'Pos (X.Kind));
-            Put (Bits (X.Is_Generic, X.Is_Complete, X.Is_Renaming) + 8 * Bits (X.Is_Type, X.Start >= 0, X.Label >= 0) +
-                   64 * Bits (X.Name.First >= 0, X.Is_At >= 0, X.Head.First >= 0) + 512 * Boolean'Pos (X.Is_Concurrent));
+            Put
+              (Bits (X.Is_Generic, X.Is_Complete, X.Is_Renaming)
+                 + 8 * Bits (X.Is_Type, X.Start >= 0, X.Label >= 0)
+                 + 64 * Bits (X.Name.First >= 0, X.Is_At >= 0, X.Head.First >= 0)
+                 + 512 * Boolean'Pos (X.Is_Concurrent));
             Put (X.A);
             Put (X.B);
             if X.Is_Generic then
@@ -151,11 +158,15 @@ package body Output is
       procedure Put (S : Symbol) is
       begin
          Put (Symbol_Kinds'Pos (S.Kind));
-         Put (Bits (S.Is_Private, S.Is_Generic, S.Is_Instance) + 8 * Bits (S.Is_Function, S.Is_Entry, S.Is_Complete) +
-                64 * Bits (S.Is_Abstract, S.Is_Subtype, S.Is_Constant) + 512 * Bits (S.Is_Loop, S.Is_Handler, S.Is_Callback) +
-                4096 * Bits (S.Is_Formal, S.Has_Mode, S.Has_Profile) +
-                2**15 * Bits (Is_Set (S.Subtype_Mark), Is_Set (S.Init), Is_Set (S.Definition)) +
-                2**18 * Bits (S.Has_Members, S.Has_Full, S.Profile_End >= 0) + 2**21 * Sides'Pos (S.Side));
+         Put
+           (Bits (S.Is_Private, S.Is_Generic, S.Is_Instance)
+              + 8 * Bits (S.Is_Function, S.Is_Entry, S.Is_Complete)
+              + 64 * Bits (S.Is_Abstract, S.Is_Subtype, S.Is_Constant)
+              + 512 * Bits (S.Is_Loop, S.Is_Handler, S.Is_Callback)
+              + 4096 * Bits (S.Is_Formal, S.Has_Mode, S.Has_Profile)
+              + 2**15 * Bits (Is_Set (S.Subtype_Mark), Is_Set (S.Init), Is_Set (S.Definition))
+              + 2**18 * Bits (S.Has_Members, S.Has_Full, S.Profile_End >= 0)
+              + 2**21 * Sides'Pos (S.Side));
          Put (S.Tok);
          Put (S.Scope);
          Put (Item_Number (S.Item));
@@ -205,7 +216,7 @@ package body Output is
       Put (U.Main);
       Put (Item_Number (U.Main_Item));
       Put (U.Root);
-      while From < U.Scope_At.Count loop           --  runs of tokens in the same scope
+      while From < U.Scope_At.Count loop  --  runs of tokens in the same scope
          declare
             To : Natural := From + 1;
          begin

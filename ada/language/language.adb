@@ -1,15 +1,18 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
-with Bridge; use Bridge;
+with Bridge;
+use Bridge;
 with JSON;
 with Layout;
 with Model;
 with Output;
 with Syntax;
 with Tokens;
+with World_Calls;
+with Worlds;
 
 package body Language is
 
-   Current : Syntax.Tree;                         --  of the text of this call
+   Current : Syntax.Tree;  --  of the text of this call
 
    procedure Read (Data : Bytes) is
       Text : String (1 .. Data'Length) with Import, Address => Data'Address;
@@ -20,7 +23,8 @@ package body Language is
    Edits    : Layout.Edits;
    Declared : Model.Declarations_Of_Unit;
 
-   --  The edits as numbers, three for each, and what they insert as one string; null if the text has a syntax error
+   --  The edits as numbers, three for each, and what they insert as one string; null if
+   --  the text has a syntax error
    function Format (Args : JSON.Value) return JSON.Value is
    begin
       Syntax.Parse (Current);
@@ -49,6 +53,19 @@ package body Language is
                List.Append (JSON."+" (Tokens.Image (W)));
             end loop;
          end return;
+      elsif Name = "names" then  --  of package Standard, and of the libraries that come with a compiler
+         return List : constant JSON.Value := JSON.New_Array do
+            List.Append (JSON."+" (Worlds.Standard_Names));
+            List.Append (JSON."+" (Worlds.Predefined_Names));
+         end return;
+      elsif World_Calls.Is_Call (Name) then
+         declare
+            Text   : String (1 .. Data'Length) with Import, Address => Data'Address;
+            Result : constant JSON.Value := World_Calls.Handle (Name, Args, (if Data'Length = 0 then "" else Text));
+         begin
+            Output.Send;
+            return Result;
+         end;
       elsif Name = "lex" then
          Read (Data);
          Output.Put (Current.Source);
@@ -56,7 +73,7 @@ package body Language is
          Read (Data);
          Syntax.Parse (Current);
          Output.Put (Current);
-      elsif Name = "declare" then                 --  as parse, and what the text declares
+      elsif Name = "declare" then  --  as parse, and what the text declares
          Read (Data);
          Syntax.Parse (Current);
          Output.Put (Current);

@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const library = JSON.parse(fs.readFileSync(new URL('../../data/library.json', import.meta.url)))
+export const library = JSON.parse(fs.readFileSync(new URL('../../data/library.json', import.meta.url)))
 export function samples() {
   const out = [], take = (n, o) => { for (const [f, s] of Object.entries(o)) typeof s === 'string' ? out.push([`${n}/${f}`, s]) : take(`${n}/${f}`, s) }
   for (const p of library.projects) { take(p.name, p.src); take(p.name, p.boards) }
@@ -57,4 +57,84 @@ export function vary(text, next) {
     if (/^[a-z]+$/i.test(p) && !next(3)) return next(2) ? p.toUpperCase() : pick(EXPRESSIONS)
     return p
   }).join('')
+}
+
+/** The same text with some names and numbers replaced by others that occur in the texts: still Ada, but with other meanings. */
+export function swap(text, words, next) {
+  const often = 3 + next(40)
+  return text.replace(/--[^\n]*|"[^"\n]*"|'.'|[A-Za-z]\w*|\d[\w#.]*/g, w => next(often) || !/^\w/.test(w) ? w : /^\d/.test(w) ? NUMBERS[next(NUMBERS.length)] : KEPT.test(w) ? w : words[next(words.length)])
+}
+const NUMBERS = ['0', '1', '7', '8', '99', '256', '1_000', '16#FF#', '2#101#', '16#FFFF_FFFF_FFFF_FFFF#', '18446744073709551615', '123456789012345678901234567890', '9007199254740993', '1.5', '1e3', '3#12#', '36#zz#', '16#1#e2']
+const KEPT = /^(abstract|access|aliased|all|and|array|begin|body|case|constant|declare|delay|delta|digits|do|else|elsif|end|entry|exception|exit|for|function|generic|if|in|is|limited|loop|mod|new|not|null|of|or|others|out|package|pragma|private|procedure|protected|raise|range|record|renames|return|reverse|select|separate|subtype|tagged|task|terminate|then|type|until|use|when|while|with|xor)$/i
+export const words = text => text.replace(/--[^\n]*|"[^"\n]*"/g, '').match(/[A-Za-z][\w.]*/g)?.filter(w => !KEPT.test(w)) || ['X']
+
+/** A project in which names mean something in every way the analysis knows: overloads, ranges, generics, views, tasks, renamings. */
+export const project = {
+  'kinds.ads': `package Kinds is
+   type Colour is (Red, Green, Blue, 'x', 'X');
+   type Level is range 0 .. 100;  subtype Low is Level range 0 .. 9;  type Percent is new Level range 1 .. 16#64#;  type Same is new Low;
+   type Byte is mod 256;  type Real is digits 6;  type Fixed is delta 0.1 range 0.0 .. 1.0;  type Big is range 0 .. 18446744073709551615;
+   type Secret is private;  None : constant Secret;  type Later;  type Link is access Later;
+   type Point is record X, Y : Level := 1; Shade : Colour; end record;
+   type Shape (Kind : Colour) is record Centre : Point; case Kind is when Red => Radius : Low; when others => Wide, High : Percent := 50; end case; end record;
+   type Later is record Next : Link; Value : Low; end record;
+   type Table is array (Level range <>) of Point;  type On_Event is access procedure (Pin : Natural; Now : Level);
+   procedure Put (X : Integer);  procedure Put (X : String);  procedure Put (X : Boolean);  procedure Put (X : Colour);  procedure Put (X : Point);  procedure Put (X : Float; Aft : Low := 2);  procedure Put (C : Character; To : Level);
+   function Make (X, Y : Level) return Point;  function Make (Shade : Colour) return Point;  function "+" (L, R : Point) return Point;  function Both return Table;
+   procedure Both (A : Low; B : Percent := 20);  function Is_Low (L : Level) return Boolean is (L < 10);  procedure Nothing is null;
+   Failed : exception;  Limit : constant Level := 101;  Fine : constant Low := 9;  Wrong : Same := 10;
+private
+   type Secret is record Hidden : Low := 12; Inner : Point; end record;  None : constant Secret := (Hidden => 3, Inner => (1, 2, Red));
+end Kinds;`,
+  'kinds.adb': `with Lists; with Kinds.Tools;
+package body Kinds is
+   package Points is new Lists (Element => Point, Room => 8, Image => To_Text);  package Tools_Too renames Kinds.Tools;  use Points;
+   function To_Text (P : Point) return String is ("p");  function Helper (S : Secret) return Low is (S.Hidden);
+   procedure Put (X : Integer) is begin null; end Put;  procedure Put (X : String) is begin null; end Put;  procedure Put (X : Boolean) is null;  procedure Put (X : Colour) is null;
+   procedure Put (X : Point) is begin Put (X.Shade); Put (Boolean'(True)); Put (X => To_Text (X)); Put (3); Put (1.5); Put (1.5, Aft => 11); Put (True); Put ("a"); Put ('a', 7); Put (C => 'b', To => 200); Put (Red); Put (Y => 1); end Put;
+   procedure Put (X : Float; Aft : Low := 2) is null;  procedure Put (C : Character; To : Level) is null;
+   function Make (X, Y : Level) return Point is ((X => X, Y => Y, Shade => Red));  function Make (Shade : Colour) return Point is (others => <>);
+   function "+" (L, R : Point) return Point is (L.X + R.X, L.Y + R.Y, Shade => L.Shade);
+   function Both return Table is begin return R : Table (1 .. 2) do R (1).X := 200; R (Make (1, 2).X).Shade := Blue; end return; end Both;
+   procedure Both (A : Low; B : Percent := 20) is
+      L : List;  S : Shape (Red);  T : Table := (1 => (X => 1, Y => 2, Shade => Green), 2 => Make (Red), 3 => Make (X => 1, Y => 300));  N : Link := new Later'(Next => null, Value => 10);
+   begin
+      Append (L, (1, 2, Blue));  Points.Append (To => L, E => Make (1, 2));  S.Centre.X := A;  S.Radius := 12;  S := (Kind => Red, Centre => (X | Y => 5, Shade => Red), Radius => 3);
+      Both (A => 12, B => 0);  Both (12);  Both (1, 2, 3);  N.Next.Value := Both (1).X;  S := (S with delta Radius => 4);  T (1).Missing := 1;  Tools_Too.Turn (T (2), By => 400);
+      for I in T'Range loop Put (T (I)); exit when T (I).X = 100 or else (for some P of T => P.X = 1 and Is_Low (P.Y)); end loop;
+      declare Put : Integer := 1; use type Tools.Unit; begin Put := Put + 1; Kinds.Put (Put); Gone.Away (1); end;
+      case S.Kind is when Red | Green => null; when Blue => raise Failed; when 'x' .. 'X' => null; end case;
+   exception when E : Failed => Put (Msg (E)); when others => null;
+   end Both;
+end Kinds;`,
+  'lists.ads': `generic
+   type Element is private;  Room : Positive := 4;  with function Image (E : Element) return String is <>;  with package Other is new Kinds.Tools.Generic_Unit (<>);
+package Lists is
+   type List is limited private;  procedure Append (To : in out List; E : Element);  function Size (L : List) return Natural;  generic with procedure Visit (E : Element); procedure Each (L : List);
+private
+   type Store is array (1 .. Room) of Element;  type List is record Data : Store; Count : Natural := 0; end record;
+end Lists;`,
+  'lists.adb': `package body Lists is
+   procedure Append (To : in out List; E : Element) is begin To.Count := To.Count + 1; To.Data (To.Count) := E; Other.Go (Image (E)); end Append;
+   function Size (L : List) return Natural is (L.Count);  procedure Each (L : List) is begin for I in 1 .. L.Count loop Visit (L.Data (I)); end loop; end Each;
+end Lists;`,
+  'kinds-tools.ads': `package Kinds.Tools is
+   type Unit is (Metre, Second);  procedure Turn (P : in out Point; By : Level := 3);  generic type T is (<>); package Generic_Unit is procedure Go (S : String); end Generic_Unit;
+   Copy : Point renames Origin;  Origin : Point := (0, 0, Red);  Name : String := "x" with Volatile, Alignment => 4;
+end Kinds.Tools;`,
+  'worker.ads': `with Kinds; use Kinds; with Ada.Real_Time; with Missing.Things;  private with Kinds.Tools;
+package Worker with SPARK_Mode, Abstract_State => (State with External) is
+   task type Runner (Speed : Low) with Priority => 3 is entry Start (P : Point); entry Stop; end Runner;
+   protected Shared is procedure Set (V : Level); function Get return Level; entry Wait (V : out Level); private Value : Level := 0; Is_Set : Boolean := False; end Shared;
+   One : Runner (3);  Two : Runner (Speed => 12);  Handler : On_Event;  procedure Do_It (X : Level) with Pre => X < Limit and then Shared.Get = X, Global => (In_Out => State);
+end Worker;`,
+  'worker.adb': `with System; use type System.Address; use Ada.Real_Time;
+package body Worker is
+   use all type Colour;  Next : Time := Clock;
+   protected body Shared is procedure Set (V : Level) is begin Value := V; Is_Set := True; end Set; function Get return Level is (Value); entry Wait (V : out Level) when Is_Set is begin V := Value; Is_Set := False; end Wait; end Shared;
+   task body Runner is Where : Point; Next : Level; begin accept Start (P : Point) do Where := P; end Start; loop select accept Stop; exit; or delay until Clock + Milliseconds (10); end select; Shared.Set (Where.X); Shared.Wait (Next); Shared.Value := 1; end loop; Put (Speed); end Runner;
+   procedure Do_It (X : Level) is Old : constant Level := Shared.Get; procedure Inner (Y : Level) is begin Do_It (X => Y); end Inner; begin One.Start (Make (X, Old)); One.Start ((1, 2, Red)); Inner (Old); Two.Stop; Kinds.Tools.Turn (Kinds.Tools.Origin, 5); pragma Assert (X = Old, "same"); System.Halt; Interfaces.Go; end Do_It;
+end Worker;`,
+  'main.adb': `with Worker; with Kinds.Tools; with Lists;
+procedure Main is use Kinds.Tools; use Kinds; X : Colour := Red; begin Worker.Do_It (5); Worker.Do_It (500); Kinds.Put (X); Put (Metre); Turn (Origin); Main.X := Blue; Kinds.Red.Foo; Put (Origin.X'Image & Name); end Main;`,
 }
