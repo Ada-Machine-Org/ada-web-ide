@@ -2,7 +2,7 @@
 
 Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and build Ada Machine programs, with acceptable download, memory and time?
 
-**Result on 2026-12-25: yes.** GNAT-LLVM's front end, the binder and `lld` run as WebAssembly in a web page and build images for the Pico and the Uno. The images run in emulators. They have not been run on boards.
+**Result on 2026-12-25: yes.** GNAT-LLVM's front end, the binder and `lld` run as WebAssembly in a web page and build images for the Pico and the Uno. The images run in emulators. They have not been run on boards. **The IDE now uses this compiler:** the files are in [`compiler/`](../../compiler/README.md), the code that calls them in `src/compiler/`.
 
 ## Measurements
 
@@ -12,7 +12,8 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 | Binder | 0.2 |
 | Pico: runtime, HAL, crates, C library | 1.8 |
 | Uno: the same | 0.4 |
-| **Everything, once** | **14.5** |
+| Pico with tasking | 2.1 |
+| **Everything, once** | **16.6** |
 
 - **Time** in headless Chromium on 4 cores, files from this computer: 2.7 s for the first program including loading, then 0.4 to 1.3 s per program. A first visit also needs the time to download.
 - **Memory:** at most 43 MB per step, with up to four steps at once.
@@ -20,13 +21,16 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 
 | Program | Target | Native LLVM: flash / RAM | WebAssembly: flash / RAM | Runs in the emulator |
 |---|---|---|---|---|
-| BME280 test, I2C | Pico | 14,632 / 2,256 | 9,100 / 2,264 | yes |
+| BME280 test, I2C | Pico | 14,632 / 2,256 | 9,324 / 2,280 | yes |
 | BME280 test, SPI | Uno | 9,858 / 124 | 5,250 / 398 | yes |
 | BME280 test, I2C | Uno | 10,242 / 60 | 5,250 / 334 | yes |
-| climate_station | Pico | 9,800 / 2,272 | 8,412 / 2,272 | yes, sends the same bytes as the GCC build |
+| climate_station | Pico | 9,800 / 2,272 | 8,620 / 2,296 | yes, sends the same bytes as the GCC build |
 | climate_station | Uno | 5,556 / 71 | 4,480 / 87 | yes, sends the same bytes as the GCC build |
-| blink | Pico | 1,428 / 2,064 | 1,424 / 2,064 | yes |
+| blink | Pico | 1,428 / 2,064 | 1,644 / 2,080 | yes |
 | blink | Uno | 272 / 2 | 288 / 2 | yes |
+| [basics](src/basics/main.adb): Float, heap, Atomic | Pico, both runtimes | not built | 4,592 / 2,216; with tasking 4,624 / 2,232 | yes, results as expected |
+| the same | Uno | not built | 2,162 / 40 | yes, results as expected |
+| two_tasks | Pico, light-tasking | not built | 9,072 / 10,352 | yes, two tasks, the LED changes exactly once a second |
 
 Bytes. The native column is [experiment 1](../native-compiler/README.md), which passed its intermediate code through `clang` and other options. The difference in size was not investigated. For the two sample programs Chromium and Node produced identical images; the BME280 test was built in Node only.
 
@@ -36,7 +40,7 @@ Bytes. The native column is [experiment 1](../native-compiler/README.md), which 
 2. `gnatbind` writes the start-up code, and `gnat1` compiles it.
 3. `ld.lld` generates the machine code for the whole program and links it. JavaScript turns the ELF file into UF2 or HEX.
 
-WebAssembly cannot start processes, so `web/driver.js` calls each tool, and `web/wasi.js` gives it files kept in memory. The runtimes were compiled by the WebAssembly compiler too. Compiler messages arrive with file, line and column.
+WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool, and `src/compiler/wasi.js` gives it files kept in memory. The runtimes were compiled by the WebAssembly compiler too. Compiler messages arrive with file, line and column.
 
 ## What had to be changed
 
@@ -50,14 +54,15 @@ WebAssembly cannot start processes, so `web/driver.js` calls each tool, and `web
 
 The first three replace the text repairs of experiment 1. All but the last belong upstream.
 
+The tasking runtime for the Pico needed three changes in its inline assembler, which `pack.mjs` makes: two instructions in a spelling LLVM does not accept, and one access to a register the Pico does not have, in code that is never called there. The Uno's runtime got the third parameter that GNAT 16 passes to the secondary stack; without it, functions returning `String` and tagged types stopped the compiler. The heap was changed on the Uno (`free`) and on the Pico with tasking, which has no compare-and-swap.
+
 ## Not covered
 
 - **Real boards**, and browsers other than Chromium.
-- `Ada.Tags` on the Uno: the compiler stops on it, as it did natively. No tagged types there yet.
-- Tasking runtimes, the ESP32-C3 and other crates than the ones used here.
-- The IDE still simulates its builds; this page is separate.
-- `driver.js` is glue for the experiment. In the product, build logic is to be Ada.
-- **Before publishing the compiler:** it is under GPL version 3, so its source, patches included, has to be offered with it, along with the notices of LLVM and the runtimes.
+- Interface types on the Uno: the compiler stops on them.
+- Stack use is checked for each subprogram on its own, not for calls together, nor for variables whose size depends on data. The stack of a task is not compared with what the task needs.
+- The embedded runtime, the ESP32-C3 and other crates than the ones used here.
+- `driver.js` is JavaScript. In the product, build logic is to be Ada.
 - `setup.sh` puts together steps that were run one by one. Generating, building, packing and testing were run as scripts; `setup.sh` itself was not run from start to end.
 
 ## Repeat it
@@ -67,7 +72,5 @@ experiments/native-compiler/setup.sh /path/to/work               # tools and emu
 WORK=/path/to/work experiments/native-compiler/check.sh          # needed: its results are used here
 WORK=/path/to/work experiments/browser-compiler/setup.sh         # about an hour on 4 cores, 12 GB
 cd experiments/browser-compiler
-WORK=/path/to/work node check.mjs /path/to/work/browser/dist     # build in Node, run in emulators
-WORK=/path/to/work node browser-test.mjs                         # the page in Chromium, needs Playwright
-node serve.mjs                                                   # try it at http://127.0.0.1:8020/
+WORK=/path/to/work node check.mjs ../../compiler                 # build in Node, run in emulators
 ```

@@ -4,8 +4,8 @@
 
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
 
-**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring.
-**Simulated:** compiler, sizes, boards, upload, monitor readings, Git, folder access.
+**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking) and the Uno (light). Its images can be saved; they have been run in emulators, not on boards yet.
+**Simulated:** builds for the ESP32-C3 and the embedded runtime, boards, upload, monitor readings, Git, folder access.
 
 **Try it online:** https://ada-machine-org.github.io/ada-web-ide/ (Chrome or Edge recommended). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
 
@@ -13,19 +13,21 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings (38 tests)
+npm test                  # formatter, analysis, refactorings, compiler messages (52 tests)
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
 
-Drafts are kept in the browser. "Click dummy" at the bottom right resets everything.
+The first Check or Upload loads the compiler, about 14 MB for one board. Drafts are kept in the browser. "Click dummy" at the bottom right resets everything.
 
 ## Try
 
 1. Drag the line between package list and source, and watch the source lay itself out.
 2. In `Main`, put the cursor on `Blink` and press F2.
 3. Open Targets, add ESP32-C3 and remove Uno. Runtime now offers light-tasking. Choose it, add Uno again, and the runtime drops back to light.
-4. Press Upload, connect both boards and click an event in the monitor.
+4. In `Main`, change `Healthy : Boolean;` to `Healthy : Boolean := 3;` and press Check. The compiler's message appears at its place.
+5. Undo it, press Check and save the UF2 file for the Pico.
+6. Press Upload, connect both boards and click an event in the monitor.
 
 ## Rebuild the data
 
@@ -38,7 +40,12 @@ tools/vendor-codemirror.sh                            # editor bundle
 ## Experiments
 
 [experiments/native-compiler](experiments/native-compiler/README.md): real Ada Machine programs, built with GNAT-LLVM and run in emulators.
+[experiments/browser-compiler](experiments/browser-compiler/README.md): how the compiler in `compiler/` is built and checked.
+
+## Privacy
+
+Your source is compiled in the browser and stays there. The site is hosted on GitHub Pages: GitHub [logs the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection), under [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Licences
 
-The IDE is under AGPL-3.0-or-later. Ada code that ends up on targets, meaning the samples, the specs in `data/` and everything the IDE generates, is under Apache-2.0 WITH LLVM-exception. The name "Ada Machine" and the logo are not under these licences: modified versions need their own name and logo. [LICENSING.md](LICENSING.md) has the details and the third-party parts.
+The IDE is under AGPL-3.0-or-later. Ada code that ends up on targets, meaning the samples, the specs in `data/` and everything the IDE generates, is under Apache-2.0 WITH LLVM-exception. The compiler is GNAT, under the GPL, with its [source and notices](compiler/README.md). The name "Ada Machine" and the logo are not under these licences: modified versions need their own name and logo. [LICENSING.md](LICENSING.md) has the details and the third-party parts.

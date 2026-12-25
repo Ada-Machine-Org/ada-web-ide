@@ -38,7 +38,7 @@ export class Tree {
     const app = this.app; if (!app.project) return
     const an = app.analysis(), at = document.activeElement, variant = at?.closest?.('.variants') && this.el.contains(at) ? at.textContent : null, had = this.el.contains(at) && variant === null, rows = [], ch = new Map(app.changes().map(c => [docInfo(c.id).name, c.state])), here = docInfoSafe(app.doc), where = app.where?.() || ''
     this.actions = new Map()
-    const count = ids => { let e = 0, w = 0; for (const id of ids) for (const p of an.problems.get(id) || []) p.severity === 'error' ? e++ : w++; return e ? h('span.count.err', { title: plural(e, 'error') }, e) : w ? h('span.count', { title: plural(w, 'warning') }, w) : null }
+    const count = ids => { let e = 0, w = 0; for (const id of ids) for (const p of app.problemsOf(id)) p.severity === 'error' ? e++ : w++; return e ? h('span.count.err', { title: plural(e, 'error') }, e) : w ? h('span.count', { title: plural(w, 'warning') }, w) : null }
     const dot = n => ch.has(n) && h('span.dot', { title: ch.get(n) === 'new' ? 'New since the last commit' : 'Changed since the last commit' })
     const main = app.mainDoc()
     if (main) { const u = an.units.get(main), i = docInfo(main); rows.push(this.row('main', 1, { cls: 'top' + (app.doc === main ? ' here' : ''), onclick: () => app.open(main), title: 'The one procedure outside a package', cells: [h('span.mark.sub', { 'aria-hidden': 'true' }, 'p'), h('span.name', u?.name || unitCase(i.name)), h('span.tag', 'starts here'), dot(i.name), count([main])], more: a => menu(a, this.act.main(main)) })); this.actions.set('main', () => this.act.main(main)) }
@@ -137,9 +137,10 @@ export class Panel {
   build() {
     const app = this.app; if (!app.builds.size) return h('p.empty', 'Check compiles for every selected target. Upload also writes the program to the connected boards.')
     return [app.stale && h('p.note', 'The source has changed since this build.'), h('div.builds', app.project.targets.map(id => { const b = app.builds.get(id), t = target(id); if (!b) return null
-      return h('div.build', { class: b.state }, h('div.line', h('b', t.name), h('span.dim', b.step), b.state === 'wait' && t.link.hold && h('span.dim.fine', `${t.link.hold}.`), b.action && h('button', { onclick: b.action.run }, icon('usb', 16), b.action.label)),
+      return h('div.build', { class: b.state + (b.sim ? ' sim' : '') }, h('div.line', h('b', t.name), h('span.dim', b.step), b.state === 'wait' && t.link.hold && h('span.dim.fine', `${t.link.hold}.`), h('span.does', b.save && h('button', { onclick: b.save.run }, icon('save', 16), b.save.label), b.action && h('button', { onclick: b.action.run }, /^(Connect|.* is ready)/.test(b.action.label) && icon('usb', 16), b.action.label))),
         b.state === 'run' && h('progress', { max: 1, value: b.at, 'aria-label': `${t.name}: ${b.step}` }),
-        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', 'Build steps, sizes and transfers are simulated. The problems shown are found by real analysis of the source.')]
+        b.detail && h('p.dim.fine.detail', b.detail),
+        b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Saved images are real, but so far tried in emulators only. ', 'Uploads are simulated.')]
   }
   meter(n, v, max) { return h('div', h('dt', n), h('dd', `${kb(v)} of ${kb(max)}`, h('span.meter', { 'aria-hidden': 'true' }, h('i', { style: `width:${Math.max(1, Math.min(100, v / max * 100))}%` })))) }
   monitor() {

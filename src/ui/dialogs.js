@@ -13,6 +13,9 @@ const cards = (name, list) => h('div.cards', { role: 'radiogroup' }, list.map((c
 const picked = (dlg, name) => dlg.querySelector(`input[name=${name}]:checked`)?.value
 /** Where users get the source of the version they are using (AGPL, section 13). */
 const SOURCE = 'https://github.com/Ada-Machine-Org/ada-web-ide'
+/** The page is served by GitHub Pages, so GitHub sees who visits it. */
+const PRIVACY = 'https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement'
+const PAGES = 'https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection'
 const link = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label)
 const REPOS = [
   { value: 'climate_station', repo: 'https://github.com/example/climate-station', branch: 'main', note: 'BME280 sensor, alarm, serial log. Sample project.' },
@@ -86,10 +89,11 @@ export const derived = app => dialog('Derived files', () => {
 export const keys = groups => dialog('Keyboard shortcuts', () => h('div.keys', groups.map(([g, l]) => [h('h3', g), l.map(c => h('div', h('span', c.title), h('kbd', keyLabel(c.key))))])), [], { wide: true })
 export const about = (app, reset) => dialog('What is real here', () => h('div.prose',
   h('a.logo.about-logo', { href: 'https://github.com/Ada-Machine-Org', target: '_blank', rel: 'noopener', title: 'Ada Machine on GitHub' }, h('img', { src: 'assets/logo.png', width: 80, height: 80, alt: 'Ada Machine on GitHub' })),
-  h('p', h('b', 'Real: '), 'parsing, layout for the current width, name resolution against the Ada Machine package specs, problems per target, navigation, completion and every refactoring.'),
-  h('p', h('b', 'Simulated: '), 'compiling, sizes, USB and serial devices, upload, monitor readings, Git and folder access. Nothing you type leaves this browser.'),
-  h('p', 'The analysis covers names, arguments, literal ranges and runtime limits. It does not check types in full, as the real compiler will.'),
-  h('p', h('b', 'Licence: '), 'the IDE is free software under the ', link('LICENSE.txt', 'AGPL, version 3 or later'), ', without any warranty. Ada code it generates for your project is under ', link('data/LICENSE.txt', 'Apache 2.0 with LLVM exception'), ', so your firmware is not bound by the AGPL. ', link(SOURCE, 'Source code'), '.'),
+  h('p', h('b', 'Real: '), 'parsing, layout for the current width, name resolution against the Ada Machine package specs, problems per target, navigation, completion and every refactoring. The compiler too: GNAT with LLVM, running in this browser, for the Pico (light and light-tasking) and the Uno. The images you save are complete programs, so far tried in emulators only.'),
+  h('p', h('b', 'Simulated: '), 'builds for the ESP32-C3 and the embedded runtime, USB and serial devices, upload, monitor readings, Git and folder access.'),
+  h('p', h('b', 'Privacy: '), 'your source is compiled here and stays in this browser, as does the draft it keeps. This site is hosted by GitHub, which logs the IP addresses of visitors: ', link(PRIVACY, 'GitHub’s privacy statement'), ', ', link(PAGES, 'about GitHub Pages'), '.'),
+  h('p', 'While you type, the analysis covers names, arguments, literal ranges and runtime limits. Types are checked in full by the compiler, when you press Check, where it covers the board and runtime.'),
+  h('p', h('b', 'Licence: '), 'the IDE is free software under the ', link('LICENSE.txt', 'AGPL, version 3 or later'), ', without any warranty. Ada code it generates for your project is under ', link('data/LICENSE.txt', 'Apache 2.0 with LLVM exception'), ', so your firmware is not bound by the AGPL. The compiler is ', link('compiler/README.md', 'under the GPL and other licences'), ', and what it adds to your firmware is under the GCC runtime library exception or licences that only ask for a notice. ', link(SOURCE, 'Source code'), '.'),
   h('p.dim.fine', `Crate specs: ada-machine ${app.library.source.commit}, ${app.library.source.license}. Editor: CodeMirror, `, link('vendor/LICENSE-codemirror.txt', 'MIT'), '. Fonts: Spline Sans, ', link('fonts/LICENSE-spline-sans.txt', 'OFL 1.1'), '.')), [{ label: 'Reset the click dummy', run: reset }, { label: 'Close', primary: true }])
 export function pickDevice(t, go) {
   dialog(`Connect ${t.name}`, () => [h('p', t.link.hint), cards('device', [{ value: 'x', label: t.link.device, note: `USB ${t.link.usb}` }]), h('p.dim.fine', `Simulated. In the product this is Chrome's own ${t.link.api} dialog. Chrome asks once per device and remembers devices that report a serial number; others have to be picked again.${t.link.again ? ` ${t.link.again}` : ''}`)], [{ label: 'Connect', primary: true, run: () => { setTimeout(go) } }])

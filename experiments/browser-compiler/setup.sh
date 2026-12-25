@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Builds the compiler for the browser: sources, LLVM as WebAssembly, GNAT-LLVM's front end, binder, linker, one library per board.
-# Usage: WORK=... setup.sh      WORK is the folder of ../native-compiler/setup.sh after its check.sh; everything goes to $WORK/browser.
+# Usage: WORK=... setup.sh      WORK is the folder of ../native-compiler/setup.sh after its check.sh; everything is built in $WORK/browser. At the end dist.sh replaces the files in compiler/ of this repository.
 # Needs cmake, ninja, clang, python3, node 22, 12 GB of disk, 8 GB of memory; about an hour on four cores. Each step is skipped if it is done.
 set -euo pipefail
 export HERE=$(cd "$(dirname "$0")" && pwd) WORK=$(cd "$WORK" && pwd); export WC=$WORK/browser; mkdir -p "$WC/log" "$WC/dist"; cd "$WC"; gh=https://github.com
@@ -36,5 +36,5 @@ ninja -C lw clang-tablegen-targets lib/libLLVM{LTO,Passes,ARMCodeGen,ARMAsmParse
 [ -f gnl/llvm-interface/obj/sinfo-nodes.ads ] || "$HERE/generate.sh" > log/generate.txt
 python3 "$HERE/build.py" | tee log/build.txt
 
-# ---- one library per board, sample programs ----
+# ---- one library per board and runtime ----
 [ "${1:-}" = --compiler-only ] || "$HERE/dist.sh"

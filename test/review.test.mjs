@@ -100,3 +100,6 @@ test('extracting under a use clause works, exits of outer loops are refused', ()
   const p = make('with Ada.Text_IO;\nuse Ada.Text_IO;\nprocedure Main is\n   N : Integer := 0;\nbegin\n   Outer : for I in 1 .. 3 loop\n      for J in 1 .. 3 loop\n         exit Outer when J = 2;\n      end loop;\n   end loop Outer;\n   N := N + 1;\nend Main;\n'), go = (a, b) => R.extractProcedure(p, library, 'main#body', ...span(p, 'main#body', a, b), 'New_Step').error
   assert.ifError(go('N := N + 1', ';')); assert.match(go('for J', 'end loop;'), /exit/)
 })
+test('a private child unit is a unit, not a with clause', () => {
+  for (const s of ['private package Motor.Ramp is\n   Limit : Integer := 3;\nend Motor.Ramp;\n', 'private procedure Motor.Stop;\n', 'private with Ada.Calendar;\nprivate package Motor.Ramp is new G (Integer);\n']) { assert.equal(parse(s).error ?? null, null, s); assert.equal(format(s), s) }
+})

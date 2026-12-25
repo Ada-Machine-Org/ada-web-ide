@@ -28,7 +28,7 @@ jobs:
       - name: Collect the files of the site
         run: |
           mkdir _site
-          cp -r index.html styles.css LICENSE.txt LICENSING.md assets data fonts src vendor _site/
+          cp -r index.html styles.css LICENSE.txt LICENSING.md assets data fonts src vendor compiler _site/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

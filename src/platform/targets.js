@@ -16,6 +16,7 @@ export const TARGETS = [
     id: 'pico', name: 'Raspberry Pi Pico', short: 'Pico', mcu: 'RP2040', core: 'Cortex-M0+', hal: 'rp2040_hal', root: 'RP2040',
     flash: 2048 * 1024, ram: 256 * 1024, max: 'embedded', compiler: 'gnat_arm_elf 16.1.0',
     runtimes: { light: 'light_rp2040 16.1.0', 'light-tasking': 'light_tasking_rp2040 16.1.0', embedded: 'embedded_rp2040 16.1.0' },
+    image: { type: 'UF2', how: 'Saved $. Hold BOOTSEL while plugging in the Pico, then copy the file to the drive RPI-RP2.' },
     serial: 'GP0/GP1 through a USB-serial adapter',
     link: { api: 'WebUSB', how: 'PICOBOOT', usb: '2e8a:0003', device: 'RP2 Boot', again: 'The Pico enters its bootloader only with BOOTSEL held, so that is needed for every upload.', hint: 'Hold BOOTSEL while plugging in the Pico.', hold: 'Hold BOOTSEL and plug in' },
     sim: { flash: 9200, ram: 3400, perToken: 9, start: 25.3, phase: 0, steps: ['Enter PICOBOOT', 'Erase', 'Write', 'Reboot'] },
@@ -23,7 +24,7 @@ export const TARGETS = [
   {
     id: 'uno', name: 'Arduino Uno R3', short: 'Uno', mcu: 'ATmega328P', core: 'AVR', hal: 'atmega328p_hal', root: 'ATmega328P',
     flash: 32256, ram: 2048, max: 'light', compiler: 'gnat_avr_elf 15.3.1', why: 'AVR has no tasking runtime',
-    runtimes: { light: 'avrada_rts (fork)' }, serial: 'USB',
+    runtimes: { light: 'avrada_rts (fork)' }, image: { type: 'HEX', how: 'Saved $. Write it with: avrdude -p m328p -c arduino -P <port> -U flash:w:$' }, serial: 'USB',
     link: { api: 'Web Serial', how: 'STK500v1', usb: '2341:0043', device: 'Arduino Uno', hint: 'Plug in the Uno. Its bootloader starts on its own.' },
     sim: { flash: 3100, ram: 310, perToken: 4.6, start: 24.6, phase: 2, steps: ['Reset over DTR', 'Sync with bootloader', 'Write', 'Verify'] },
   },

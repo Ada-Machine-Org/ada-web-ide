@@ -15,16 +15,17 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Simple like Arduino IDE | One window, one source view, no tabs. Check, Upload, Targets, Runtime. Results open below only when needed | Works |
 | Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml` and file names are derived and never edited | Works |
 | Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
-| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Simulated.** Problems come from the IDE's own analysis. A separate page runs the real compiler ([experiment 2](experiments/browser-compiler/README.md)) |
+| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking) and the Uno (light); its messages appear among the problems. ESP32-C3 and embedded are simulated |
 | Git or disk | Git over the hosts' APIs or a proxy; folders over the File System Access API | **Simulated** |
 | WebUSB, Web Serial | One flasher per target, one device dialog per device | **Simulated** |
 | Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
 | One procedure outside packages | Exactly one library-level procedure, called `Main` or like the project. A second one is refused in the package dialog and reported if typed or pasted | Works |
 | Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
-| Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works; build and flashing simulated |
+| Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works; flashing simulated |
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
+| Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([plan](#shared-sessions-stretch-goal)) | Planned only |
 
 Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
 
@@ -52,18 +53,20 @@ A runtime that was lowered because of a target returns when that target is desel
 
 ## Where target-specific code lives
 
-- **IDE:** the parser, formatter, refactorings and interface contain no code for a particular board. What the IDE knows about a board is one entry in `src/platform/targets.js`: HAL, memory, runtimes, compiler, USB connection. Which targets a template starts with is in `src/ui/app.js`.
+- **IDE:** the parser, formatter, refactorings and interface contain no code for a particular board. What the IDE knows about a board is one entry in `src/platform/targets.js`: HAL, memory, runtimes, compiler, USB connection. How to compile for it is one entry in `KITS` in `src/compiler/driver.js`. Which targets a template starts with is in `src/ui/app.js`.
 - **Projects:** only package `Board`, with one variant per target.
 - **Product:** each upload protocol needs its own flasher (PICOBOOT, STK500v1, esptool), and each architecture its compiler back end and runtime. These stay behind `Flasher` and `CompilerBackend`.
 
-A further board needs an entry in `targets.js`, its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
+A further board needs an entry in `targets.js`, an entry in `KITS` with a library that `experiments/browser-compiler/pack.mjs` builds (without it, its builds are simulated), its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
 
 ## Architecture
 
 ```
 src/ada/       parser, formatter, symbol model, refactorings   real, no dependencies
 src/platform/  targets, runtimes, presets, project analysis    real
-src/sim/       compiler, flashing, monitor                     simulated
+src/compiler/  calls GNAT, binder and linker in workers        real
+compiler/      the compiler and one library per board and runtime
+src/sim/       flashing, monitor, missing compilers            simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects
 ```
@@ -97,7 +100,7 @@ Compiler and analysis then run in workers, so that the source view never waits.
 
 **State:** it works in Chrome for the Pico and the Uno ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size.
 
-Measured download: 14.5 MB compressed, once, for compiler, binder, linker and both boards. A program then takes about a second to build and at most 43 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+Measured download: 12.3 MB compressed for compiler, binder and linker, plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 43 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
 
 ## Alire and several targets
 
@@ -125,6 +128,34 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 - **Git:** github.com and gitlab.com do not allow Git transfers directly from web pages. Either use their REST APIs or run a small proxy. GitLab sign-in works without a server; GitHub needs a small service for the token exchange, or a personal access token.
 - **Alire:** the index can be read from the browser. Crate archives on GitHub cannot, but single files can, from `raw.githubusercontent.com` at the commit the index pins. That covers crates hosted on GitHub without a proxy; others need one or a mirror. The Ada Machine crates are not in the index yet. Its `rp2040_hal` and `bme280` are different crates with the same names, which needs a decision before Ada Machine publishes.
 
+## Shared sessions (stretch goal)
+
+Several people work on one project at the same time. The host presses Share session and sends a link; whoever opens it is in. Source goes from browser to browser over an encrypted WebRTC data channel, and no server stores it.
+
+**Rules**
+
+- The host's browser holds the project. If the host leaves, the session ends, and guests may keep a copy.
+- A link gives either reading or editing. The host sees who is there, can remove people and can make the link invalid.
+- Everybody compiles in their own browser. Only the host commits, saves to the host's folder and uploads to the host's boards. Problems and builds are not shared.
+- Others' cursors are shown by symbol (`Climate.Measure`) as well as in the source.
+- Undo takes back only one's own changes.
+
+**Exchange of changes.** Everybody's source is laid out for their own window, so text positions mean nothing to the others. What is exchanged is the sequence of tokens and comments. Two people may type at the same time, which calls for a data structure that merges edits (CRDT). First candidate: [Yjs](https://github.com/yjs/yjs), under the MIT licence. A refactoring travels as one change across all packages. Two refactorings at once can still contradict each other, for example a rename and a new use of the old name; the analysis then shows it as a problem.
+
+**Connecting.** WebRTC cannot connect two browsers from a link alone. They first have to exchange connection data, and GitHub Pages cannot pass it on.
+
+| | For the user | Needs |
+|---|---|---|
+| A. Own relay (recommended for the product) | Opening the link is enough | A small server for the connection data, and STUN so that browsers find each other across the internet |
+| B. No server | The guest sends a reply code back, the host pastes it | Nothing. Reliable only within one network |
+| C. Free public relays and STUN servers | Opening the link is enough | Nothing to run, but strangers see the connection data of our users. Not recommended |
+
+Both sides use the same interface, so A can replace B without touching the rest. Some company networks block direct connections; those need a TURN server, which forwards all traffic, still encrypted. Leave that out until it is missed.
+
+**Security.** The secret in the link stands after the `#`, so it reaches no web server. The relay gets the connection data only encrypted with that secret; otherwise it could put itself between the two browsers. Links expire with the session, and the host confirms each guest. Guests' source is untrusted input: it is only parsed and compiled, never run in the page.
+
+**Order:** (1) token exchange between two tabs of one browser, without a network; (2) B, read only; (3) editing, cursors, undo; (4) A.
+
 ## Continuous integration
 
 Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The CI builds the project for every selected target and runs GNATprove. Not in the click dummy yet.
@@ -139,6 +170,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 - Git commits contain names and e-mail addresses. In a public repository they are visible to everyone and practically permanent. The commit dialog says so.
 - Access tokens and USB serial numbers can be personal data. Keep tokens in memory by default, and do not send serial numbers anywhere.
 - A Git or crate proxy processes addresses, tokens and source code. Whoever runs it needs a legal basis, a privacy notice and a deletion period, and usually a processing agreement with the hosting company. Prefer the hosts' APIs without a proxy, and do not log request contents.
+- **Shared sessions:** the participants, the relay and the STUN server can see IP addresses, and source, names and cursor positions can be personal data. Before a session starts, the IDE says so and asks. Names are free to choose and need not be real. Whoever runs the relay needs a legal basis and a privacy notice, and should log nothing. The sentence that source stays in this browser then holds only outside a session.
 - Fonts and editor are part of the page, so opening it contacts no third party. Keep it that way.
 
 ## Order of work
@@ -146,12 +178,13 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | Step | Result that ends it |
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators, boards still open** ([results](experiments/native-compiler/README.md)) |
-| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works, images run in emulators** ([results](experiments/browser-compiler/README.md)). Open: connect it to the IDE and publish it with its source |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works, images run in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: real boards, ESP32-C3, moving the build logic from JavaScript to Ada |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
 | 7. Analysis | Compiler messages replace the built-in checks; the symbol model stays for navigation and refactoring |
+| Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it |
 
 ## Licences
 
@@ -171,3 +204,4 @@ Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-e
 
 1. Should the names `rp2040_hal` and `bme280` change before publishing to Alire?
 2. The repository has no written formatting rules. Are the ones derived from its sources acceptable as the standard?
+3. For shared sessions: who would run the relay and the STUN server, and where?

@@ -501,7 +501,8 @@ export class World {
       const bad = r.parts.find(p => !p.syms)
       if (bad && !silent[bad.tok]) {
         const name = T[bad.tok].s
-        if (bad.tok === k) {
+        if (bad.tok !== k && T[bad.tok].k === 'str') known.add(bad.tok)    // Data."+": operators of a type are not declared anywhere
+        else if (bad.tok === k) {
           const libs = [...this.specs.values()].filter(u => u.name.toLowerCase() === t.v || u.name.toLowerCase().startsWith(t.v + '.'))
           if (libs.length && T[k + 1]?.v === '.') { let full = '', best = null; for (const x of text) { full += (full ? '.' : '') + x; if (this.specs.has(full)) best = this.specs.get(full).name } report(k, `"${best || t.s}" needs a with clause`, { code: 'missing-with', name: best || libs[0].name }) }
           else if (PREDEFINED.has(t.v)) report(k, `"${t.s}" needs a with clause`, { code: 'missing-with', name: T.slice(k, k + 3).map(x => x.s).join('') })

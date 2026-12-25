@@ -24,11 +24,11 @@ bus.onReadByte = () => { reads++; bus.completeRead(R[ptr]); ptr = (ptr + 1) & 25
 const bytes = []; let verdict = false
 mcu.uart[0].onByte = b => { bytes.push(b); if (b === 10 && Buffer.from(bytes).includes('ADA-MACHINE-TEST:')) verdict = true }
 const warn = new Map(); mcu.logger = { debug() {}, info() {}, warn: (c, m) => warn.size < 50 && warn.set(c + ': ' + m, (warn.get(c + ': ' + m) || 0) + 1), error: (c, m) => warn.set('E ' + c + ': ' + m, 1) }
-let led = 0; mcu.gpio[25].addListener(() => led++)
+let led = 0; const times = []; mcu.gpio[25].addListener(() => { led++; times.push((sim.clock.nanos / 1e9).toFixed(2)) })
 mcu.core.PC = 0x10000000
 const wall = Date.now(); let steps = 0
 while (sim.clock.nanos < +secs * 1e9 && !verdict && Date.now() - wall < 60000) {
   for (let i = 0; i < 1e4; i++) { if (mcu.core.waiting) { const n = sim.clock.nanosToNextAlarm; sim.clock.tick(n > 0 ? n : 1000) } else sim.clock.tick(mcu.core.executeInstruction() * 1e9 / mcu.clkSys); steps++ }
 }
 fs.writeFileSync(out, Buffer.from(bytes))
-console.error(`${steps} steps, ${(sim.clock.nanos / 1e9).toFixed(3)} s simulated, clk_sys ${mcu.clkSys}, pc ${mcu.core.PC.toString(16)}, ${reads} sensor reads, ${led} LED changes, ${bytes.length} bytes`); for (const [k, n] of [...warn].slice(0, 6)) console.error('  ', n, k)
+console.error(`${steps} steps, ${(sim.clock.nanos / 1e9).toFixed(3)} s simulated, clk_sys ${mcu.clkSys}, pc ${mcu.core.PC.toString(16)}, ${reads} sensor reads, ${led} LED changes, ${bytes.length} bytes`); if (process.env.LED_TIMES) console.error('LED at ' + times.join(' ')); for (const [k, n] of [...warn].slice(0, 6)) console.error('  ', n, k)

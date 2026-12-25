@@ -34,3 +34,17 @@ export function hex(image) {
   const out = []; for (let i = 0; i < image.length; i += 16) { const d = image.subarray(i, i + 16); out.push(line([d.length, i >> 8 & 255, i & 255, 0, ...d])) }
   return new TextEncoder().encode([...out, ':00000001FF', ''].join('\r\n'))
 }
+/** The fixed stack frames of the subprograms, [{ size, name }], largest first, from what LLVM notes with -stack-size-section. Frames whose size depends on data are not in there. */
+export function stackFrames(elf) {
+  const v = new DataView(elf.buffer, elf.byteOffset, elf.byteLength), off = v.getUint32(32, true), size = v.getUint16(46, true), n = v.getUint16(48, true), dec = new TextDecoder()
+  const sec = Array.from({ length: n }, (_, i) => { const p = off + i * size, [name, type, , , at, len, link] = Array.from({ length: 7 }, (_, k) => v.getUint32(p + 4 * k, true)); return { name, type, at, len, link } })
+  const str = (s, i) => { let e = s.at + i; while (elf[e]) e++; return dec.decode(elf.subarray(s.at + i, e)) }, names = sec[v.getUint16(50, true)], wide = v.getUint16(18, true) === 83 ? 2 : 4     // AVR has 16-bit addresses
+  const l = [], tab = sec.find(s => s.type === 2), fun = new Map()
+  if (tab) for (let p = tab.at; p < tab.at + tab.len; p += 16) if ((elf[p + 12] & 15) === 2) fun.set((wide === 2 ? v.getUint32(p + 4, true) : v.getUint32(p + 4, true) & ~1) >>> 0, str(sec[tab.link], v.getUint32(p, true)))   // Thumb: bit 0 is a mark
+  for (const s of sec.filter(s => str(names, s.name) === '.stack_sizes')) for (let p = s.at; p < s.at + s.len;) {
+    const addr = wide === 2 ? v.getUint16(p, true) : v.getUint32(p, true); p += wide
+    let x = 0, k = 0, b; do { b = elf[p++]; x += (b & 127) * 2 ** k; k += 7 } while (b & 128)
+    l.push({ size: x, name: fun.get(addr) || null })
+  }
+  return l.sort((a, b) => b.size - a.size)
+}

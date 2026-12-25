@@ -3,6 +3,7 @@
 // A project is a set of packages plus at most one library-level procedure.
 // File names, project files and manifests are derived, never edited.
 import { declare, World, PREDEFINED } from '../ada/model.js'
+import { unitOfFile } from './names.js'
 import { TARGETS, INDEX, target, rank, effective, presetCrates } from './targets.js'
 
 const cache = new Map()
@@ -14,15 +15,14 @@ export function unitOf(src, meta) {
   const unit = declare(src, meta); cache.set(key, { src, unit }); return unit
 }
 
-/** File name of a unit, GNAT convention. */
-export const fileName = (name, part) => name.toLowerCase().replace(/\./g, '-') + (part === 'spec' ? '.ads' : '.adb')
+export { fileName } from './names.js'
 export const docId = (name, part, board = null) => `${name.toLowerCase()}${board ? '@' + board : ''}#${part}`
 export const docInfo = id => { const m = /^([^@#]+)(?:@(\w+))?#(spec|body)$/.exec(id); return { name: m[1], board: m[2] || null, part: m[3] } }
 
 /** Library entry -> documents: { id: text }. */
 export function importProject(p) {
   const docs = {}
-  for (const [f, text] of Object.entries(p.src)) docs[docId(f.replace(/\.ad[sb]$/, '').replace(/-/g, '.'), f.endsWith('s') ? 'spec' : 'body')] = text
+  for (const [f, text] of Object.entries(p.src)) docs[docId(unitOfFile(f), f.endsWith('s') ? 'spec' : 'body')] = text
   for (const [b, files] of Object.entries(p.boards)) for (const [f, text] of Object.entries(files)) docs[docId('board', f.endsWith('s') ? 'spec' : 'body', b)] = text
   return docs
 }
@@ -128,6 +128,7 @@ function runtimeChecks(u, profile) {
   T.forEach((t, k) => {
     if (t.k !== 'kw') { if (t.v === 'text_io' && T[k - 2]?.v === 'ada' && u.withs.some(w => k >= w.a && k < w.b)) out.push({ from: T[k - 2].from, to: t.to, severity: 'warning', code: 'text-io', msg: 'Ada.Text_IO is a debug-probe channel here and will not reach the serial monitor' }); return }
     if (!tasking && ((t.v === 'task' || t.v === 'protected') && T[k + 1]?.v !== 'body' && T[k - 1]?.v !== 'end') ) out.push({ from: t.from, to: t.to, code: 'runtime', msg: `${t.v === 'task' ? 'tasks need' : 'protected objects need'} the light-tasking runtime` })
+    if (!tasking && t.v === 'delay' && T[k + 1]?.v !== 'until') out.push({ from: t.from, to: t.to, code: 'runtime', msg: '"delay" needs the light-tasking runtime; without it, use Board.Delays.Delay_Ms' })
     if (!tasking && t.v === 'until') out.push({ from: T[k - 1].from, to: t.to, code: 'runtime', msg: '"delay until" needs the light-tasking runtime' })
   })
   for (const w of u.withs) if (rank(profile) < 2 && /^ada\.finalization/i.test(w.name)) out.push({ from: T[w.a].from, to: T[w.b - 1].to, code: 'runtime', msg: `${w.name} needs the embedded runtime` })

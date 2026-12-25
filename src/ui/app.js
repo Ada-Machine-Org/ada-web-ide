@@ -6,6 +6,7 @@ import { format } from '../ada/format.js'
 import { signature, docOf, whereIs, declare } from '../ada/model.js'
 import * as R from '../ada/refactor.js'
 import { analyse, docId, docInfo, importProject } from '../platform/project.js'
+import { doubtful } from '../platform/program.js'
 import { target, clampProfile, profileLimit, rank, TARGETS } from '../platform/targets.js'
 import { Editor, undoDepth } from './editor.js'
 import { h, plural } from './dom.js'
@@ -24,7 +25,7 @@ export class App {
   constructor(library) {
     this.library = library; this.listeners = new Set()
     this.states = new Map(); this.nav = []; this.navAt = -1; this.undoStack = []; this.redoStack = []
-    this.builds = new Map(); this.devices = new Map(); this.paused = false
+    this.stale = false; this.builds = new Map(); this.devices = new Map(); this.paused = false
   }
   on(f) { this.listeners.add(f) }
   emit(what) { for (const f of this.listeners) f(what) }
@@ -35,6 +36,9 @@ export class App {
     if (title !== NAMES[name]) for (const id of Object.keys(docs)) if (docInfo(id).name === NAMES[name].toLowerCase()) { const text = docs[id]; delete docs[id]; docs[docId('main', 'body')] = text.replace(new RegExp(`\\b${NAMES[name]}\\b`, 'g'), 'Main') }
     return { name: title, docs, targets: [...d.targets], profile: d.profile, crates: [...d.crates] }
   }
+  /** True once something changed after the last build. The compiler's findings belong to the text it saw. */
+  get stale() { return this.isStale }
+  set stale(v) { this.isStale = v; this.compiled = []; this.compiledFor = new Set(); this.checked = new Set() }
   mount(parent) {
     this.editor = new Editor(parent, {
       analysis: () => this.analysis(), onEdit: (id, text, own, undone) => this.edited(id, text, own, undone), onCursor: p => this.cursor(p),
@@ -44,7 +48,7 @@ export class App {
   }
   /** base: what the repository or folder holds; settings likewise, null for a project stored nowhere yet. */
   load(project, storage, base = project.docs, settings = this.settingsOf(project)) {
-    this.emit('load'); this.builds.clear(); this.live = new Map(); this.hold = false
+    this.emit('load'); this.stale = false; this.builds.clear(); this.live = new Map(); this.hold = false
     this.project = { ...project, docs: { ...project.docs } }; this.wanted = project.profile
     this.storage = storage; this.base = { ...base }; this.baseSettings = settings
     this.states.clear(); this.nav = []; this.navAt = -1; this.undoStack = []; this.redoStack = []; this.builds.clear(); this.refs = null
@@ -130,12 +134,25 @@ export class App {
     const names = new Map(), text = this.editor.text
     const unit = this.unitFor(id), toks = this.readOnly(id) ? lex(text).toks : unit?.tree.toks
     if (unit) for (const w of this.an.worlds.values()) for (const [k, s] of this.refsIn(w, id, unit) || []) if (toks[k] && !names.has(toks[k].from)) names.set(toks[k].from, s.kind)
-    this.editor.annotate((this.an.problems.get(id) || []).map(p => ({ ...p, text: this.problemText(p) })), names, [])
+    this.editor.annotate(this.problemsOf(id).map(p => ({ ...p, text: this.problemText(p) })), names, [])
     this.markSame()
   }
+  /** What the analysis and the compiler found in a document. */
+  problemsOf(id, tid) {
+    // The compiler has the last word on what it has checked: doubts of the analysis stay only where it sees an error too.
+    const an = this.analysis(), toks = an.units.get(id)?.tree.toks || [], l = this.compiled.filter(p => p.doc === id)
+    const fine = p => p.severity === 'error' && doubtful(p) && (tid ? [tid] : p.targets.length ? p.targets : this.project.targets).every(t => this.checked.has(t)) && !l.some(q => q.severity === 'error' && toks[q.tok]?.from >= p.from && toks[q.tok].from < Math.max(p.to, p.from + 1))
+    const own = (an.problems.get(id) || []).filter(p => !fine(p)); if (!l.length) return own
+    const all = [...own]
+    for (const p of l) {
+      const t = toks[p.tok]; if (!t || own.some(q => q.severity === p.severity && q.from <= t.from && t.from < Math.max(q.to, q.from + 1))) continue
+      all.push({ ...p, from: t.from, to: t.to, everywhere: [...this.compiledFor].every(x => p.targets.includes(x)) })
+    }
+    return all.sort((a, b) => a.from - b.from)
+  }
   problemText(p) { return cap(p.msg) + (p.targets.length && !p.everywhere ? ` (${p.targets.map(t => target(t).short).join(', ')} only)` : '') }
-  allProblems() {
-    const an = this.analysis(), order = [...an.problems.values()].flat()
+  allProblems(tid) {
+    const an = this.analysis(), order = [...new Set([...an.problems.keys(), ...this.compiled.map(p => p.doc)])].flatMap(id => this.problemsOf(id, tid))
     return order.sort((a, b) => (a.severity === 'error' ? 0 : 1) - (b.severity === 'error' ? 0 : 1) || a.doc.localeCompare(b.doc) || a.from - b.from)
   }
   errors() { return this.allProblems().filter(p => p.severity === 'error') }

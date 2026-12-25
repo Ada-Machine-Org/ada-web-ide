@@ -264,7 +264,13 @@ export function parse(src) {
         handled(segs); segs.push(closing('return', null, a))
         return { kind: 'return', a, b: p, segs }
       }
-      case 'with': case 'use': case 'limited': case 'private': return simple(t.v === 'use' ? 'use' : 'with', a)
+      case 'private':
+        if (/^(package|procedure|function|generic)$/.test(v(p + 1))) {        // a private child unit
+          p++; const unit = item(), [first, ...more] = unit.segs; unit.a = a; if (unit.a0 !== undefined) unit.a0 = a
+          unit.segs = [first.line ? { ...first, line: [a, first.line[1]] } : first, ...more]; return unit
+        }
+      // falls through
+      case 'with': case 'use': case 'limited': return simple(t.v === 'use' ? 'use' : 'with', a)
       case 'subtype': case 'pragma': return simple(t.v, a)
       case 'null': case 'exit': case 'goto': case 'raise': case 'delay': case 'requeue': case 'abort': case 'terminate':
         return simple(t.v, a, semi(p))

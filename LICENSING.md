@@ -4,6 +4,7 @@
 |---|---|
 | The IDE: everything in this repository that is not listed below | [AGPL-3.0-or-later](LICENSE.txt) |
 | Ada code for targets: `data/`, and Ada code the IDE generates | [Apache-2.0 WITH LLVM-exception](data/LICENSE.txt) |
+| `compiler/`: the Ada compiler, runtimes and libraries, as separate programs | GPL-3.0-or-later and others, see [compiler/README.md](compiler/README.md), which also says where the source is |
 | `vendor/codemirror.js` | MIT, notices in [vendor/LICENSE-codemirror.txt](vendor/LICENSE-codemirror.txt) |
 | `fonts/` | SIL Open Font License 1.1, texts in `fonts/` |
 | `assets/logo.png` | Logo of the [Ada Machine organisation](https://github.com/Ada-Machine-Org), cropped and scaled. All rights reserved, see [Name and logo](#name-and-logo) |
@@ -35,4 +36,4 @@ Section 13 of the AGPL applies: a modified version that people use over a networ
 
 ## Not covered here
 
-Runtimes and crates that a build links into the firmware keep their own licences.
+Runtimes and crates that a build links into the firmware keep their own licences: [what the compiler in the browser adds](compiler/README.md).

@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { lex } from '../../src/ada/syntax.js'
 const { chromium } = createRequire(import.meta.url)('playwright')
@@ -11,14 +12,15 @@ const server = spawn('node', ['tools/serve.mjs', PORT], { cwd: root, stdio: ['ig
 const browser = await chromium.launch(), results = []
 const words = s => lex(s).toks.map(t => t.s).join(' ')
 
-async function scene(name, opt, f) {
+async function scene(name, { quiet, ...opt }, f) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...opt }), page = await ctx.newPage(), bad = []
-  page.on('pageerror', e => bad.push(e.stack.slice(0, 500))); page.on('console', m => m.type() === 'error' && bad.push(m.text()))
+  page.on('pageerror', e => bad.push(e.stack.slice(0, 500))); page.on('console', m => m.type() === 'error' && !quiet?.test(m.text()) && bad.push(m.text()))
   const t = {
     page, key: k => page.keyboard.press(k), wait: ms => page.waitForTimeout(ms), text: () => page.evaluate(() => adaIde.app.editor.text), doc: () => page.evaluate(() => adaIde.app.doc),
     app: (f, a) => page.evaluate(f, a), toast: () => page.locator('#toast').innerText(), shot: n => shots && page.screenshot({ path: `${shots}/${n}.png` }),
     cursor: (doc, needle, off = 0, len = 0) => page.evaluate(([doc, needle, off, len]) => { const a = adaIde.app; if (doc) a.open(doc); const i = a.editor.text.indexOf(needle); if (i < 0) throw new Error('not found: ' + needle); a.editor.select(i + off, i + off + len) }, [doc, needle, off, len]),
     sel: () => page.evaluate(() => { const s = adaIde.app.editor.view.state; return s.sliceDoc(s.selection.main.from, s.selection.main.to) }),
+    built: () => page.waitForFunction(() => { const b = [...adaIde.app.builds.values()]; return b.length === adaIde.app.project.targets.length && b.every(x => x.state !== 'run') }, null, { timeout: 90000 }),
     clean: async () => assert.deepEqual(await page.evaluate(() => adaIde.app.errors().map(p => p.doc + ': ' + p.msg)), []),
   }
   try { await page.goto(`http://localhost:${PORT}/`); await page.waitForFunction(() => window.adaIde); await t.app(() => adaIde.setSpeed(0.1)); await t.wait(150); await f(t, page); assert.deepEqual(bad, []); results.push(['ok', name]) } catch (e) { results.push(['FAIL', name, (e.stack || e).toString().slice(0, 900), ...bad]); await page.screenshot({ path: `${shots || '/tmp'}/fail-${name.replace(/\W+/g, '-').slice(0, 40)}.png` }).catch(() => {}) }
@@ -74,7 +76,7 @@ const scenes = [
     await p.click('#targets'); await p.click('#target-uno'); await p.click('#target-esp32c3'); await t.shot('targets'); await t.key('Escape'); await p.click('#runtime'); assert.ok(await p.locator('#rt-embedded').isDisabled()); await p.click('#rt-light-tasking'); await t.wait(100); assert.match(await p.locator('#runtime').innerText(), /light-tasking/)
     await p.click('#targets'); await p.click('#target-uno'); await t.wait(100); assert.match(await t.toast(), /lowered to light/); await t.key('Escape'); await t.app(() => { const a = adaIde.app, d = 'board@esp32c3#spec'; a.change('Break one variant', { ...a.project.docs, [d]: a.project.docs[d].replace(/\bReport\b/g, 'Tell') }) }); await t.wait(200); assert.match(await p.locator('#st-problems').innerText(), /error/)
     await p.click('#st-problems'); assert.match(await p.locator('#panel-body').innerText(), /ESP32-C3 only/); await t.shot('problems')
-    await t.key('Control+r'); await t.wait(1800); const b = await p.locator('#panel-body').innerText(); assert.match(b, /ESP32-C3 DevKit\s+\d+ error/); assert.match(b, /Raspberry Pi Pico\s+Compiled/); await t.shot('build-mixed')
+    await t.key('Control+r'); await t.built(); const b = await p.locator('#panel-body').innerText(); assert.match(b, /ESP32-C3 DevKit\s+\d+ error/); assert.match(b, /Raspberry Pi Pico\s+Compiled/); await t.shot('build-mixed')
   }],
   ['upload to two boards, monitor leads back to the source', {}, async (t, p) => {
     await t.key('Control+u'); await p.locator('text=Connect Pico').click(); await t.shot('device'); await p.locator('dialog button.primary').click(); await p.locator('text=Connect Uno').click(); await p.locator('dialog button.primary').click()
@@ -146,7 +148,7 @@ const scenes = [
     await t.cursor('board@uno#spec', 'Machine.Blocking.Delays', 18); await t.key('F12'); await t.wait(150); const a = await t.text(); await t.key('Enter'); await p.keyboard.type('x'); await t.key('Tab'); assert.equal(await t.text(), a)
   }],
   ['another project starts clean, also during an upload', {}, async (t, p) => {
-    await t.app(() => adaIde.setSpeed(1)); await t.key('Control+u'); await p.locator('text=Connect Uno').click({ timeout: 9000 }); await p.locator('dialog button.primary').click(); await t.wait(300)
+    await t.app(() => adaIde.setSpeed(1)); await t.key('Control+u'); await t.wait(60); await t.built(); await p.locator('text=Connect Uno').click(); await p.locator('dialog button.primary').click(); await t.wait(300)
     await t.key('Control+r'); assert.match(await t.toast(), /being written/)
     await p.click('#project'); await p.locator('text=Open folder').click(); await p.locator('dialog button.primary').click(); await t.wait(3500); assert.equal(await t.app(() => adaIde.app.live.size + adaIde.app.builds.size), 0)
   }],
@@ -179,8 +181,60 @@ const scenes = [
     await p.addInitScript(() => { const k = 'ada-web-ide/1', s = JSON.parse(localStorage.getItem(k)); if (s && !s.project.targets.includes('nucleo')) { s.project.targets.push('nucleo'); s.settings.targets.push('nucleo'); s.project.docs['board@nucleo#spec'] = 'package Board is\nend Board;\n'; localStorage.setItem(k, JSON.stringify(s)) } })
     await p.reload(); await p.waitForFunction(() => window.adaIde); assert.deepEqual(await t.app(() => adaIde.app.project.targets), ['pico', 'uno']); assert.match(await t.app(() => adaIde.app.project.docs['climate.alarm#spec']), /30\.0/); await t.clean()
   }],
+  ['Check compiles for real, and the image can be saved', {}, async (t, p) => {
+    await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /Raspberry Pi Pico\s+Compiled\s+Save UF2[^]*Arduino Uno R3\s+Compiled\s+Save HEX/); await t.shot('compiled'); assert.deepEqual(await t.app(() => adaIde.app.allProblems()), [])
+    for (const [type, name, start] of [['UF2', 'climate_station.uf2', /^UF2\n/], ['HEX', 'climate_station.hex', /^:10/]]) { const [d] = await Promise.all([p.waitForEvent('download'), p.locator(`text=Save ${type}`).click()]); assert.equal(d.suggestedFilename(), name); assert.match(fs.readFileSync(await d.path(), 'latin1'), start); assert.match(await t.toast(), type === 'UF2' ? /RPI-RP2/ : /avrdude.*climate_station\.hex/) }
+    await t.key('Control+u'); await t.wait(60); await t.built(); await p.locator('text=Connect Uno').click(); await p.locator('dialog button.primary').click(); await p.waitForFunction(() => adaIde.app.live.size === 1); await p.click('#tab-build'); assert.match(await p.locator('#panel-body').innerText(), /Running on a simulated board/)
+  }],
+  ['a message of the compiler appears at its place and goes with the next edit', {}, async (t, p) => {
+    await t.cursor('main#body', 'Healthy : Boolean;', 0, 18); await p.keyboard.type('Healthy : Boolean := 3;'); await t.wait(400); await t.clean(); await t.key('Control+r'); await t.wait(60); await t.built()
+    assert.match(await p.locator('#panel-body').innerText(), /Pico\s+1 error[^]*Uno R3\s+1 error/); await t.cursor('climate#spec', 'package'); await p.locator('.does >> text=Show').first().click(); await t.wait(150); assert.equal(await t.doc(), 'main#body'); assert.match(await p.locator('#panel-body').innerText(), /Expected type "Standard\.Boolean"[^(]*Main/); await t.shot('compiler-error')
+    const at = () => t.app(() => { const [e] = adaIde.app.errors(), x = adaIde.app.editor.text; return x.slice(e.from, e.to) }); assert.equal(await at(), '3'); assert.match(await p.locator('#st-problems').innerText(), /1 error/); assert.equal(await p.locator('.cm-content .cm-lintRange-error, .cm-content [class*=err]').count() > 0, true)
+    await p.setViewportSize({ width: 760, height: 800 }); await t.wait(300); assert.equal(await at(), '3', 'it moves with the layout')
+    await t.cursor('main#body', ':= 3', 3, 1); await p.keyboard.type('True'); await t.wait(400); await t.clean(); await t.key('Control+r'); await t.wait(60); await t.built(); await t.clean()
+  }],
+  ['an edit during a build keeps its messages away, a second Check replaces the first', {}, async (t, p) => {
+    await t.cursor('main#body', 'Healthy : Boolean;', 0, 18); await p.keyboard.type('Healthy : Boolean := 3;'); await t.wait(400); await t.key('Control+r'); await t.wait(30); await t.cursor('main#body', ':= 3', 3, 1); await p.keyboard.type('True'); await t.built(); await t.wait(300); await t.clean()
+    await p.locator('text=Show').first().click().catch(() => {}); await p.click('#tab-build'); assert.match(await p.locator('#panel-body').innerText(), /changed since this build/)
+    await t.key('Control+r'); await t.wait(20); await t.key('Control+r'); await t.wait(20); await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /Pico\s+Compiled[^]*Uno R3\s+Compiled/)
+  }],
+  ['without its download the compiler says so, and tries again', { quiet: /ERR_FAILED|could not|Failed to fetch/ }, async (t, p) => {
+    await p.route('**/compiler/*', r => r.abort()); await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /could not be loaded/); await t.shot('no-compiler')
+    await p.unroute('**/compiler/*'); await p.locator('text=Try again').first().click(); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /Pico\s+Compiled[^]*Uno R3\s+Compiled/)
+  }],
+  ['Upload is still an upload after the download was repeated', { quiet: /ERR_FAILED|could not|Failed to fetch/ }, async (t, p) => {
+    await p.route('**/compiler/*.gz', r => r.abort()); await t.key('Control+u'); await t.wait(60); await t.built(); await p.unroute('**/compiler/*.gz'); await p.locator('text=Try again').first().click(); await t.wait(60); await t.built(); assert.equal(await p.locator('text=/^Connect (Pico|Uno)/').count(), 2)
+  }],
+  ['workers that do not load are no dead end', { quiet: /ERR_FAILED|did not load|Failed to load/ }, async (t, p) => {
+    await p.route('**/worker.js', r => r.abort()); await p.route('**/*.pack.gz', async r => { await new Promise(ok => setTimeout(ok, 2500)); await r.continue() }); await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /could not be loaded/)
+    await p.unroute('**/worker.js'); await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /Pico\s+Compiled[^]*Uno R3\s+Compiled/)
+  }],
+  ['what cannot work says why, and the compiler overrules the analysis', {}, async (t, p) => {
+    const put = async docs => { await t.app(docs => { const a = adaIde.app; a.load(a.sample('blink'), { kind: 'browser' }); a.setTargets(['uno']); const P = { ...a.project, docs: { ...a.project.docs, ...docs } }; for (const d in P.docs) if (P.docs[d] === null) delete P.docs[d]; a.load(P, { kind: 'browser' }) }, docs); await t.key('Control+r'); await t.wait(60); await t.built(); return p.locator('#panel-body').innerText() }
+    assert.match(await put({ 'main#body': `with Board;\nprocedure Main is\n   type B is mod 256;\n   type A is array (1 .. 4000) of B with Volatile_Components;\n   X : A;\nbegin\n   Board.Setup;\n   for I in X'Range loop X (I) := 1; end loop;\nend Main;\n` }), /Too large\s+The start procedure needs 4,00\d bytes of stack/); await t.shot('too-large')
+    assert.match(await put({ 'main#body': 'procedure Main is\n   type I is interface;\n   type A is new I with null record;\n   X : A;\nbegin\n   null;\nend Main;\n' }), /1 error/); await p.locator('.does >> text=Show').click(); assert.match(await p.locator('#panel-body').innerText(), /fault of the compiler/)
+    assert.match(await put({ 'main#body': null }), /No procedure to start with/); await p.locator('text=Add Main').first().click(); await t.wait(200); assert.equal(await t.doc(), 'main#body')
+    assert.match(await put({ 'data#spec': 'package Data is\n   type B is mod 256;\nend Data;\n', 'main#body': 'with Data;\nprocedure Main is\n   X : Data.B := 1 with Volatile;\nbegin\n   X := Data."+" (X, 1);\nend Main;\n' }), /Compiled/); await t.clean()
+    // A wrong finding of the analysis, made up here, goes once the compiler accepts the program, and comes back with the next change.
+    await t.app(() => { const a = adaIde.app; a.an.problems.set('main#body', [{ severity: 'error', msg: 'made up', code: 'undefined', from: 0, to: 4, doc: 'main#body', targets: ['uno'] }]); a.stale = true }); assert.equal(await t.app(() => adaIde.app.errors().length), 1)
+    await t.app(() => { adaIde.app.editor.layout = () => {}; adaIde.app.dirty = false }); await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /Compiled/); await t.clean()
+  }],
+  ['one real error brings no false ones back', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = { ...a.sample('blink'), targets: ['uno'] }; P.docs = { ...P.docs, 'main#body': 'with Board;\nprocedure Main is\n   X : Integer := "a";\nbegin\n   Board.Setup;\nend Main;\n', 'data#spec': 'package Data is\n   Y : Integer := 1;\nend Data;\n' }; a.load(P, { kind: 'browser' })
+      a.an.problems.set('data#spec', [{ severity: 'error', msg: 'made up', code: 'undefined', from: 0, to: 4, doc: 'data#spec', targets: ['uno'] }]); a.editor.layout = () => {}; a.dirty = false })
+    await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /\b1 error\b/); assert.equal(await t.app(() => adaIde.app.errors().length), 1)
+  }],
+  ['Show copes with a package that is gone', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app, P = { ...a.project, docs: { ...a.project.docs, 'extra#spec': 'package Extra is\n   X : Integer := True;\nend Extra;\n' } }; a.load(P, { kind: 'browser' }) }); await t.key('Control+r'); await t.wait(60); await t.built(); await t.app(() => adaIde.app.deletePackage('extra')); await t.wait(100); await p.click('#tab-build'); await p.locator('.does >> text=Show').first().click(); assert.match(await t.toast(), /changed since/); assert.equal(await t.doc(), 'main#body')
+  }],
+  ['what has no compiler yet is called simulated', {}, async (t, p) => {
+    await t.app(() => { const a = adaIde.app; a.load(a.sample('two_tasks'), { kind: 'browser' }) }); await t.key('Control+r'); await t.wait(60); await t.built(); const b = await p.locator('#panel-body').innerText(); assert.match(b, /Pico\s+Compiled\s+Save UF2[^]*light_tasking_rp2040/); assert.match(b, /ESP32-C3 DevKit\s+Simulated\s+The compiler in the browser does not cover ESP32-C3/); assert.equal(await p.locator('text=/^Save (UF2|HEX)/').count(), 1); await t.shot('simulated')
+  }],
+  ['the way to the privacy statement is on the page', {}, async (t, p) => {
+    for (const w of [1280, 400]) { await p.setViewportSize({ width: w, height: 800 }); await t.wait(80); const b = await p.locator('#privacy').boundingBox(); assert.ok(b && b.x >= 0 && b.x + b.width <= w, `visible at ${w}`) } assert.match(await p.getAttribute('#privacy', 'href'), /^https:\/\/docs\.github\.com\/.*github-general-privacy-statement$/); await t.shot('w400')
+  }],
   ['about names the licences and every text is there', {}, async (t, p) => {
-    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 6); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
+    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 9); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
   }],
   ['the logo leads to the organisation', {}, async (t, p) => {
     const url = 'https://github.com/Ada-Machine-Org', to = async sel => { const [n] = await Promise.all([p.context().waitForEvent('page'), p.click(sel)]); const u = await n.evaluate(() => location.href).catch(() => ''); await n.close(); return u }

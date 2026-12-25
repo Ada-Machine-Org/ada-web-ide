@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 // Wires commands, keys, build and upload to the views.
-import { h, $, fill, icon, keyLabel, isMac } from './dom.js'
+import { h, $, fill, icon, keyLabel, isMac, plural } from './dom.js'
 import { App, docInfoSafe } from './app.js'
 import { Tree, Panel, crates, header, editorHead, status, mark } from './views.js'
 import { toast, menu, popover, ask, palette, closeAll, changesOf, setHome } from './overlays.js'
@@ -10,8 +10,11 @@ import * as R from '../ada/refactor.js'
 import { format } from '../ada/format.js'
 import { signature } from '../ada/model.js'
 import { docId, docInfo } from '../platform/project.js'
-import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile } from '../platform/targets.js'
+import { program, place, merge, misfit, doubtful } from '../platform/program.js'
+import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
+import { Compiler } from '../compiler/compiler.js'
+import { kitFor, Misfit } from '../compiler/driver.js'
 
 const library = await (await fetch(new URL('../../data/library.json', import.meta.url))).json()
 const app = new App(library); app.onToast = toast
@@ -107,29 +110,63 @@ function runtimePop() {
 
 // ---- build, upload, monitor --------------------------------------------------------
 let runNo = 0
+const gnat = new Compiler(new URL('../../compiler/', import.meta.url))
+const kitOf = id => kitFor(id, effective(target(id), app.project.profile))
+const mb = n => (n / 1e6).toFixed(1)
+/** Open a problem, unless its package is gone. */
+const show = p => { panel.show('problems'); if (app.project.docs[p.doc] === undefined) return toast('The source has changed since this build.'); app.open(p.doc, null, p.from === undefined ? {} : { pos: p.from }) }
+/** Compile for one target with the real compiler. -> result, or null when the run is over for this target. */
+async function compile(id, kit, prog, set, alive, again) {
+  let at = 0
+  const loading = setInterval(() => { const p = gnat.progress(kit); if (p.got < p.total) set(id, { step: `Load the compiler, ${mb(p.got)} of ${mb(p.total)} MB`, at: 0.1 * p.got / p.total }) }, 120)
+  const found = list => { if (app.stale || !alive()) return; app.compiledFor.add(id); for (const m of list) { const p = place(prog, m, id); if (p) merge(app.compiled, p) } app.refresh() }
+  const step = (s, done, known) => { clearInterval(loading); at = Math.max(at, done ? 0.1 + 0.7 * done / known : s === 'Bind' ? 0.84 : 0.92); set(id, { step: s, at }) }
+  try {
+    const r = await gnat.build(kit, prog, step, alive); if (!app.stale && alive()) app.checked.add(id); found(r.problems)
+    const no = misfit(r, target(id)); if (no) throw new Misfit(no); return r
+  } catch (e) {
+    if (!alive()) return null
+    if (e.problems) {
+      if (!app.stale) app.checked.add(id)
+      found(e.problems); const first = place(prog, e.problems.find(p => p.severity === 'error'), id), all = () => app.allProblems(id).filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id)))
+      set(id, { state: 'failed', step: plural(Math.max(1, all().length), 'error'), action: { label: 'Show', run: () => show(all().find(p => p.code === 'compiler') || all()[0] || first) } })
+    } else if (e instanceof Misfit) set(id, { state: 'failed', step: e.title, detail: e.message })
+    else { console.warn(e); const got = gnat.modules && gnat.done?.[kit] && !e.unloaded; set(id, { state: 'failed', step: got ? 'The compiler stopped' : 'The compiler could not be loaded', detail: e.message.trim().slice(0, 1500), action: got ? null : { label: 'Try again', run: again } }) }
+    return null
+  } finally { clearInterval(loading) }
+}
+/** The image, for the drive of the Pico or for avrdude. */
+function saveImage(id, r) {
+  const name = app.project.name.toLowerCase() + r.name.slice(r.name.lastIndexOf('.')), a = h('a', { href: URL.createObjectURL(new Blob([r.file], { type: 'application/octet-stream' })), download: name })
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000); toast(target(id).image.how.replaceAll('$', name))
+}
 const writing = () => [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll()
   const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map()
+  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => [id, { kit: kitOf(id), prog: program(stored, id) }]))
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
   panel.show('build')
   const flash = async id => {
     app.live.delete(id)
-    for await (const s of upload(id)) if (!set(id, { state: 'run', writing: true, step: s.step === 'Running' ? s.step : `Upload: ${s.step}`, at: s.at, action: null })) return
-    app.live.set(id, new Firmware(id, an)); set(id, { state: 'done', writing: false, step: 'Running on the board', live: true }); listen()
+    for await (const s of upload(id)) if (!set(id, { state: 'run', writing: true, step: `Upload, simulated: ${s.step}`, at: s.at, action: null })) return
+    app.live.set(id, new Firmware(id, an)); set(id, { state: 'done', writing: false, step: 'Running on a simulated board', live: true }); listen()
     if (ids.every(x => app.builds.get(x)?.state === 'done') && [...app.live.values()].some(f => f.reports)) panel.show('monitor')
   }
   await Promise.all(ids.map(async id => {
-    const bad = [...an.problems.values()].flat().filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id)))
-    set(id, { state: 'run', step: 'Start', at: 0 })
-    if (bad.length) { await sleep(250); set(id, { state: 'failed', step: `${bad.length} ${bad.length === 1 ? 'error' : 'errors'}`, action: { label: 'Show', run: () => { panel.show('problems'); app.open(bad[0].doc, null, { pos: bad[0].from }) } } }); return }
-    let r; for await (const s of build(an, id)) { r = s; if (!set(id, { step: s.step, at: s.at })) return }
-    set(id, { flash: r.flash, ram: r.ram, state: 'done', step: 'Compiled' })
+    const bad = [...an.problems.values()].flat().filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id))), { kit, prog } = jobs.get(id)
+    set(id, { state: 'run', step: 'Start', at: 0, sim: !kit })
+    if (kit ? bad.some(p => !doubtful(p)) : bad.length) { await sleep(250); set(id, { state: 'failed', step: `${bad.length} ${bad.length === 1 ? 'error' : 'errors'}`, action: { label: 'Show', run: () => show(bad[0]) } }); return }
+    if (kit && !prog.main) { set(id, { state: 'failed', step: 'No procedure to start with', action: { label: 'Add Main', run: act.addMain } }); return }
+    let r
+    if (kit) { r = await compile(id, kit, prog, set, alive, () => make(send)); if (!r) return } else for await (const s of build(an, id)) { r = s; if (!set(id, { step: `Simulated: ${s.step}`, at: s.at })) return }
+    const compiled = kit ? 'Compiled' : 'Simulated', image = target(id).image
+    set(id, { flash: r.flash, ram: r.ram, state: 'done', step: compiled, sim: !kit, detail: kit ? null : `The compiler in the browser does not cover ${target(id).short} with the ${prof} runtime yet. Types were not checked, and the sizes are invented.`, save: kit && { label: `Save ${image.type}`, run: () => saveImage(id, r) } })
     if (!send) return
     const t = target(id)
-    if (app.devices.has(id)) return t.link.hold ? set(id, { state: 'wait', step: 'Compiled', action: { label: `${t.short} is ready`, run: () => flash(id) } }) : flash(id)
-    set(id, { state: 'wait', step: 'Compiled, waiting for the board', action: { label: `Connect ${target(id).short}`, run: () => D.pickDevice(target(id), () => { app.devices.set(id, true); flash(id) }) } })
+    if (app.devices.has(id)) return t.link.hold ? set(id, { state: 'wait', step: compiled, action: { label: `${t.short} is ready`, run: () => flash(id) } }) : flash(id)
+    set(id, { state: 'wait', step: `${compiled}, waiting for the board`, action: { label: `Connect ${target(id).short}`, run: () => D.pickDevice(target(id), () => { app.devices.set(id, true); flash(id) }) } })
   }))
 }
 let ticker = null, t0 = 0

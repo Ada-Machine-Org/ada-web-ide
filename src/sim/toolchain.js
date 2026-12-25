@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SIMULATED. Stands where the in-browser compiler, the uploader and the serial
-// monitor will be. Problems are real (they come from the IDE's own analysis);
-// build steps, sizes, transfers and measurements are invented.
+// SIMULATED. Stands where the uploader and the serial monitor will be, and where
+// the compiler has no kit yet (see kitFor in src/compiler/driver.js). Its build
+// steps, sizes, transfers and measurements are invented.
 import { target } from '../platform/targets.js'
 import { num } from '../ada/model.js'
 
@@ -11,7 +11,7 @@ export const setSpeed = s => { SPEED = s }
 
 const loaded = new Set()
 
-/** Backend interface the real compiler has to meet: async generator of steps for one target. */
+/** Pretended build for a target without a compiler. */
 export async function* build(analysis, tid) {
   const t = target(tid), w = analysis.worlds.get(tid), own = w.units.filter(u => u.origin === 'project')
   const names = [...new Set(own.map(u => u.name))]

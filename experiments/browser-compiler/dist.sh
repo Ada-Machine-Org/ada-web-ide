@@ -1,15 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# What the page loads: board libraries and the sample programs next to the compiler. WORK=... WC=... dist.sh
+# Puts what the IDE loads into compiler/: the compiler from $WC/dist and one library per kit. WORK=... WC=... dist.sh
 set -euo pipefail
-cd "$(dirname "$0")"
-for b in pico uno; do node pack.mjs $b "$WC/dist" "$WC/dist/$b.pack.gz"; done
-python3 - "$WC/dist/samples.json" <<'P'
-import json, os, sys
-root, out = '../../data/projects', {}
-read = lambda d: {f: open(f'{d}/{f}').read() for f in sorted(os.listdir(d))}
-for p in ('blink', 'climate_station'):
-    out[p] = {'src': read(f'{root}/{p}/src'), 'boards': {b: read(f'{root}/{p}/boards/{b}') for b in ('pico', 'uno')}}
-json.dump(out, open(sys.argv[1], 'w'))
-P
-ln -sfn "$WC/dist" web/dist
+cd "$(dirname "$0")"; out=../../compiler
+if [ ! -d "$WORK/tasking" ]; then       # the tasking runtime for the Pico; not needed by the native experiment
+  mkdir "$WORK/tasking.part"; (cd "$WORK/tasking.part" && ALIRE_SETTINGS_DIR=$WORK/alire "$WORK/tc/alr/bin/alr" -n get light_tasking_rp2040=16.1.0); mv "$WORK/tasking.part" "$WORK/tasking"
+fi
+for k in pico pico-tasking uno; do node pack.mjs $k "$WC/dist" "$WC/dist/$k.pack.gz"; done
+cp "$WC"/dist/{gnat1.wasm,gnatbind.wasm,pico.pack,pico-tasking.pack,uno.pack}.gz $out/
