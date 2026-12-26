@@ -28,6 +28,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico and the Uno; the stack was compared with emulators, not with a board |
 | Code in the mouse-over looks as in the editor | Same colours, ligatures and layout as the source view, laid out for the width of the pop-up ([plan](#code-in-the-mouse-over)) | Planned; today plain text in the code font |
+| Disassembly view | The machine instructions of a subprogram, next to its source, for each target ([plan](#disassembly-view)) | Planned |
 | Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([details](#shared-sessions-stretch-goal)) | **Works within one network**, with a link and a reply code; tried only with several browser windows on one computer. Different networks need a relay |
 
 Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
@@ -267,6 +268,19 @@ The runtime menu shows one line per runtime. That is enough to choose if you kno
 - **Links from problems:** a message such as "needs light-tasking" opens the description at the restriction that caused it.
 - **Tests:** for each statement about what works, a small program that has to compile, or has to be refused, with that runtime.
 
+## Disassembly view
+
+Shows what the compiler made of a subprogram. Planned, not started.
+
+- **Where:** a tab in the panel below the source, for the subprogram at the cursor. "Show disassembly" opens it from the command palette, by a shortcut, and from the costs in the mouse-over. With several targets selected there is one view for each, chosen as in the costs.
+- **What it shows:** address, bytes and instruction, grouped under the source line they come from. Calls, jumps and addresses of data carry the names used in the program, and a click follows them. Registers of the chip carry their names from Ada Machine's register packages, where the address is known.
+- **Moves with the source:** the cursor in the source marks its instructions, and a click on an instruction marks its line. Code of an inlined subprogram names where it comes from. An optimized line can have instructions in several places, and all of them are marked.
+- **From the last build:** the view reads the image that would be uploaded, so it shows exactly what runs on the board. After an edit it says that it is out of date, as the costs do. The start code and the runtime can be shown too, without source if there is none.
+- **How:** the `costs` module already reads the image, its symbols and its line numbers, and recognizes the instructions that change the stack or the flow. It gets a full decoder in Ada for the three instruction sets: Thumb of the Cortex-M0+, AVR and RV32IMC. The compiler needs no larger download, and the view works offline.
+- **Also useful:** clock cycles per instruction where the manuals give a fixed number; copying the listing as text; comparing it with the build before, to see what a change did.
+- **Not included:** stepping through the program or reading registers on the board. That needs a debugger, which is not planned.
+- **Tests:** every instruction of all example images is decoded and compared with `llvm-objdump`, as is every possible 16-bit code. Codes that are not instructions are shown as data and never stop the view.
+
 ## Offline web app
 
 The page becomes a web app that can be installed and works without a network. A service worker answers requests from a copy in the browser. Planned, not started.
@@ -305,6 +319,7 @@ The page becomes a web app that can be installed and works without a network. A 
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([plan](#offline-web-app)) |
 | 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([plan](#descriptions-of-the-runtimes)) |
 | 11. Code in the mouse-over | A declaration in the pop-up has the same colours, fonts and layout as in an editor of that width ([plan](#code-in-the-mouse-over)) |
+| 12. Disassembly view | For each subprogram of the last build, its instructions with addresses, names and source lines, the same as `llvm-objdump` decodes ([plan](#disassembly-view)) |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
 
 ## Licences
