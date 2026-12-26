@@ -63,6 +63,17 @@ test('text nested too deeply is an error, and the module goes on', () => {
   compare('nested 150 times', deep(150), [79]); for (const n of [250, 50000]) { assert.match(Syntax.parse(deep(n)).errors[0].msg, /nested too deeply/); assert.equal(Format.formatEdits(deep(n)), null) }
   assert.equal(Format.format('X:=1;'), 'X := 1;\n')
 })
+test('an accept statement belongs to the entry with the same parameters', () => {
+  const linked = (entries, code, name) => {                 // tokens of the spec that count as the same symbol as the first `name` of the accept statement
+    const s = Model.declare(`package P is task T is ${entries} end T; end P;`, { part: 'spec' }), b = Model.declare(`package body P is task body T is begin ${code} end T; end P;`, { part: 'body' }), w = new Model.World([s, b], null)
+    const at = (u, n, from = 0) => u.symbols.filter(x => x.name === n && x.tok >= from), mine = at(b, name)[0]; assert.ok(mine, name)
+    return s.symbols.filter(x => x.kind === 'param' && w.canonical(x) === w.canonical(mine)).map(x => x.tok)
+  }
+  const a = src => Syntax.lex(`package P is task T is ${src} end T; end P;`).toks.flatMap((t, i) => t.s === 'A' ? [i] : [])
+  const two = 'entry E (A, B : Integer); entry E (A : Integer);', none = 'entry E (A : Integer); entry E;'
+  assert.deepEqual(linked(two, 'accept E (A : Integer) do null; end E;', 'A'), [a(two)[1]]); assert.deepEqual(linked(two, 'accept E (A, B : Integer) do null; end E;', 'A'), [a(two)[0]])
+  assert.deepEqual(linked(none, 'accept E do <<L>> null; end E;', 'L'), []); assert.deepEqual(linked(none, 'accept E; accept E (A : Integer);', 'A'), a(none))
+})
 test('a text with a hundred thousand errors does not stop the module', () => {
   const l = Syntax.parse("\x01' ".repeat(100000)).errors; assert.equal(l.length, 100001); assert.ok(l.every((e, i) => !i || l[i - 1].from <= e.from)); assert.deepEqual(Syntax.parse('X := 1;').errors, [])
 })

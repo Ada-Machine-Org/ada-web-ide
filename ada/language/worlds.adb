@@ -310,6 +310,7 @@ package body Worlds is
       procedure Link_Accept (U : Unit_Access; Scope : Integer) is
          S       : Integer := U.D.Scopes.Data (Scope).Parent;
          A, E, P : Ref;
+         Same    : Boolean;
       begin
          while S /= None and then U.D.Scopes.Data (S).Owner = None loop
             S := U.D.Scopes.Data (S).Parent;
@@ -321,14 +322,15 @@ package body Worlds is
          E := (A.U, First_Of (A.U, Members_Of (A), Value (U, U.D.Scopes.Data (Scope).A + 1)));
          while E.S /= None loop
             P := (U, First_In (U, Scope));
+            Same := True;
             for I in 0 .. Sym (E).Parameters - 1 loop
-               exit when P.S = None or else Sym (P).Lower /= Sym (Parameter_Of (E, I)).Lower;
+               Same := P.S /= None and then Is_Kind (P, Parameter) and then Sym (P).Lower = Sym (Parameter_Of (E, I)).Lower;
+               exit when not Same;
                Next (P);
             end loop;
-            if Is_Kind (E, Subprogram_Symbol) and then (P.S = None or else Sym (P).Kind /= Parameter) then
+            if Same and then Is_Kind (E, Subprogram_Symbol) and then (P.S = None or else not Is_Kind (P, Parameter)) then
                P := (U, First_In (U, Scope));
                for I in 0 .. Sym (E).Parameters - 1 loop
-                  exit when P.S = None;
                   Add_Link (W, Parameter_Of (E, I), P);
                   Next (P);
                end loop;
