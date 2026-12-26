@@ -782,6 +782,8 @@ package body Syntax is
                return Simple (Abort_Stmt, A, Semi (P));
             when K_Terminate =>
                return Simple (Terminate_Stmt, A, Semi (P));
+            when K_End =>
+               Fail ("unexpected ""end""");
             when others =>
                Fail ("unexpected """ & Img (P) & """");
          end case;

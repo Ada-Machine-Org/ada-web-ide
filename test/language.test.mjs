@@ -37,6 +37,7 @@ test('varied samples: same tokens, tree and layout', () => {
   for (let i = 0; i < 700 * ROUNDS; i++) { const [name, src] = pick(small), s = vary(src, next).toWellFormed(); compare(`${name}, variation ${i} of seed ${SEED}`, s, [pick(WIDTHS)], next(3) ? -1 : next(s.length + 1)); if (Format.formatEdits(s)) laid++ }
   assert.ok(laid > 200, 'most variations can still be laid out')
 })
+test('an END in capitals that belongs to nothing', () => compare('END', 'package body A is\n   procedure P (X : T;\n   is begin null; end P;\nEND A;\nEND A;\n', WIDTHS))
 test('damaged samples and rubble: same tokens, tree and errors', () => {
   for (let i = 0; i < 500 * ROUNDS; i++) { const [name, src] = pick(small), s = damage(src, next); compare(`${name}, damage ${i} of seed ${SEED}`, s, [pick(WIDTHS)], next(s.length + 1)) }
   for (let i = 0; i < 3000 * ROUNDS; i++) compare(`rubble ${i} of seed ${SEED}`, rubble(next).toWellFormed(), [pick(WIDTHS)])
