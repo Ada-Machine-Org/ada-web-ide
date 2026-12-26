@@ -180,6 +180,7 @@ package body Connections is
                         when 4 => ((Character'Pos (Part (Part'First)) mod 8 * 64 + Bits (1)) * 64 + Bits (2)) * 64
                                   + Bits (3),
                         when others => Character'Pos (Part (Part'First))));
+
             --  Control characters, blanks of all kinds, fillers and marks without a shape, and what changes the
             --  direction; also bytes that begin no character, and with Code = 0 a character that is cut off
             Hidden : constant Boolean :=
@@ -193,7 +194,8 @@ package body Connections is
             if Hidden then
                Blank := Count > 0;
             else
-               exit when Blank and then Count = 39;      --  no room for both
+               --  No room for both
+               exit when Blank and then Count = 39;
                if Blank then
                   Append (Result, ' ');
                   Count := Count + 1;

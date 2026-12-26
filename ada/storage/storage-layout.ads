@@ -14,15 +14,14 @@ with JSON;
 --  The functions answer the calls of the same names, see Storage. The texts of files are UTF-8.
 package Storage.Layout is
 
-   function Projects (Args : JSON.Value) return JSON.Value;
    --  { paths } -> [ { root, program } ]
    --  One entry for each alire.toml that is not that of a board's crate; those with a start procedure come first.
    --  Without any, the top counts as a project if it or its src/ holds Ada files. An empty array: no project here.
+   function Projects (Args : JSON.Value) return JSON.Value;
 
-   function Wanted (Args : JSON.Value) return JSON.Value;
    --  { paths, root } -> the paths that have to be read before Read is called
+   function Wanted (Args : JSON.Value) return JSON.Value;
 
-   function Read (Args : JSON.Value) return JSON.Value;
    --  { paths, root, files, name, unreadable, boards, profiles, ignore } ->
    --  { name, docs, paths, sources, settings : { targets, runtime, crates }, known, notes, unreadable }
    --
@@ -39,8 +38,8 @@ package Storage.Layout is
    --     known       False if targets were guessed
    --     notes       sentences for the person: what was guessed or not opened, and why
    --     unreadable  { document : path }. The document of an unreadable manifest is "".
+   function Read (Args : JSON.Value) return JSON.Value;
 
-   function Plan (Args : JSON.Value) return JSON.Value;
    --  { root, sources, paths, now, base, raw, stored, exists, derived, was, settings, before, needs, needed, same } ->
    --  { files : [ { path, action, text, doc } ], paths }, or { problem } if nothing may be written
    --
@@ -64,5 +63,6 @@ package Storage.Layout is
    --                      derived files. A file without a change is not in the list.
    --     paths            as the argument, brought up to date
    --     problem          the paths of files in the way: no new file replaces one that is there
+   function Plan (Args : JSON.Value) return JSON.Value;
 
 end Storage.Layout;

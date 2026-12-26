@@ -31,13 +31,16 @@ package body Esp_Loader is
    type Register_Write is record
       Address, Value, Mask : Unsigned_32;
    end record;
+
    --  On the chip's own USB port, the watchdogs of the program that ran before keep running in the loader.
    Watchdogs : constant array (1 .. 6) of Register_Write :=
      [(16#6000_80A8#, 16#50D8_3AA1#, 16#FFFF_FFFF#),       --  lift the write protection of the RTC watchdog
       (16#6000_8090#, 0,             16#FFFF_FFFF#),       --  stop it
       (16#6000_80A8#, 0,             16#FFFF_FFFF#),
-      (16#6000_80B0#, 16#8F1D_312A#, 16#FFFF_FFFF#),       --  the same for the super watchdog,
-      (16#6000_80AC#, 16#8000_0000#, 16#8000_0000#),       --  which can only be told to feed itself
+
+      --  The same for the super watchdog, which can only be told to feed itself
+      (16#6000_80B0#, 16#8F1D_312A#, 16#FFFF_FFFF#),
+      (16#6000_80AC#, 16#8000_0000#, 16#8000_0000#),
       (16#6000_80B0#, 0,             16#FFFF_FFFF#)];
 
    procedure Free is new Ada.Unchecked_Deallocation (Bytes, Bytes_Access);
@@ -60,6 +63,7 @@ package body Esp_Loader is
    Text    : Unbounded_String;
 
    function Size return Natural is (Program.all'Length);
+
    --  The image is written in two parts: the first sector (First bytes) and what follows it (Rest bytes)
    function Rest return Natural is (Integer'Max (0, Size - Sector));
    function First return Natural is (Natural'Min (Size, Sector));
@@ -295,8 +299,7 @@ package body Esp_Loader is
            Ask (Write_Reg, Words ([Watchdogs (Index + 1).Address, Watchdogs (Index + 1).Value,
                                       Watchdogs (Index + 1).Mask, 0]), Wait => 3_000),
          when Attach_Flash   => Ask (Attach, Words ([0, 0]), Wait => 3_000),
-         --  4 MB, in blocks, sectors and pages of the usual size
-         when Describe_Flash =>
+         when Describe_Flash =>                            --  4 MB, in blocks, sectors and pages of the usual size
            Ask (Set_Params, Words ([0, 16#40_0000#, 16#1_0000#, Sector, 256, 16#FFFF#]), Wait => 3_000),
          when Erase_First | Erase_Again => Begin_Flash (0, Sector),
          when Begin_Rest     => Begin_Flash (Sector, Rest),
@@ -353,6 +356,7 @@ package body Esp_Loader is
       for I in 0 .. 7 loop
          Ones := Ones + Natural (Info (Info'First + 4) / 2 ** I and 1);
       end loop;
+
       --  Bit 0: signed programs only. Bit 2: hardly any commands. An odd number of ones: encrypted programs only.
       if (Info (Info'First) and 5) /= 0 or else Ones mod 2 = 1 then
          return Unfit ("This board is locked", "Its fuses are set so that it takes only signed or encrypted programs.");
@@ -471,15 +475,16 @@ package body Esp_Loader is
             if B = 16#C0# then
                if Is_Answer then
                   declare
-                     --  In a frame of 10 or 11 bytes, too short for four bytes of status, it begins right after the
-                     --  header.
-                     Status : constant Positive := Natural'Max (9, Length - 3);       --  its last four bytes
+                     --  The last four bytes of the frame. In a frame of 10 or 11 bytes, too short for four bytes of
+                     --  status, it begins right after the header.
+                     Status : constant Positive := Natural'Max (9, Length - 3);
                      Data   : constant Bytes := Frame (9 .. Status - 1);
                      Bad    : constant Boolean := Frame (Status) /= 0;
                      Code   : constant Byte := Frame (Status + 1);
                   begin
                      Length := 0;
                      Escaped := False;
+
                      --  The rest of Received is dropped: the next command has not been sent, so its answer is not in
                      --  there.
                      return (if Bad then Refused (Code) else Answered (Data));

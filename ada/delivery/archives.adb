@@ -31,6 +31,7 @@ package body Archives is
          declare
             Path : constant String := Folder & "/" & Files.Name (I);
             Text : constant String := Files.Item (I).Str;
+
             --  version, flags (names are UTF-8), method (stored), time, checksum, sizes, length of the name, no extra
             --  field
             Head : constant String := Little (10, 2) & Little (16#800#, 2) & Little (0, 2) & New_Year & Little (CRC_32 (Text), 4)

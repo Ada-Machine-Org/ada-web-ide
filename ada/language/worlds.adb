@@ -9,13 +9,12 @@ with Tokens;
 use Tokens;
 with Unicode_Text;
 
+--  Contents, each section using those ahead of it: units by name; declarations and completions (Pair); outer
+--  scopes; look up of a simple name; types and members; overloads; dotted names; suggestions; Resolve.
+--  Look up is recursive: to know the packages in use clauses, their names have to be read as dotted names, which
+--  starts again with a look up; and to know what is inherited, the names of the parent types. Use_At, the marks
+--  Is_Busy, Is_Deep and Is_Followed, and Is_Collecting end that recursion.
 package body Worlds is
-
-   --  Contents, each section using those ahead of it: units by name; declarations and completions (Pair); outer
-   --  scopes; look up of a simple name; types and members; overloads; dotted names; suggestions; Resolve.
-   --  Look up is recursive: to know the packages in use clauses, their names have to be read as dotted names, which
-   --  starts again with a look up; and to know what is inherited, the names of the parent types. Use_At, the marks
-   --  Is_Busy, Is_Deep and Is_Followed, and Is_Collecting end that recursion.
 
    use type Maps.Key;
 
@@ -476,6 +475,7 @@ package body Worlds is
       while At_Scope.S /= None and then not Is_Seen (At_Scope) loop
          Scope_Lists.Append (Chains, At_Scope);
          Owner := Owner_Of (At_Scope);
+
          --  A protected, task or nested package body sees its own declaration's private
          --  parts.
          if Is_Symbol (Owner)
@@ -549,8 +549,8 @@ package body Worlds is
                  and then Is_Ahead (Uses_Unit, C.First, U, Use_At)
                  and then not Uses_Unit.Flag.Data (C.First).Is_Busy
             then
+               --  Names in use clauses must not resolve through themselves
                Uses_Unit.Flag.Data (C.First).Is_Busy := True;
-                       --  names in use clauses must not resolve through themselves
                for K in C.First + 1 .. C.Last - 1 loop
                   if Kind (Uses_Unit, K) = Identifier and then V (Uses_Unit, K - 1) /= Dot then
                      R := Name_At (W, Uses_Unit, K).Last;
@@ -745,7 +745,8 @@ package body Worlds is
    function Belongs (W : in out World; M : Meanings; T : Ref) return Boolean is
       R : Ref := M.First;
 
-      function Is_Of_T (X : Ref) return Boolean is  --  or of a subtype of T
+      --  Is X of T or of a subtype of T?
+      function Is_Of_T (X : Ref) return Boolean is
          First : constant Natural := Lineage.Count;
          Found : Boolean := False;
       begin
@@ -857,6 +858,7 @@ package body Worlds is
       if Is_Declared (R) then
          return R;
       end if;
+
       --  Units are visible outright and hide what a use clause opens up.
       P := Spec (W, N);
       if Is_Withed (W, U, N) then
@@ -864,6 +866,7 @@ package body Worlds is
       elsif P /= null and then (U.Name = N or else Is_Below (U.Name, N)) then
          return One (Main (P));
       end if;
+
       --  `with A.D` makes D visible in A and below it.
       Above := U.Name;
       while Above /= Nameless loop
@@ -889,6 +892,7 @@ package body Worlds is
       if Is_Declared (R) then
          return R;
       end if;
+
       --  Names from a used package whose spec is not here cannot be called undefined.
       return (if Uses_Opaque (W, Scope, U, Use_At) then One (Opaque_Guessed) else Undeclared);
    end Look_Up_New;
@@ -910,6 +914,7 @@ package body Worlds is
          return W.Meanings.Data (Known);
       end if;
       R := Look_Up_New (W, N, (Scope_Unit, Scope), U, Use_At);
+
       --  `package P renames N; use P;` asks for N again, to know what P opens up. If N is not declared, P is opaque,
       --  and N could come from it. The inner answer, for which P was not followed again, says that N is undeclared.
       Again := Maps.Get ((if Use_At = None then W.Cache else W.Cache_In_Uses), Key);
@@ -1132,7 +1137,8 @@ package body Worlds is
    --  Overloads --
    ---------------
 
-   type Argument is record  --  of a call
+   --  An argument of a call
+   type Argument is record
       A, B : Integer;  --  tokens A .. B - 1, the name included
       Name : Names.Name := Nameless;
    end record;
@@ -1866,13 +1872,16 @@ package body Worlds is
          end if;
       end Read_Declarations;
 
-      type Callees is record  --  what an open parenthesis belongs to
+      --  What an open parenthesis belongs to
+      type Callees is record
          Sym    : Ref;
          Tok    : Integer := None;  --  its name
          Is_New : Boolean := False;  --  that is being instantiated
          Open   : Integer := None;  --  the parenthesis, if there is an index ahead of it
       end record;
-      type Frame is record  --  an open parenthesis
+
+      --  An open parenthesis
+      type Frame is record
          Callee   : Ref;  --  of a call or instance; opaque for an index, and if it is not known
          Name     : Callees;  --  the same with its place; without Tok for an index inside a name
          Of_Type  : Ref;  --  of an aggregate, if there is no callee
@@ -1937,8 +1946,10 @@ package body Worlds is
       --  see Component_Of.
       type Choice_Set is record
          U             : Unit_Access;  --  null: it is not known
-         Scope         : Integer := None;  --  its symbols, or
-         Of_Subprogram : Ref;  --  the parameters of this one
+
+         --  The symbols of Scope, or the parameters of Of_Subprogram
+         Scope         : Integer := None;
+         Of_Subprogram : Ref;
       end record;
 
       --  `new G (...)` has the formals of G, a call of an instance the parameters of the generic subprogram.
@@ -2057,7 +2068,8 @@ package body Worlds is
          K       : Integer;
          A, T, R : Ref;
 
-         function Has_Components (T : Ref) return Boolean is  --  that are known
+         --  Has T components that are known?
+         function Has_Components (T : Ref) return Boolean is
             B : constant Ref := Base_Type (W, T);
          begin
             return Is_Symbol (B) and then First_In (B.U, Members_Of (B)) /= None;
@@ -2184,6 +2196,7 @@ package body Worlds is
                end if;
             end loop;
          end if;
+
          --  Table (I).Field: the index is an expression of its own.
          for I in First_Skipped .. Skipped.Count - 1 loop
             declare
@@ -2341,8 +2354,8 @@ package body Worlds is
                   elsif Mark.Data (K).Is_Skipped or else V (U, K - 1) = Dot then
                      null;  --  a selected name is handled with its prefix
                   else
+                     --  (X with delta Component => ...)
                      Is_Delta := V (U, K - 1) = K_Delta and then V (U, K - 2) = K_With;
-                             --  (X with delta Component => ...)
                      if Frames.Count > Bottom and then Is_Delta and then Frames.Data (Top).Callee = Nothing then
                         T := (if K >= 3 then Type_Of (W, Refs.Data (K - 3)) else Nothing);
                         if T /= Nothing then

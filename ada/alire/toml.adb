@@ -34,6 +34,7 @@ package body TOML is
       --  NUL after the end, so that callers need not ask for the end first; NUL in the text looks the same
       function Peek (Ahead : Natural := 0) return Character is
         (if At_Pos + Ahead <= Text'Last then Text (At_Pos + Ahead) else NUL);
+
       function Ended return Boolean is (At_Pos > Text'Last);
       function Next_Is (S : String) return Boolean is (Starts (Text (At_Pos .. Text'Last), S));
 

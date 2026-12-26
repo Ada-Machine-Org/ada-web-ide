@@ -8,7 +8,8 @@ package body Catalogue is
 
    package Values is new Ada.Containers.Indefinite_Ordered_Maps (String, JSON.Value, "=" => JSON."=");
 
-   --  Both as Open got them; null before that, which counts as an empty list. By_Name refers to the same crates.
+   --  All_Crates and Indexes are as Open got them; null before that, which counts as an empty list. By_Name refers to
+   --  the same crates.
    All_Crates : JSON.Value := JSON.Null_Value;
    Indexes    : JSON.Value := JSON.Null_Value;
    By_Name    : Values.Map;

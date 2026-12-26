@@ -8,7 +8,10 @@ with Interfaces; use Interfaces;
 package body Devices.Monitor is
 
    type Modes is (Events, Text, Hex);
-   type Levels is (Error, Warning, Info, Debug, Trace);          --  as in Machine.Log
+
+   --  As in Machine.Log
+   type Levels is (Error, Warning, Info, Debug, Trace);
+
    type Event_Id is mod 2 ** 16;
    Record_Size : constant := 7;                 --  bytes of an event
 

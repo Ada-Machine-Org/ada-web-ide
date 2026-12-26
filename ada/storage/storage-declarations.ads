@@ -7,12 +7,6 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 --  to find where a declaration ends, and a text that does not fit is refused instead of being cut in a wrong place.
 package Storage.Declarations is
 
-   type Part is record
-      First : Positive;
-      Last  : Natural;
-      Key   : Unbounded_String;       --  what identifies it in another version of the same text
-      Name  : Unbounded_String;       --  for people
-   end record;
    --  Text (First .. Last), whole lines. Comments and blank lines before a declaration belong to its part, and so does
    --  the rest of its last line. Keys are in lower case, unique within one text, and made of the words up to where a
    --  change is likely: of a subprogram the whole profile, so that overloads differ; of a type or package the name; of
@@ -26,15 +20,21 @@ package Storage.Declarations is
    --     private                   "private"
    --        X : T;                 "private: x"
    --     end P;                    "private: end p"
+   type Part is record
+      First : Positive;
+      Last  : Natural;
+      Key   : Unbounded_String;       --  what identifies it in another version of the same text
+      Name  : Unbounded_String;       --  for people
+   end record;
 
    package Part_Vectors is new Ada.Containers.Vectors (Positive, Part);
 
-   procedure Cut (Text : String; Parts : out Part_Vectors.Vector; Known : out Boolean);
    --  Known is False if the text does not have the shape of a unit; then it can only be compared by lines, and Parts
    --  must not be used. Otherwise Parts cover the text without a gap, each from the start of a line: context clauses,
    --  the head of the unit, "private", each declaration directly inside it and its "end". Everything from the
    --  unit's "begin" to its "end" is one part, and so are comments behind it. Declarations that share a line are one
    --  part.
    --  A text without any token, empty or only comments, is not Known.
+   procedure Cut (Text : String; Parts : out Part_Vectors.Vector; Known : out Boolean);
 
 end Storage.Declarations;

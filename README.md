@@ -73,6 +73,8 @@ npm test
 tools/prove-ada.sh        # needs GNATprove 16.1.0 in PATH, or GNATPROVE=<its bin/gnatprove>
 ```
 
+A comment on its own line stands above what it describes, in specifications as in bodies. Only a short remark on a component, a value, an object or a statement may stand behind it, on the same line. `test/ada-comments.test.mjs` looks for comments that stand below.
+
 GNATprove shows that the lexer (`Tokens`, with `Unicode_Text` and `Unicode_Tables`), the reading of numbers (`Numerals`) and the lexer's lists (`Growing`) in `ada/language/` have no run-time error, for any text up to 128 MB. Only there are run-time checks switched off, except for preconditions, because callers may be unproved. The checks of `Growing` are also off for its other element types, which are not proved. Heap and stack running out, correct results and all other units are not covered. `pragma Suppress` anywhere else is refused, see [the plan](PLAN.md#proof-with-gnatprove). GNATprove for Linux is [a download of 473 MB](https://github.com/alire-project/GNAT-FSF-builds/releases/tag/gnatprove-16.1.0-1) that needs no GNAT.
 
 ## Experiments

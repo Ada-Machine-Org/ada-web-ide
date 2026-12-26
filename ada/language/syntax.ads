@@ -24,13 +24,7 @@ with Tokens;
 --  the nesting needs it.
 package Syntax is
 
-   type Item_Kinds is
-     (Error, Label, Plain, Rep, Formal, Package_Spec, Package_Body, Renaming, Instance, Stub, Subprogram,
-      Subprogram_Body, Entry_Spec, Entry_Body, Task_Unit, Task_Body, Protected_Unit, Protected_Body, Type_Decl,
-      Subtype_Decl, Variant, With_Clause, Use_Clause, Pragma_Item, Return_Stmt, Null_Stmt, Exit_Stmt, Goto_Stmt,
-      Raise_Stmt, Delay_Stmt, Requeue_Stmt, Abort_Stmt, Terminate_Stmt, If_Stmt, Case_Stmt, Loop_Stmt, While_Stmt,
-      For_Stmt, Block_Stmt, Accept_Stmt, Select_Stmt);
-   --  Some need a word:
+   --  Some of these need a word:
    --    Error            tokens that were skipped because of a syntax error
    --    Label            <<A>>; the statement behind it is an item of its own
    --    Plain            objects, numbers, exceptions, components and formal objects; assignments and calls; use
@@ -44,13 +38,20 @@ package Syntax is
    --    Task_Unit, Protected_Unit   declarations of single ones and of types
    --    Variant          the variant part of a record, from `case` to `end case`
    --  src/ada/syntax.js has the same order.
+   type Item_Kinds is
+     (Error, Label, Plain, Rep, Formal, Package_Spec, Package_Body, Renaming, Instance, Stub, Subprogram,
+      Subprogram_Body, Entry_Spec, Entry_Body, Task_Unit, Task_Body, Protected_Unit, Protected_Body, Type_Decl,
+      Subtype_Decl, Variant, With_Clause, Use_Clause, Pragma_Item, Return_Stmt, Null_Stmt, Exit_Stmt, Goto_Stmt,
+      Raise_Stmt, Delay_Stmt, Requeue_Stmt, Abort_Stmt, Terminate_Stmt, If_Stmt, Case_Stmt, Loop_Stmt, While_Stmt,
+      For_Stmt, Block_Stmt, Accept_Stmt, Select_Stmt);
 
-   type Token_Range is record  --  First .. Last - 1; nothing if First < 0
+   --  First .. Last - 1; nothing if First < 0
+   type Token_Range is record
       First, Last : Integer := -1;
    end record;
 
-   type Roles is (No_Role, Declarations, Private_Part, Statements, Formals);
    --  What a list is for. Only lists of units, bodies, blocks and generics have a role, others are No_Role.
+   type Roles is (No_Role, Declarations, Private_Part, Statements, Formals);
 
    --  A part of an item: a line, or items below it. Parts, and items in a part, are linked lists; 0 ends them.
    type Part is record
@@ -69,23 +70,32 @@ package Syntax is
    type Item is record
       Kind : Item_Kinds := Error;
       A, B : Integer := 0;  --  its tokens are A .. B - 1
-      Start : Integer := -1;  --  where it begins if that is at generic or separate
-      --  Ahead of A then, which is the first token behind the formals or behind `separate (...)`. Only in
-      --  `private generic` both are the word private.
+
+      --  Where it begins if that is at generic or separate: ahead of A then, which is the first token behind the
+      --  formals or behind `separate (...)`. Only in `private generic` both are the word private.
+      Start : Integer := -1;
+
       Label : Integer := -1;  --  the name of a loop or block, which is also its first token
       Name : Token_Range;  --  of a package, subprogram, task or protected unit: A.B.C
-      What : Integer := -1;  --  the token that says what it is: procedure, function, task, ...
-      --  Not set for packages with a specification or body of their own, and for items without Name
-      Is_Generic, Is_Complete, Is_Renaming, Is_Type, Is_Concurrent : Boolean := False;
+
+      --  The token that says what it is: procedure, function, task, ... Not set for packages with a specification or
+      --  body of their own, and for items without Name
+      What : Integer := -1;
+
       --  Is_Complete: a subprogram that needs no body, `is null` or `is (expression)`
       --  Is_Renaming: of a subprogram
       --  Is_Type: a task or protected type, not a single one
       --  Is_Concurrent: a task or protected unit, its body or stub
+      Is_Generic, Is_Complete, Is_Renaming, Is_Type, Is_Concurrent : Boolean := False;
+
       Generic_At : Integer := -1;  --  the word generic
-      Is_At, Begin_At, End_At : Integer := -1;  --  of a body
+
       --  The words is, begin and end of the body of a subprogram, task or entry
-      Head : Token_Range;  --  of a loop
-      --  From its label, if it has one, up to and including the word loop
+      Is_At, Begin_At, End_At : Integer := -1;
+
+      --  Of a loop: from its label, if it has one, up to and including the word loop
+      Head : Token_Range;
+
       Parts, Last_Part : Natural := 0;  --  the first and the last one
       Next : Natural := 0;  --  item of the same list
    end record;
@@ -95,17 +105,19 @@ package Syntax is
       Source : Tokens.Source;
       Items  : Item_Lists.List;  --  the first one is not used, so that 0 means none
       Parts  : Part_Lists.List;
-      First  : Natural := 0;  --  the units of the text
-      --  The first item on the outermost level, context clauses included; 0 if the text has no tokens
+
+      --  The units of the text: the first item on the outermost level, context clauses included; 0 if the text has no
+      --  tokens
+      First  : Natural := 0;
    end record;
 
-   procedure Parse (T : in out Tree);  --  what Source holds
-   --  Tokens.Read must have filled Source; Items, Parts and First are replaced.
+   --  Parses what Source holds. Tokens.Read must have filled Source; Items, Parts and First are replaced.
    --  Any text gets a tree. Syntax errors go to Source.Problems, behind those of the lexer, and then all are sorted by
    --  place. The text is one that can be laid out only if the list is empty afterwards. What Parse adds
    --  stays there, so parsing once more needs another Tokens.Read first.
+   procedure Parse (T : in out Tree);
 
-   procedure Free (T : in out Tree);  --  T must not be used afterwards
-   --  Also frees Source
+   --  Also frees Source. T must not be used afterwards.
+   procedure Free (T : in out Tree);
 
 end Syntax;

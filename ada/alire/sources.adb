@@ -87,6 +87,7 @@ package body Sources is
       Blobs     : Places.Map;                                   --  path of a file -> its place in Tree
       Modules   : Lists.Vector;                                 --  folders whose contents are in another repository
       Visited   : Texts.Sets.Set;
+
       --  Project files of this crate, those used by others first
       Own       : Lists.Vector;
       Own_Names : Lists.Vector;                                 --  names of these projects, in the same order

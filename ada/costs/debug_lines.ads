@@ -33,11 +33,11 @@ package Debug_Lines with SPARK_Mode => Off is
    Entities : Entity_Vectors.Vector;
    Copies   : Copy_Vectors.Vector;
 
-   procedure Load;                                          --  from the file in Program_Image
-   --  Fills Entities and Copies. Both stay empty if there is no debug information or if it has a form of data that is
-   --  not known here.
+   --  Fills Entities and Copies from the file in Program_Image. Both stay empty if there is no debug information or if
+   --  it has a form of data that is not known here.
+   procedure Load;
 
+   --  Empties Entities and Copies
    procedure Unload;
-   --  Empties both
 
 end Debug_Lines;

@@ -24,7 +24,8 @@ package body Tokens with SPARK_Mode is
    --  Keywords --
    --------------
 
-   subtype Spelling is String (1 .. 12);  --  with blanks behind the word
+   --  With blanks behind the word
+   subtype Spelling is String (1 .. 12);
    Spellings : constant array (Keywords) of Spelling :=
      [K_Abort => "abort       ", K_Abs => "abs         ", K_Abstract => "abstract    ", K_Accept => "accept      ",
       K_Access => "access      ", K_Aliased => "aliased     ", K_All => "all         ", K_And => "and         ",
@@ -74,7 +75,8 @@ package body Tokens with SPARK_Mode is
       return H;
    end Hash_Of;
 
-   function Word_Of (Lower : Spelling) return Words  --  the keyword of this spelling, or No_Word
+   --  The keyword of this spelling, or No_Word
+   function Word_Of (Lower : Spelling) return Words
    with Global => Places
    is
       H : Hash := Hash_Of (Lower);
@@ -181,7 +183,8 @@ package body Tokens with SPARK_Mode is
            and then Ada.Characters.Handling.To_Lower (T (I .. I + (Word'Length - 1))) = Word)
       with Pre => I in T'Range and then Word'Length <= 10;
 
-      function Head (I : Positive) return Natural is  --  length of what may end the code at I
+      --  Length of what may end the code at I
+      function Head (I : Positive) return Natural is
         (if T (I) = ';'
          then 1
          elsif T (I) not in 'A' .. 'Z' | 'a' .. 'z' or else (I > T'First and then Is_Word (T (I - 1)))
@@ -310,7 +313,8 @@ package body Tokens with SPARK_Mode is
    with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
    is
 
-      type Stack is record  --  of open parentheses of one kind, within Match: each names the one around it
+      --  Of open parentheses of one kind, within Match: each names the one around it
+      type Stack is record
          Top      : Integer := -1;
          Depth    : Integer := 0;
          Too_Deep : Integer := -1;
@@ -405,6 +409,7 @@ package body Tokens with SPARK_Mode is
          end case;
       end loop;
       S.Too_Deep := (if Round.Too_Deep >= 0 then Round.Too_Deep else Square.Too_Deep);
+
       --  One that was never closed names none behind it.
       for K in 0 .. S.List.Count - 1 loop
          pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
@@ -826,6 +831,7 @@ package body Tokens with SPARK_Mode is
       end loop;
       S.Units := U;
       S.Tail := Lead;
+
       --  Runs of comments are complete only now.
       for K in 0 .. S.List.Count - 1 loop
          pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);

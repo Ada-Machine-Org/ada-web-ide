@@ -8,11 +8,11 @@ with JSON;
 --  It does not find every mistake: line ends and a last comma in an inline table are accepted, for example.
 package TOML is
 
-   Error : exception;
    --  The message is "line 12: ...", with lines from 1 on
+   Error : exception;
 
-   function Parse (Text : String) return JSON.Value;
    --  Text is UTF-8, with or without a byte order mark. The answer is an object, with its members in the order of the
    --  file.
+   function Parse (Text : String) return JSON.Value;
 
 end TOML;

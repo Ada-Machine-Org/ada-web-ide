@@ -11,6 +11,7 @@ package body Storage.Layout is
    function Is_Ada (Path : String) return Boolean is (Ends (Lower (Path), ".ads") or else Ends (Lower (Path), ".adb"));
 
    function Inside (Path, Root : String) return Boolean is (Root = "" or else Starts (Path, Root & "/"));
+
    --  Path counted from Root. It has to be Inside.
    function Relative (Path, Root : String) return String is
      (if Root = "" then Path else Path (Path'First + Root'Length + 1 .. Path'Last));
@@ -255,7 +256,8 @@ package body Storage.Layout is
          Notes.Append ("The project does not say what it runs on. Choose the targets in the top bar.");
       end if;
 
-      for P of Paths loop                                   --  variants first: they win over a Board among the sources
+      --  Variants first: they win over a Board among the sources.
+      for P of Paths loop
          if Belongs (P, Root, Sources) and then Starts (Relative (P, Root), "boards/") then
             declare
                R  : constant String := Relative (P, Root);
@@ -293,6 +295,7 @@ package body Storage.Layout is
             Runtime  : constant String := Manifests.Runtime (Toml);
          begin
             S.Set ("targets", To_JSON (Targets));
+
             --  A crate that was not made here tells by its dependencies whether it has tasks.
             S.Set ("runtime",
                    (if Profiles.Contains (Runtime) then Runtime
@@ -495,7 +498,9 @@ package body Storage.Layout is
             end if;                                         --  changed by hand: it stays
          end;
       end loop;
-      for I in 1 .. (if Was.Is_Null then 0 else Was.Length) loop      --  no longer derived, and nobody has changed it
+
+      --  No longer derived, and nobody has changed it
+      for I in 1 .. (if Was.Is_Null then 0 else Was.Length) loop
          declare
             Path : constant String := Place (Was.Name (I));
          begin

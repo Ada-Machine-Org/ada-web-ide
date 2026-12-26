@@ -1,21 +1,20 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
+--  A list that grows and is emptied without giving its memory back, so that a list used again for every call soon
+--  allocates nothing any more. The units of this folder keep their tokens, items, symbols and answers in instances
+--  of it.
+--
+--  The elements are Data (0 .. Count - 1). Units outside SPARK read and change Data directly, and shrink a list by
+--  writing Count. What stands behind Count has no meaning, but is always a value of Element.
+--  Append may move the elements: whoever holds a renaming or an address of one must not use it afterwards.
+--
+--  SPARK: a generic is proved in its instances. Those within Tokens are proved, so the body has no run-time error
+--  there and keeps its postconditions. The body runs without checks in all instances, also those of units that are
+--  not proved. For them only the preconditions are checked, at run time. Whoever writes Count or Data has to leave
+--  a list that is valid (Is_Valid). Not covered: that there is memory enough; Append raises Storage_Error if not.
 generic
    type Element is private;
 package Growing with SPARK_Mode is
-
-   --  A list that grows and is emptied without giving its memory back, so that a list used again for every call soon
-   --  allocates nothing any more. The units of this folder keep their tokens, items, symbols and answers in instances
-   --  of it.
-   --
-   --  The elements are Data (0 .. Count - 1). Units outside SPARK read and change Data directly, and shrink a list by
-   --  writing Count. What stands behind Count has no meaning, but is always a value of Element.
-   --  Append may move the elements: whoever holds a renaming or an address of one must not use it afterwards.
-   --
-   --  SPARK: a generic is proved in its instances. Those within Tokens are proved, so the body has no run-time error
-   --  there and keeps its postconditions. The body runs without checks in all instances, also those of units that are
-   --  not proved. For them only the preconditions are checked, at run time. Whoever writes Count or Data has to leave
-   --  a list that is valid (Is_Valid). Not covered: that there is memory enough; Append raises Storage_Error if not.
 
    pragma Assertion_Policy (Pre => Check);  --  the body has no run-time checks, and not every caller is proved
 
@@ -31,19 +30,21 @@ package Growing with SPARK_Mode is
 
    Max_Count : constant := 2**30 - 1;  --  so that the room can be doubled
 
+   --  Count fits the room there is. Every operation needs this and keeps it; a list that was only declared has it.
    function Is_Valid (L : List) return Boolean is
      (if L.Data = null then L.Count = 0 else L.Data'First = 0 and then L.Count - 1 <= L.Data'Last)
      with Inline;
-   --  Count fits the room there is. Every operation needs this and keeps it; a list that was only declared has it.
 
-   function Has (L : List; I : Integer) return Boolean is  --  L.Data (I) exists, whatever was done to L
+   --  L.Data (I) exists, whatever was done to L
+   function Has (L : List; I : Integer) return Boolean is
      (I < L.Count and then L.Data /= null and then I in L.Data'Range)
      with Inline;
 
+   --  The elements, for contracts only
    function Model (L : List) return Elements is (if L.Data = null then [] else L.Data (0 .. L.Count - 1))
      with Ghost, Pre => Is_Valid (L);
-   --  The elements, for contracts only
 
+   --  E may be an element of L.
    procedure Append (L : in out List; E : Element)
    with
      Inline,
@@ -54,14 +55,13 @@ package Growing with SPARK_Mode is
          and then L.Count = L.Count'Old + 1
          and then L.Data (L.Count - 1) = E
          and then (for all I in 0 .. L.Count - 2 => L.Data (I) = Model (L)'Old (I));
-   --  E may be an element of L.
 
+   --  Empties L and keeps its memory for the next elements
    procedure Clear (L : in out List)
    with Inline, Always_Terminates, Pre => Is_Valid (L), Post => Is_Valid (L) and then L.Count = 0;
-   --  Empties L and keeps its memory for the next elements
 
-   procedure Free (L : in out List)  --  gives its memory back
+   --  Gives its memory back. L is empty then and can be used again. What elements point to is not freed.
+   procedure Free (L : in out List)
    with Always_Terminates, Post => L.Data = null and then L.Count = 0;
-   --  L is empty then and can be used again. What elements point to is not freed.
 
 end Growing;

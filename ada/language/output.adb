@@ -30,6 +30,7 @@ package body Output is
             Put (Bits (C.Verbatim, C.Blank, C.Own));
          end;
       end loop;
+
       --  Comments come in the order of the text, so a token only says how many of them
       --  are its own.
       Put (S.List.Count);

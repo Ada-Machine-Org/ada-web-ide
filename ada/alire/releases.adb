@@ -21,6 +21,7 @@ package body Releases is
    end Default_System;
 
    function Is_Case (Name : String) return Boolean is (Starts (Name, "case(") and then Ends (Name, ")"));
+
    --  Properties and their values are compared without regard to case, and "_" counts as "-".
    function Same (S : String) return String is (Replace (Lower (Trim (S)), "_", "-"));
 

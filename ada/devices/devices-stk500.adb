@@ -24,8 +24,8 @@ package body Devices.STK500 is
       Address, Program, Read_Back, Leave,
       Guard_Address, Guard);                                    --  putting Stay back after a damaged first page
 
-   --  The pages in the order in which things happen to them
-   --  An image of one page needs no Block_First: it begins with Write_First.
+   --  The pages in the order in which things happen to them. An image of one page needs no Block_First:
+   --  it begins with Write_First.
    type Phases is (Block_First, Write_Rest, Compare_Rest, Write_First, Compare_First);
 
    type Session is limited record
@@ -147,6 +147,7 @@ package body Devices.STK500 is
    function Sync (S : in out Session) return JSON.Value is
    begin
       S.Attempt := S.Attempt + 1;
+
       --  optiboot blinks for 0.4 s before it listens. Only two bytes wait for it, so do not send more until then.
       return Command (S, Syncing, [16#30#, Space], Wait => (if S.Attempt = 1 then 500 else 300));
    end Sync;

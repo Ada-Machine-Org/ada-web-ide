@@ -7,7 +7,7 @@ with Bridge;
 --  it as a checksum for the sources and settings of a crate.
 package Git_Blob is
 
-   function Name (Data : Bridge.Bytes) return String;
    --  40 hexadecimal digits in lower case
+   function Name (Data : Bridge.Bytes) return String;
 
 end Git_Blob;

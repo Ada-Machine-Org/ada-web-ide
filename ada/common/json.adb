@@ -9,8 +9,9 @@ package body JSON with SPARK_Mode => Off is
 
    use Ada.Strings.Unbounded;
 
-   Max_Depth : constant := 200;                 --  deeper text is refused before the stack ends
-   --  Any calls itself for each level. tools/build-ada.sh gives a module a stack of 1 MB.
+   --  Deeper text is refused before the stack ends. Any calls itself for each level. tools/build-ada.sh gives a module
+   --  a stack of 1 MB.
+   Max_Depth : constant := 200;
 
    procedure Free is new Ada.Unchecked_Deallocation (Node, Node_Access);
    procedure Free is new Ada.Unchecked_Deallocation (String, String_Access);

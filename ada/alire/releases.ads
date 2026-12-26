@@ -8,15 +8,14 @@ with JSON;
 --  The format of manifests is described in Alire's documentation, "Catalog format specification".
 package Releases is
 
-   Error : exception;
    --  The manifest cannot be used: no name, a version or set that cannot be read, or a case on an unknown property
    --  or without branches
+   Error : exception;
 
-   function Default_System return JSON.Value;
    --  The system Alire would report: { property: value }, with the properties a manifest may have a case for.
    --  The firmware runs elsewhere, but manifests only know development computers.
+   function Default_System return JSON.Value;
 
-   function Read (Manifest, System : JSON.Value) return JSON.Value;
    --  Manifest is what TOML.Parse made of the file. The answer is
    --  { name, version, description, licenses, website, depends: [{ name, set }], forbids: [{ name, set }],
    --    provides: [{ name, version }], available, system, origin, externals: { NAME: value }, projects: [path],
@@ -35,9 +34,10 @@ package Releases is
    --                 values: what the crate sets for others and for itself
    --    action       "post-fetch" or "pre-build" if the crate has such an action, which may change its sources; else ""
    --    ada_version  switches such as "-gnat2022"
+   function Read (Manifest, System : JSON.Value) return JSON.Value;
 
-   function Settled (V, System : JSON.Value) return JSON.Value;
    --  Settles every "case(os)" and the like in V: its branch for System takes its place, or the branch "..." if none
    --  fits. V itself is not changed.
+   function Settled (V, System : JSON.Value) return JSON.Value;
 
 end Releases;

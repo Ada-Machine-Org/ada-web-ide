@@ -24,16 +24,16 @@ package Texts is
    function Contains (S, Part : String) return Boolean is (Ada.Strings.Fixed.Index (S, Part) > 0);
    function Image (I : Integer) return String is (Trim (I'Image));
 
-   function Split (S, Separator : String) return Lists.Vector;
-   function Split (S : String; Separator : Character) return Lists.Vector is (Split (S, String'(1 => Separator)));
    --  Empty parts are left out, so the answer is empty if S has nothing but separators. An empty Separator divides
    --  nothing.
+   function Split (S, Separator : String) return Lists.Vector;
+   function Split (S : String; Separator : Character) return Lists.Vector is (Split (S, String'(1 => Separator)));
 
-   function Replace (S, Old, By : String) return String;
    --  Replaces every Old, from left to right; what By brings in is not looked at again. S itself if Old is empty.
+   function Replace (S, Old, By : String) return String;
 
-   function Mixed (S : String) return String;
    --  A capital at the start and after "_" and ".", all else in lower case: rp2040_hal -> Rp2040_Hal
+   function Mixed (S : String) return String;
 
    function Join (L : Lists.Vector; Between : String) return String;
 

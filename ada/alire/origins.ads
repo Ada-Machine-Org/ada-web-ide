@@ -6,7 +6,6 @@ with JSON;
 --  by a page.  Releases.Read asks this for the [origin] of a manifest.
 package Origins is
 
-   function Locate (Origin : JSON.Value) return JSON.Value;
    --  Origin is the table of the manifest, settled for one system, or null if there is none. The answer is
    --  { host, repo, ref, fixed, dir, raw, tree, web } or, if the page cannot read it, { host, refuse }:
    --    host    in lower case; "" for an address that does not start with http; left out if there is no address, or if
@@ -19,5 +18,6 @@ package Origins is
    --    tree    address of the list of all files, for GitHub's REST API ("git/trees")
    --    web     address for people
    --    refuse  the reason, made to follow "cannot be compiled here:"
+   function Locate (Origin : JSON.Value) return JSON.Value;
 
 end Origins;

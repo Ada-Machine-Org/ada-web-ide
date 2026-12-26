@@ -17,30 +17,46 @@ package Stack_Flow with SPARK_Mode => Off is
 
    --  A call, or a jump to the start of another subprogram. Each instruction is there once for each target.
    type Call is record
-      From   : Program_Image.Word := 0;                            --  the instruction
+      --  The instruction
+      From   : Program_Image.Word := 0;
+
       Target : Program_Image.Word := 0;
-      Known  : Boolean := False;                            --  False: the address comes from data
-      --  of the caller's stack at this place; for a call on AVR with the return address it pushes
+
+      --  False: the address comes from data
+      Known  : Boolean := False;
+
+      --  Of the caller's stack at this place; for a call on AVR with the return address it pushes
       Depth  : Natural := 0;
-      --  goes there for good; its depth is part of Followed already
+
+      --  Goes there for good; its depth is part of Followed already
       Jump   : Boolean := False;
    end record;
    package Call_Vectors is new Ada.Containers.Vectors (Positive, Call);
 
    type Result is record
-      Frame    : Natural := 0;                              --  deepest point within the subprogram itself
-      Followed : Natural := 0;                              --  see below
-      Dynamic  : Boolean := False;                          --  parts of the frame depend on data
-      Dynamic_Later : Boolean := False;                     --  the same in what it jumps to
-      --  the stack pointer is set to something else: a change of tasks, or not understood
+      --  Deepest point within the subprogram itself
+      Frame    : Natural := 0;
+
+      --  Frame, but with what the subprogram jumps to and, on AVR, with the return addresses its calls push. What the
+      --  called subprograms use is in neither Frame nor Followed.
+      Followed : Natural := 0;
+
+      --  Parts of the frame depend on data
+      Dynamic  : Boolean := False;
+
+      --  The same in what it jumps to
+      Dynamic_Later : Boolean := False;
+
+      --  The stack pointer is set to something else: a change of tasks, or not understood
       Replaced : Boolean := False;
+
       Calls    : Call_Vectors.Vector;
    end record;
-   --  Followed is Frame, but with what the subprogram jumps to and, on AVR, with the return addresses its calls push.
-   --  What the called subprograms use is in neither.
 
-   function Follow (Index : Natural) return Result;         --  of a subprogram in Program_Image.Subprograms
-   function Instructions (Index : Natural) return Natural;
+   --  Of a subprogram in Program_Image.Subprograms
+   function Follow (Index : Natural) return Result;
+
    --  How many the subprogram has from its first to its last byte, without data between them
+   function Instructions (Index : Natural) return Natural;
 
 end Stack_Flow;

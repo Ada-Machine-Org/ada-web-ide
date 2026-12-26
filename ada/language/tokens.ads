@@ -31,9 +31,9 @@ package Tokens with SPARK_Mode is
 
    pragma Assertion_Policy (Pre => Check);  --  the body has no run-time checks, and not every caller is proved
 
-   type Kinds is (Keyword, Identifier, Number, Text, Char, Operator, None);
    --  Text is a string literal, also as an operator symbol. Operator includes all delimiters. None is no kind of a
    --  token, but the answer for places without one. src/ada/syntax.js has the same order.
+   type Kinds is (Keyword, Identifier, Number, Text, Char, Operator, None);
 
    --  What a token is, as far as the parser and the layout ask: a reserved word or a delimiter. Operators are in no
    --  order of precedence.
@@ -52,7 +52,8 @@ package Tokens with SPARK_Mode is
 
    type Word_Set is array (Words) of Boolean;
 
-   function Image (W : Keywords) return String;  --  in lower case
+   --  In lower case
+   function Image (W : Keywords) return String;
 
    --  One line of comment, with its dashes and without white space at its end.
    --  From .. To - 1 are bytes, At_Unit is From in UTF-16 units
@@ -66,7 +67,8 @@ package Tokens with SPARK_Mode is
    end record;
    package Comment_Lists is new Growing (Comment);
 
-   type Slice is record  --  of a list: First .. Last - 1
+   --  Of a list: First .. Last - 1
+   type Slice is record
       First, Last : Natural := 0;
    end record;
    function Is_Empty (S : Slice) return Boolean is (S.First = S.Last);
@@ -84,8 +86,10 @@ package Tokens with SPARK_Mode is
       Column           : Natural;
       Blank, Gap_Blank : Boolean;  --  after an empty line: with its comments, without them
       Lead, Trail      : Slice;  --  comments before it and behind it
-      Match            : Natural;  --  of an opening parenthesis: the closing one, or the last token
-      --  Brackets likewise, each kind for itself. 0 for all other tokens.
+
+      --  Of an opening parenthesis: the closing one, or the last token. Brackets likewise, each kind for itself. 0 for
+      --  all other tokens.
+      Match            : Natural;
    end record;
    package Token_Lists is new Growing (Token);
 
@@ -109,33 +113,36 @@ package Tokens with SPARK_Mode is
       Comments : Comment_Lists.List;
       Tail     : Slice;  --  comments behind the last token
       Problems : Problem_Lists.List;
-      Too_Deep : Integer := -1;  --  a parenthesis nested deeper than Max_Depth, brackets included
-      Unpaired : Integer := -1;  --  the first closing parenthesis that does not fit, else the latest open one
-      --  Unpaired is also -1 if the nesting gets too deep before such a place is found.
+
+      --  Too_Deep: a parenthesis nested deeper than Max_Depth, brackets included. Unpaired: the first closing
+      --  parenthesis that does not fit, else the latest open one; also -1 if the nesting gets too deep before such a
+      --  place is found.
       --  Both are tokens, or -1 if there is none. The lexer does not report them: Syntax does, if it found no other
       --  problem.
+      Too_Deep : Integer := -1;
+      Unpaired : Integer := -1;
    end record;
 
-   Max_Depth : constant := 200;  --  of blocks and of parentheses; protects the stack
-   --  The parser and the layout call themselves for what is nested. Text beyond this depth gets a problem, and text
-   --  with a problem is not laid out.
+   --  Of blocks and of parentheses; protects the stack. The parser and the layout call themselves for what is nested.
+   --  Text beyond this depth gets a problem, and text with a problem is not laid out.
+   Max_Depth : constant := 200;
 
    Max_Length : constant := 2**27;  --  of a text, in bytes
 
+   --  What Read needs of the Source it fills; true for one that was only declared or was freed.
    function Is_Valid (S : Source) return Boolean is
      (Token_Lists.Is_Valid (S.List)
         and then Comment_Lists.Is_Valid (S.Comments)
         and then Problem_Lists.Is_Valid (S.Problems));
-   --  What Read needs of the Source it fills; true for one that was only declared or was freed.
 
-   function Is_Token (S : Source; K : Integer) return Boolean is  --  one with a place in the text
+   --  One with a place in the text: Text can be sliced with it. K may be any number.
+   function Is_Token (S : Source; K : Integer) return Boolean is
      (Token_Lists.Has (S.List, K)
         and then S.Text /= null
         and then S.Text'First = 1
         and then S.Text'Last <= Max_Length
         and then S.List.Data (K).From <= S.List.Data (K).To
         and then S.List.Data (K).To <= S.Text'Last);
-   --  Text can be sliced with it. K may be any number.
 
    --  Tokens A .. B - 1, each behind the one before it
    function Is_Row (S : Source; A, B : Integer) return Boolean is
@@ -174,23 +181,24 @@ package Tokens with SPARK_Mode is
         and then S.Unpaired < S.List.Count)
    with Ghost;
 
-   procedure Read (S : in out Source; Text : String)  --  replaces what S held
+   --  Replaces what S held. Text may be the text of S itself, or a part of it that begins at 1. The memory of the lists
+   --  is used again.
+   procedure Read (S : in out Source; Text : String)
    with
      Always_Terminates,
      Pre  => Text'First = 1 and then Text'Length <= Max_Length and then Is_Valid (S),
      Post => Is_Read (S);
-   --  Text may be the text of S itself, or a part of it that begins at 1. The memory of the lists is used again.
 
+   --  Gives the text and the lists back. S can be filled again with Read.
    procedure Free (S : in out Source)
    with Always_Terminates, Post => Is_Valid (S) and then S.List.Count = 0;
-   --  Gives the text and the lists back. S can be filled again with Read.
 
+   --  Adds a problem behind the others. From and To are UTF-16 units; the parameters are those of Problem.
    procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False)
    with
      Always_Terminates,
      Pre  => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count < Problem_Lists.Max_Count,
      Post => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count = S.Problems.Count'Old + 1;
-   --  Adds a problem behind the others. From and To are UTF-16 units; the parameters are those of Problem.
 
    function Count (S : Source) return Natural is (S.List.Count) with Inline;
 
@@ -206,13 +214,13 @@ package Tokens with SPARK_Mode is
      (Token_Lists.Has (S.List, K) and then S.List.Data (K).Word = W and then S.List.Data (K).Kind = Keyword)
      with Inline;
 
+   --  Token K as it is written. The bounds are those within Text; they do not begin at 1.
    function Image (S : Source; K : Natural) return String is
      (S.Text (S.List.Data (K).From + 1 .. S.List.Data (K).To))
      with Pre => Is_Token (S, K), Post => Image'Result'Length = S.List.Data (K).To - S.List.Data (K).From;
-   --  Token K as it is written. The bounds are those within Text; they do not begin at 1.
 
-   function Joined (S : Source; A, B : Integer) return String  --  tokens A .. B - 1 without anything between them
+   --  Tokens A .. B - 1 without anything between them, for names such as A.B.C. The bounds begin at 1; "" if A >= B.
+   function Joined (S : Source; A, B : Integer) return String
    with Pre => Is_Row (S, A, B);
-   --  For names such as A.B.C. The bounds begin at 1; "" if A >= B.
 
 end Tokens;

@@ -25,6 +25,7 @@ package body Storage.Merges is
       type Table is array (Natural range <>, Natural range <>) of Natural;
       type Table_Access is access Table;
       procedure Free is new Ada.Unchecked_Deallocation (Table, Table_Access);
+
       --  L (X, Y): how many pairs can be found at most in A (X ..) and B (Y ..); on the heap, because it may be large
       L           : Table_Access;
       I, J        : Positive;
@@ -221,7 +222,9 @@ package body Storage.Merges is
                   if Has (X, Key & " 2") and then Has (Y, Key) and then not Has (Y, Key & " 2") then
                      return True;
                   end if;
-                  for I in reverse Key'Range loop           --  "type t 3" where the other has only "type t 2"
+
+                  --  "type t 3" where the other has only "type t 2"
+                  for I in reverse Key'Range loop
                      exit when Key (I) not in '0' .. '9' | ' ';
                      if Key (I) = ' ' and then I < Key'Last then
                         if Has (Y, Key (Key'First .. I - 1)) and then not Has (Y, Key) then
@@ -289,6 +292,7 @@ package body Storage.Merges is
       then
          return By_Lines (Base, Ours, Theirs);
       end if;
+
       --  If both sides moved declarations, ours lead. Lines would keep the old and the new place of a moved declaration
       --  then.
       if In_Order (T) or else not In_Order (O) then
@@ -306,6 +310,7 @@ package body Storage.Merges is
                Add (R, Mine);
             elsif Mine = Was then
                Add (R, Other);
+
             --  A declaration that moved may have left its blank lines behind.
             elsif Trimmed (Mine) = Trimmed (Other) or else Trimmed (Other) = Trimmed (Was) then
                Add (R, Mine);

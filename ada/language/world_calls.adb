@@ -22,7 +22,8 @@ package body World_Calls is
      (Name
         in "unit" | "world" | "drop" | "resolve" | "name" | "visible" | "members" | "follow" | "type" | "lookup" | "withed");
 
-   procedure Put (N : Numerals.Number) is  --  the page writes it: beyond 2**53 that is not what 'Image does
+   --  The page writes it: beyond 2**53 that is not what 'Image does
+   procedure Put (N : Numerals.Number) is
       type Halves is array (1 .. 2) of Integer;
       H : Halves with Import, Address => N'Address;
    begin
@@ -36,7 +37,8 @@ package body World_Calls is
       Put (R.S);
    end Put;
 
-   procedure Put (S : Segment) is  --  of Found
+   --  A segment of Found
+   procedure Put (S : Segment) is
    begin
       Put (S.Last - S.First);
       for I in S.First .. S.Last - 1 loop
@@ -52,7 +54,8 @@ package body World_Calls is
       end loop;
    end Put;
 
-   procedure Put (M : Meanings) is  --  how many, and which
+   --  How many, and which
+   procedure Put (M : Meanings) is
       --  The number is only known at the end, so it is written over the 0 that is put first.
       At_Count : constant Natural := Numbers.Count;
       R        : Ref := M.First;

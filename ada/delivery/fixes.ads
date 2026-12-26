@@ -1,21 +1,24 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
---  Which Ada Machine a project is built with. The patches are Apache-2.0 WITH LLVM-exception, like the files they change.
---  Scripts writes these constants into ada-machine.sh, which fetches that commit and applies the patch; Manifests
---  refers to the crates in the fetched folder.
+--  Which Ada Machine a project is built with. The patches are Apache-2.0 WITH LLVM-exception, like the files they
+--  change. Scripts writes these constants into ada-machine.sh, which fetches that commit and applies the patch;
+--  Manifests refers to the crates in the fetched folder.
 package Fixes is
 
    Repository : constant String := "https://github.com/Ada-Machine-Org/ada-machine";
-   Commit     : constant String := "b2f28cf3b0eee836dd77eeeba57157b175a214ea";
-   --  The one that the library of the IDE was made from; test/delivery.test.mjs compares them.
 
+   --  The commit that the library of the IDE was made from; test/delivery.test.mjs compares them.
+   Commit     : constant String := "b2f28cf3b0eee836dd77eeeba57157b175a214ea";
+
+   --  Where the crates of that commit are after ada-machine.sh has fetched them, from the folder of the project
    Folder     : constant String := "ada-machine/ada-machine-spikes/";
-   --  Where its crates are after ada-machine.sh has fetched them, from the folder of the project
 
    Range_Own  : constant String := "~0.1.0-dev";      --  the crates' own version; see Manifests
 
    LF : constant Character := ASCII.LF;
 
+   --  experiments/native-compiler/rp2040-gpio-reset.patch: without it no LED blinks on a real Pico.
+   --  The text has to stay the same as that file; test/delivery.test.mjs compares them.
    GPIO_Reset : constant String :=
      "diff --git a/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.adb b/ada-machine-spikes/rp2040_hal/src/rp2040-gpio.adb" & LF &
      "index a10471d..6e1203e 100644" & LF &
@@ -72,8 +75,6 @@ package Fixes is
      "                                 RP2040_PAC.IO_Bank0.Pins," & LF &
      "                                 RP2040_PAC.SIO.GPIO_OE_SET," & LF &
      "                                 RP2040_PAC.SIO.GPIO_OE_CLR));" & LF;
-   --  experiments/native-compiler/rp2040-gpio-reset.patch: without it no LED blinks on a real Pico.
-   --  The text has to stay the same as that file; test/delivery.test.mjs compares them.
 
    --  experiments/native-compiler/atmega328p-delays.patch: without it delays on the Uno are 4.75 times too long
    Delays : constant String :=

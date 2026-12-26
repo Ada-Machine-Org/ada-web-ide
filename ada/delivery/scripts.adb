@@ -13,6 +13,7 @@ package body Scripts is
    GNATprove : constant String := "16.1.0";
    Alire     : constant String := "2.1.0";
    Alire_Sum : constant String := "e3b32cb0afe981b23d1a68da77452cf81ee1d82de8ebaf01c5e233be8b463fbe";
+
    --  The first two lines of a CI file. Is_Edited looks for them, so another wording would make all stored files
    --  count as edited.
    Mark_1    : constant String := "# Written by the Ada Machine IDE, which updates it when targets, runtime or name change.";
@@ -81,6 +82,7 @@ package body Scripts is
                case B is
                   when Pico =>
                      Line (T, "   alr -n exec -- arm-eabi-objcopy -O binary " & C & ".elf " & C & ".bin");
+
                      --  Blocks of 512 bytes with 256 of the image each, for the flash at 16#1000_0000#. The flag
                      --  16#2000# says that the last number of the header names the family of chips, here the RP2040.
                      --  The first two and the one at the end mark the format: https://github.com/microsoft/uf2
@@ -141,6 +143,7 @@ package body Scripts is
    function Checkout (On_GitHub : Boolean) return String is
      (if On_GitHub then "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
       else "https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0");
+
    --  Version 4 and later refuse to run outside github.com
    function Upload (On_GitHub : Boolean) return String is
      (if On_GitHub then "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"

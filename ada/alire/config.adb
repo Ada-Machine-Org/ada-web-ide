@@ -33,6 +33,7 @@ package body Config is
       begin
          Append (R, "   " & S & LF);
       end Put;
+
       --  Declarations of a string, a number and an enumeration with its type. Value is not quoted yet.
       procedure Text (Name, Value : String) is
       begin

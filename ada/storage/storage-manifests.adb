@@ -215,6 +215,7 @@ package body Storage.Manifests is
             elsif Name = "runtime" then
                Append (R, Runtime_Line & New_Line);
                Runtime_Done := True;
+
             --  A dependency goes if it is in Remove, a pin only if it also is exactly the one that the IDE writes.
             elsif not ((Inside or else (Pinned and then Trimmed (Line) = Trimmed (Line_For (Like, Key (Line), Pins => True))))
                        and then Key (Line & " ") /= "" and then Remove.Contains (Key (Line)))

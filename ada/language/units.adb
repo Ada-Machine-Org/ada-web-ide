@@ -43,6 +43,7 @@ package body Units is
                if S.Next_Same /= None then
                   Symbols.Data (S.Next_Same).Is_First := False;
                end if;
+
                --  + 1 because 0 is no key
                Maps.Set (U.Decls, Maps.Pair (S.Scope + 1, Natural (S.Lower)), I);
             end if;

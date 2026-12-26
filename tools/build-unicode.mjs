@@ -27,7 +27,8 @@ package Unicode_Tables with SPARK_Mode is
    subtype Table_Index is Positive range 1 .. 1_000;
    type Range_List is array (Table_Index range <>) of Range_Of;
 
-   type Mapping is record  --  First, First + Step .. Last become To, To + Step and so on
+   --  First, First + Step .. Last become To, To + Step and so on
+   type Mapping is record
       First, Last, To : Natural range 0 .. 16#1_FFFF#;
       Step            : Positive range 1 .. 2;
    end record;

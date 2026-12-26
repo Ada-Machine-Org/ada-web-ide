@@ -8,9 +8,10 @@ package body Names is
    type Spelling is record
       Text   : String_Access;
       Next   : Name;  --  in the same bucket
-      Parent : Name;  --  0 if not asked for yet, 1 if there is none
-      --  Worked out when it is first asked for, since that may add a spelling. Number 1 can say "none" because its own
-      --  text is in no bucket: Name_Of never returns it.
+
+      --  0 if not asked for yet, 1 if there is none. Worked out when it is first asked for, since that may add a
+      --  spelling. Number 1 can say "none" because its own text is in no bucket: Name_Of never returns it.
+      Parent : Name;
    end record;
    package Spelling_Lists is new Growing (Spelling);
 

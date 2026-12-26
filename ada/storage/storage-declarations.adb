@@ -85,6 +85,7 @@ package body Storage.Declarations is
 
       --  A text that is nested deeper is not Known.
       Max_Depth : constant := 250;
+
       type Frame is record
          Body_Like : Boolean := False;                      --  has declarations, then perhaps "begin"
          Begun     : Boolean := False;
@@ -94,7 +95,9 @@ package body Storage.Declarations is
       Paren : Natural := 0;
       Bad   : Boolean := False;
 
-      type Heads is (None, Unit, Subprogram, Other);        --  what an "is" belongs to
+      --  What an "is" belongs to
+      type Heads is (None, Unit, Subprogram, Other);
+
       Head       : Heads := None;
       Start      : Boolean := True;                         --  at the first word of a declaration or statement
       In_Generic : Boolean := False;
@@ -205,6 +208,7 @@ package body Storage.Declarations is
          if In_Private and then Key_Of = "" then
             Key := "private: " & Key;
          end if;
+
          --  The same name again, such as an incomplete type and its full declaration, or a procedure and its body
          declare
             N : constant Positive := (if Times.Contains (To_String (Key)) then Times (To_String (Key)) + 1 else 1);
@@ -340,12 +344,15 @@ package body Storage.Declarations is
             end if;
          end;
       end loop;
+
       --  All tokens are in parts, and the unit is closed or its statements took the rest.
       Known := From > Count and then Paren = 0 and then (Depth = 0 or else (Depth = 1 and then Open (1).Begun));
       if Known and then At_Char <= Text'Last then           --  comments at the very end
          Parts.Append (Part'(At_Char, Text'Last, To_Unbounded_String ("tail"), To_Unbounded_String ("end")));
       end if;
-      for P of Parts loop                                   --  a name that looks like a counted one
+
+      --  A name that looks like a counted one
+      for P of Parts loop
          if Seen.Contains (To_String (P.Key)) then
             Known := False;
          end if;

@@ -12,18 +12,17 @@ with Texts;
 --  The language is described in the chapter "GNAT Project Manager" of the user's guide of GPRbuild.
 package Projects is
 
-   Error : exception;
    --  The text is not a project file. The message is "line 12: ...".
+   Error : exception;
 
-   function Withs (Text : String) return Texts.Lists.Vector;
    --  Files this project file names in its with clauses, and last the project it extends, as written: relative to the
    --  folder of this file, perhaps without ".gpr"
+   function Withs (Text : String) return Texts.Lists.Vector;
 
-   Root : constant String := "/./";
    --  What Project_Dir starts with. After it comes a path that counts from the top of the repository, unlike other
    --  relative paths, which count from the folder of the project file they stand in.
+   Root : constant String := "/./";
 
-   function Read (Text, Folder : String; Known, Externals : JSON.Value) return JSON.Value;
    --  Folder: where the project file is in the repository, without "/" at the end; "" at the top. Only the value of
    --  Project_Dir depends on it.
    --  Known: the projects read so far, by name in lower case; the new one is added.
@@ -37,5 +36,6 @@ package Projects is
    --    folder        the value of Project_Dir: Root and Folder, with "/" at the end
    --    unknown_case  only there, in the project or in a package, if a case depends on a value that is not known: the
    --                  line of the last such case. None of its branches was taken.
+   function Read (Text, Folder : String; Known, Externals : JSON.Value) return JSON.Value;
 
 end Projects;

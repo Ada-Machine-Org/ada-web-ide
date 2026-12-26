@@ -28,7 +28,8 @@ package body Session is
    --  Frees the copy, whose number may be given to another one from now on.
    procedure Close (I : Positive) is
    begin
-      Merging.Start (Copies (I).all, Merging.Host);          --  gives its documents back
+      --  Gives its documents back.
+      Merging.Start (Copies (I).all, Merging.Host);
       Free (Copies (I));
    end Close;
 
@@ -55,7 +56,8 @@ package body Session is
             end if;
          exception
             when others =>
-               Close (I);                       --  the page never learns this number
+               --  The page never learns this number.
+               Close (I);
                raise;
          end;
          return JSON."+" (I);

@@ -12,7 +12,8 @@ package body Layout is
    Comment_Max : constant := 88;  --  prose gets hard to read beyond this
    Narrowest   : constant := 24;  --  the editor does not ask for less either
 
-   type Places is array (Positive range <>) of Integer;  --  indexes of tokens; also lengths, where None does not count
+   --  Indexes of tokens; also lengths, where None does not count
+   type Places is array (Positive range <>) of Integer;
    None : constant := -1;
 
    -----------------------------------
@@ -138,7 +139,8 @@ package body Layout is
 
       function Or_Else (K, Default : Integer) return Integer is (if K = None then Default else K);
 
-      function Has_Space (K : Integer) return Boolean is  --  a blank between K - 1 and K inside a primary?
+      --  A blank between K - 1 and K inside a primary?
+      function Has_Space (K : Integer) return Boolean is
          X : constant Words := V (K - 1);
          Y : constant Words := V (K);
       begin
@@ -149,8 +151,11 @@ package body Layout is
                 or else (X in Minus | Plus and then Is_Unary (K - 1, -1)));
       end Has_Space;
 
-      function Expr (A, B : Integer) return Node;  --  any expression
-      function Paren (A, E : Integer) return Node;  --  parentheses A and E, and what is between them
+      --  Any expression
+      function Expr (A, B : Integer) return Node;
+
+      --  Parentheses A and E, and what is between them
+      function Paren (A, E : Integer) return Node;
 
       --  Tokens in a row, which break only at and inside parentheses: names, calls, and all that has no layout of its
       --  own. An opening parenthesis with a blank ahead of it, as that of a call, may go to the next line.
@@ -211,7 +216,8 @@ package body Layout is
          return Grouped (Front & Indented (2, Collected (M)));
       end Chain;
 
-      function Choices (A, B : Integer) return Node is  --  A | B | C
+      --  A | B | C
+      function Choices (A, B : Integer) return Node is
          Cuts : constant Places := Top (A, B, Marks, [Bar => True, others => False]);
          M    : constant Natural := Mark;
          From : Integer := A;
@@ -230,7 +236,8 @@ package body Layout is
          return Grouped (Collected (M));
       end Choices;
 
-      function If_Expr (A, B : Integer) return Node is  --  if broken, one line for each of its keywords
+      --  If broken, one line for each of its keywords
+      function If_Expr (A, B : Integer) return Node is
          Cuts : constant Places := [A] & Top (A, B, If_Parts) & [B];
          M    : constant Natural := Mark;
       begin
@@ -245,7 +252,8 @@ package body Layout is
          return Grouped (Collected (M));
       end If_Expr;
 
-      function Case_Expr (A, B : Integer) return Node is  --  if broken, one line for each `when`
+      --  If broken, one line for each `when`
+      function Case_Expr (A, B : Integer) return Node is
          Is_At          : constant Integer := First (A, B, Keyword_Marks, [K_Is => True, others => False]);
          Whens          : constant Places := Top (A, B, Keyword_Marks, [K_When => True, others => False]);
          M              : constant Natural := Mark;
@@ -324,7 +332,8 @@ package body Layout is
          return (if R = Nothing then Primary (A, B) else R);
       end Expr;
 
-      function Flat_Length (A, B : Integer) return Natural is  --  columns on one line, without comments
+      --  Columns on one line, without comments
+      function Flat_Length (A, B : Integer) return Natural is
          N : Natural := 0;
       begin
          for K in A .. B - 1 loop
@@ -349,7 +358,8 @@ package body Layout is
               (if Lengths (I) < 0 or else Most - Least > 20 or else Width < 56 then 0 else Most - Lengths (I))];
       end Paddings;
 
-      function Typed (A, B : Integer) return Node is  --  [in out] T [:= default]
+      --  [in out] T [:= default]
+      function Typed (A, B : Integer) return Node is
          C : constant Integer := First (A, B, Marks, Assigns);
       begin
          return
@@ -430,7 +440,8 @@ package body Layout is
       --  Lines: declarations, simple statements, heads of blocks --
       ---------------------------------------------------------------
 
-      function Aspects (A, B : Integer) return Node is  --  with A => X, B
+      --  with A => X, B
+      function Aspects (A, B : Integer) return Node is
          Cuts : constant Places := Top (A + 1, B, Marks, Commas) & [B];
 
          function From (I : Positive) return Integer is (if I = 1 then A + 1 else Cuts (I - 1) + 1);
@@ -511,7 +522,8 @@ package body Layout is
                  (List ([Grouped (Parts), Blank, Atom (C), Indented (2, May_Break & Completion (C + 1, Aspect))])));
       end Profile;
 
-      function Names (A, B : Integer) return Node is  --  A, B, C: as many on a line as fit
+      --  A, B, C: as many on a line as fit
+      function Names (A, B : Integer) return Node is
          Cuts : constant Places := Top (A, B, Marks, Commas) & [B];
          M    : constant Natural := Mark;
       begin
@@ -523,7 +535,8 @@ package body Layout is
          return (if Cuts'Length > 1 then Grouped (Filled (M)) else Collected (M));
       end Names;
 
-      function Type_Definition (A, B : Integer) return Node is  --  keeps `range A .. B` and `array (...) of T` together
+      --  Keeps `range A .. B` and `array (...) of T` together
+      function Type_Definition (A, B : Integer) return Node is
          Cuts  : constant Places := Top (A, B, Constraints);
          M     : constant Natural := Mark;
          Front : Node;
@@ -635,7 +648,8 @@ package body Layout is
          return (if Aspect = None then Main else Grouped (Main & Indented (2, May_Break & Aspects (Aspect, E))));
       end Declaration;
 
-      function For_Head (A, K : Integer) return Node is  --  up to the word loop, which is K
+      --  Up to the word loop, which is K
+      function For_Head (A, K : Integer) return Node is
          C : constant Integer := First (A, K, Keyword_Marks, [K_In | K_Of => True, others => False]);
       begin
          return
@@ -696,6 +710,7 @@ package body Layout is
                end;
             end;
          end if;
+
          --  A head of a block ends in a keyword.
          if E = B and then Is_Kw (E - 1) and then V (E - 1) in K_Is | K_Then | K_Loop | K_Do | K_Record then
             K := E - 1;
@@ -831,7 +846,8 @@ package body Layout is
             else Hard_Line);
       end Break_Before;
 
-      function Break_Behind (K : Integer) return Node is  --  between the comments of K and K itself
+      --  Between the comments of K and K itself
+      function Break_Behind (K : Integer) return Node is
         (if S.List.Data (K).Gap_Blank then Blank_Line else Hard_Line);
 
       --  A list of items, each on lines of its own. Is_First: at the beginning of the text, without a line break ahead
@@ -916,7 +932,8 @@ package body Layout is
    --  From the document to edits --
    --------------------------------
 
-   type Word is record  --  of a comment
+   --  A word of a comment
+   type Word is record
       From, To, At_Unit, Length : Natural;
       Is_Mark                   : Boolean;
    end record;

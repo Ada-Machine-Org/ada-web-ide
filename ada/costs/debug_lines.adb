@@ -29,7 +29,10 @@ package body Debug_Lines with SPARK_Mode => Off is
       Placed, Has_Copies  : Boolean := False;
       Address             : Word := 0;
    end record;
-   package Item_Maps is new Ada.Containers.Ordered_Maps (Natural, Item);        --  by offset
+
+   --  By offset
+   package Item_Maps is new Ada.Containers.Ordered_Maps (Natural, Item);
+
    --  A copy as it is found; the entry it refers to, at offset Origin, may come later in the file.
    type Early_Copy is record
       Origin : Natural;
@@ -51,7 +54,7 @@ package body Debug_Lines with SPARK_Mode => Off is
       Items   : Item_Maps.Map;
       Early   : Early_Vectors.Vector;
 
-      --  P is a position in the file and moves on.
+      --  In the functions from here to Line_Text, P is a position in the file and moves on.
       function Byte (P : in out Natural) return Natural is
       begin
          P := P + 1;
@@ -67,6 +70,7 @@ package body Debug_Lines with SPARK_Mode => Off is
          P := P + 4;
          return U32 (P - 4);
       end Word_32;
+
       --  LEB128; bits beyond 32 are dropped, no number of interest has them
       function Number (P : in out Natural) return Word is
          R     : Word := 0;
@@ -83,6 +87,7 @@ package body Debug_Lines with SPARK_Mode => Off is
          end loop;
          return R;
       end Number;
+
       function Count (P : in out Natural) return Natural is (Natural (Number (P)));
       procedure Skip (P : in out Natural) is
          Ignored : constant Word := Number (P) with Unreferenced;
@@ -112,6 +117,7 @@ package body Debug_Lines with SPARK_Mode => Off is
                return;
             end if;
             P := P + 4;                                     --  length of this header
+
             --  four fields of one byte; since version 4 there is a fifth, maximum_operations_per_instruction
             P := P + (if U16 (Table.Offset + At_Offset + 4) >= 4 then 5 else 4);
             Lengths := Byte (P);                            --  of the standard opcodes
@@ -137,6 +143,7 @@ package body Debug_Lines with SPARK_Mode => Off is
       type Datum is record
          --  a number, an address, a file position of a text or an offset in .debug_info
          Value : Word := 0;
+
          Block : Boolean := False;
       end record;
 
@@ -163,15 +170,21 @@ package body Debug_Lines with SPARK_Mode => Off is
             when 16#0E# => return Just (Word (Strings.Offset) + Word_32 (P));  --  strp
             when 16#0D# | 16#0F# => return Just (Number (P));  --  sdata, udata
             when 16#10# => return Just (Word_32 (P));  --  ref_addr
-            when 16#11# => return Just (Word (Unit) + Word (Byte (P)));  --  references within the unit
+
+            --  References within the unit
+            when 16#11# => return Just (Word (Unit) + Word (Byte (P)));
             when 16#12# => return Just (Word (Unit) + Word (Word_16 (P)));
             when 16#13# => return Just (Word (Unit) + Word_32 (P));
             when 16#15# => return Just (Word (Unit) + Number (P));
+
             when 16#19# => return Just (1);  --  flag_present
-            when 16#0A# => N := Byte (P);                                               --  blocks
+
+            --  Blocks
+            when 16#0A# => N := Byte (P);
             when 16#03# => N := Word_16 (P);
             when 16#04# => N := Natural (Word_32 (P));
             when 16#09# | 16#18# => N := Count (P);
+
             when others => raise Damaged;
          end case;
          P := P + N;

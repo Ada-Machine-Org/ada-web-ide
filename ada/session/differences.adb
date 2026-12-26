@@ -47,7 +47,8 @@ package body Differences is
                   Went_Down : constant Boolean := Down (D, K);
                   From : constant Natural := Start (D, K);
                begin
-                  X := From;                    --  the place after the step; the equal elements behind it are passed
+                  --  The place after the step; the equal elements behind it are passed.
+                  X := From;
                   Y := From - K;
                   if Went_Down then
                      Back_To.Append (Hunk'(Head + X + 1, 0, Head + Y, 1));
@@ -58,7 +59,9 @@ package body Differences is
                   end if;
                end;
             end loop;
-            for H of reverse Back_To loop       --  neighbours become one hunk
+
+            --  Neighbours become one hunk.
+            for H of reverse Back_To loop
                if not Result.Is_Empty
                  and then Result.Last_Element.Old_First + Result.Last_Element.Old_Count = H.Old_First
                  and then Result.Last_Element.New_First + Result.Last_Element.New_Count = H.New_First
@@ -89,7 +92,9 @@ package body Differences is
                end;
             end loop;
          end loop;
-         Result.Append (Hunk'(Head + 1, N, Head + 1, M));           --  too far apart
+
+         --  Too far apart
+         Result.Append (Hunk'(Head + 1, N, Head + 1, M));
       end Compare;
    begin
       while Head < A and then Head < B and then Old (Head + 1) = Now (Head + 1) loop

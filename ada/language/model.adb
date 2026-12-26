@@ -42,7 +42,8 @@ package body Model is
       function V (K : Integer) return Words is (Word_At (T.Source, K)) with Inline;
       function Kind (K : Integer) return Kinds is (Kind_At (T.Source, K)) with Inline;
 
-      type Options is record  --  what Declare_Item has to know besides the item; Formals it sets itself
+      --  What Declare_Item has to know besides the item; Formals it sets itself
+      type Options is record
          Is_Library, Is_Private : Boolean := False;
          Formals                : Integer := None;
       end record;
@@ -65,7 +66,8 @@ package body Model is
 
       function Close (K : Integer) return Integer is (if V (K) = Open_Paren then U.Matching.Data (K) else Size - 1);
 
-      function Find (A, B : Integer; W : Words) return Integer is  --  outside parentheses; -1 if there is none
+      --  Outside parentheses; -1 if there is none
+      function Find (A, B : Integer; W : Words) return Integer is
          K : Integer := A;
       begin
          while K < B loop
@@ -359,6 +361,7 @@ package body Model is
                     Tok,
                     Into);
                return S;
+
             --  A stub of a subprogram has a profile; one of another unit has only its name.
             when Subprogram | Subprogram_Body | Entry_Spec | Entry_Body | Stub =>
                if I.Kind = Stub and then V (I.What) not in K_Procedure | K_Function then
@@ -393,8 +396,9 @@ package body Model is
                   end if;
                   K := Close (K) + 1;
                elsif I.Kind = Entry_Spec and then V (K) = Open_Paren and then V (Close (K) + 1) = Open_Paren then
-                  K := Close (K) + 1;  --  behind the index of a family
-                  --  Without parameters behind it, the index is read as if it were some, but has no names to declare.
+                  --  Behind the index of a family. Without parameters behind it, the index is read as if it were some,
+                  --  but has no names to declare.
+                  K := Close (K) + 1;
                end if;
                if V (K) = Open_Paren then
                   Read_Parameters (S, K, Mine);
@@ -600,10 +604,11 @@ package body Model is
          end loop;
       end Declare_Statement_Parts;
 
-      --  Scopes nest, and those found in the tree were made from the outside in, so the latest is the innermost.
+      --  The latest scope that holds From .. To - 1. Scopes nest, and those found in the tree were made from the
+      --  outside in, so the latest is the innermost.
       --  A scope that Declare_Handlers has made reaches further than its handler. It is found instead of older ones
       --  inside it, also as the parent of what is declared there afterwards.
-      function Scope_Around (From, To : Integer) return Integer is  --  the latest one that holds From .. To - 1
+      function Scope_Around (From, To : Integer) return Integer is
          R : Integer := 0;
       begin
          for I in 0 .. U.Scopes.Count - 1 loop
@@ -799,6 +804,7 @@ package body Model is
       Context := New_Scope (None, None, 0, Size);
       pragma Assert (Context = 0);
       Declare_Units;
+
       --  These three look for the scope around a place, so they come after the scopes of the tree.
       Declare_Callbacks;
       Declare_Handlers;

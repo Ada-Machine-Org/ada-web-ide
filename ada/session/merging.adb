@@ -15,6 +15,7 @@ package body Merging is
    procedure Free is new Ada.Unchecked_Deallocation (Document, Document_Access);
 
    function Bit (P : Person) return Interfaces.Unsigned_64 is (Interfaces.Shift_Left (1, P));
+
    --  See Stamp
    function Clock_Of (S : Stamp) return Natural is (S / 64);
    function To_Stamp (Clock : Positive; Who : Person) return Stamp is (Clock * 64 + Who);
@@ -372,7 +373,8 @@ package body Merging is
       Docs : constant JSON.Value := State.Get ("docs");
       Used : Stamp_Maps.Map;                    --  stamps of documents and atoms so far
 
-      procedure Take (S : Stamp) is             --  a stamp occurs once, and not from the future
+      --  A stamp occurs once, and not from the future.
+      procedure Take (S : Stamp) is
       begin
          Need (not Used.Contains (S) and then Clock_Of (S) <= R.Clock, "a stamp twice, or from the future");
          Used.Insert (S, 1);
@@ -428,7 +430,9 @@ package body Merging is
                   Need (Clock_Of (E.Written) <= R.Clock, "impossible state");
                   if L.Item (7).Int /= 0 then
                      E.Behind := Checked_Stamp (L.Item (7));
-                     Need (D.Index.Contains (E.Behind), "impossible state");         --  it comes earlier in the list
+
+                     --  It comes earlier in the list.
+                     Need (D.Index.Contains (E.Behind), "impossible state");
                   end if;
                   E.Yields := Checked_Flag (L.Item (8));
                   if L.Length > 8 then
@@ -448,7 +452,8 @@ package body Merging is
       end loop;
    exception
       when others =>
-         Clear (R);                             --  half a project is worse than none
+         --  Half a project is worse than none.
+         Clear (R);
          raise;
    end Open;
 
@@ -515,6 +520,7 @@ package body Merging is
    begin
       Need (Ops.Kind = JSON.Array_Kind and then Ops.Length > 0, "an empty change");
       Work := 0;
+
       --  Stamps have to grow, or copies would disagree about the order. They grow by one, or somebody could use them
       --  up.
       Need (Clock in R.Last_Clock (Who) + 1 .. R.Clock + 1, "impossible stamp");
@@ -647,7 +653,8 @@ package body Merging is
                   --  Each atom goes behind the one before it. The author's answer for yields is about the first one;
                   --  the others are alone at their place.
                   for A of O.Atoms loop
-                     Last := (if Eff.Ids.Is_Empty then O.Id else Last + 64);       --  the clock goes on by 1
+                     --  The clock goes on by 1.
+                     Last := (if Eff.Ids.Is_Empty then O.Id else Last + 64);
                      Link (D.all, (Id => Last, Value => A, Written => Last, Origin => Last,
                                    Behind => Behind,
                                    Yields => (if Eff.Ids.Is_Empty then O.Yields else Starts_Line (A)), others => <>));
@@ -784,6 +791,7 @@ package body Merging is
             R.Waiting.Append (Change);
          end if;
       end if;
+
       --  What waited for this one. Each that is applied may have been missing for any other, so the search starts
       --  again.
       declare
@@ -845,7 +853,8 @@ package body Merging is
    -- Edit --
    ----------
 
-   type Sequence is record                      --  what is visible, ready to be compared
+   --  What is visible, ready to be compared
+   type Sequence is record
       Ids     : Stamp_Vectors.Vector;
       Atoms   : Atom_Vectors.Vector;
       Numbers : Differences.Number_Vectors.Vector;
@@ -1080,7 +1089,8 @@ package body Merging is
          end loop;
       end Note_Shown;
    begin
-      Each := Operation_Work (Natural (R.Docs.Length) + Docs.Length);       --  as if all of them were new
+      --  As if all of them were new
+      Each := Operation_Work (Natural (R.Docs.Length) + Docs.Length);
       for I in 1 .. Docs.Length loop
          declare
             V   : constant JSON.Value := Docs.Item (I);
@@ -1323,6 +1333,7 @@ package body Merging is
             else
                R.Undo_Steps.Delete_Last;
             end if;
+
             --  One effect after the other, since one may depend on what the one before did. Their stamps follow one
             --  another, so that all of them together are one change again.
             for E of reverse Step loop
@@ -1341,7 +1352,9 @@ package body Merging is
                            for I in 1 .. Ops.Length loop
                               Change.Get ("o").Append (Ops.Item (I));
                            end loop;
-                           R.Seen (R.Me) := Change.Int ("q");         --  Commit has counted a change of its own
+
+                           --  Commit has counted a change of its own.
+                           R.Seen (R.Me) := Change.Int ("q");
                         end if;
                      end;
                      for X of Result.Effects loop
@@ -1582,7 +1595,8 @@ package body Merging is
       Need_All (R.Undo_Steps);
       Need_All (R.Redo_Steps);
       for D of R.Docs loop
-         for A of D.Shown loop                  --  a text that is held back is compared with this later
+         --  A text that is held back is compared with this later.
+         for A of D.Shown loop
             if D.Elements (D.Index (A.Id)).Marks /= 0 then
                Needed.Include (A.Id, 1);
             end if;
@@ -1607,6 +1621,7 @@ package body Merging is
                      I := E.Next;
                      if E.Marks = 0 or else Needed.Contains (E.Id) then
                         E.Next := 0;
+
                         --  As if it had been written in one go: what it was inserted behind may be forgotten.
                         E.Behind := (if New_D.Elements.Is_Empty then 0 else New_D.Elements.Last_Element.Id);
                         E.Yields := Starts_Line (E.Value);

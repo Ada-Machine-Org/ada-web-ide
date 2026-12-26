@@ -20,15 +20,15 @@ package Program_Image with SPARK_Mode => Off is
    subtype Half is Interfaces.Unsigned_16;
    type Processors is (Thumb, AVR);
 
-   Not_Supported : exception;
    --  Not a 32-bit little-endian ELF file, or for another processor
+   Not_Supported : exception;
 
-   procedure Load (Data : Bridge.Bytes);
    --  Copies Data and fills Subprograms. Raises Not_Supported, or Constraint_Error if the file is damaged; Unload has
    --  to be called then too.
+   procedure Load (Data : Bridge.Bytes);
 
-   procedure Unload;
    --  Frees the file and empties Subprograms; harmless if nothing is loaded
+   procedure Unload;
 
    function Processor return Processors;
 
@@ -36,21 +36,29 @@ package Program_Image with SPARK_Mode => Off is
    type Section is record
       Offset, Size : Natural := 0;
    end record;
-   function Find (Name : String) return Section;            --  of type SHT_PROGBITS; empty if there is none
+
+   --  Of type SHT_PROGBITS; empty if there is none
+   function Find (Name : String) return Section;
+
+   --  U8, U16, U32 and Text: numbers are little-endian, a text goes up to the next zero byte. A position outside the
+   --  file raises Constraint_Error.
    function U8 (At_Offset : Natural) return Natural;
    function U16 (At_Offset : Natural) return Natural;
    function U32 (At_Offset : Natural) return Word;
-   function Text (At_Offset : Natural) return String;       --  up to the next zero byte
-   --  Numbers are little-endian. A position outside the file raises Constraint_Error.
+   function Text (At_Offset : Natural) return String;
 
-   --  Code, by address
-   function Code_First return Word;                         --  the whole range that holds code
+   --  From here to Constant_At: code, by address. Code_First and Code_Last: the whole range that holds code
+   function Code_First return Word;
    function Code_Last return Word;
-   --  a possible place of an instruction, not data between code
+
+   --  A possible place of an instruction, not data between code
    function Is_Code (Address : Word) return Boolean;
-   function Code (Address : Word) return Half;              --  only means something where Is_Code is true
-   function Constant_At (Address : Word; Value : out Word) return Boolean;    --  a 32-bit word next to the code
-   --  False, and Value is 0, if the address is not in a section with code
+
+   --  Only means something where Is_Code is true
+   function Code (Address : Word) return Half;
+
+   --  A 32-bit word next to the code. False, and Value is 0, if the address is not in a section with code
+   function Constant_At (Address : Word; Value : out Word) return Boolean;
 
    type Subprogram is record
       Name    : Unbounded_String;
@@ -59,16 +67,21 @@ package Program_Image with SPARK_Mode => Off is
       Sized   : Boolean := False;                           --  the file says
    end record;
    package Subprogram_Vectors is new Ada.Containers.Vectors (Natural, Subprogram);
-   Subprograms : Subprogram_Vectors.Vector;                 --  by address, each address once
-   --  Those of the symbol table are sorted. Entry_At adds others at the end, so an index stays valid.
+
+   --  By address, each address once. Those of the symbol table are sorted. Entry_At adds others at the end, so an index
+   --  stays valid.
+   Subprograms : Subprogram_Vectors.Vector;
 
    None : constant Integer := -1;
-   function Holder (Address : Word) return Integer;         --  the last one that starts at or before this address
-   function Starting (Address : Word) return Integer;       --  the one that starts exactly there
-   --  the same, or a new one at the end: assembler code calls into the middle of itself
+
+   --  These three return an index in Subprograms, or None. Holder and Starting only know those of the symbol table.
+   --  Holder: the last one that starts at or before this address. It does not ask whether the address is still within
+   --  the size.
+   --  Starting: the one that starts exactly there.
+   --  Entry_At: the same, or a new one at the end: assembler code calls into the middle of itself. A new one is called
+   --  "name+12" after its holder; None is the answer only before the first subprogram.
+   function Holder (Address : Word) return Integer;
+   function Starting (Address : Word) return Integer;
    function Entry_At (Address : Word) return Integer;
-   --  These three return an index in Subprograms, or None. Holder and Starting only know those of the symbol table;
-   --  Holder does not ask whether the address is still within the size. A new one is called "name+12" after its holder;
-   --  None is the answer only before the first subprogram.
 
 end Program_Image;

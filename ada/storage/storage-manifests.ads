@@ -12,30 +12,34 @@ with Storage.Strings; use Storage.Strings;
 --  dependencies are only seen in tables headed [[depends-on]] or [depends-on]. Lines may end in LF or CR LF.
 package Storage.Manifests is
 
-   function Crate_Name (Text : String) return String;                         --  "" if there is none
+   --  "" if there is none
+   function Crate_Name (Text : String) return String;
 
-   function Title (Text : String) return String;
    --  The project's name, from that comment or from the description that the IDE wrote; "" if neither fits the name of
    --  the crate. It fits if Projects in ada/delivery would derive this crate name from it; so a manifest whose crate
    --  was renamed by hand does not keep the old title.
+   function Title (Text : String) return String;
 
-   function Without_Title (Text : String) return String;                      --  the same manifest without the comment
-   --  Only for a manifest as the IDE writes it: the line is cut from the first "# project = " on, wherever that stands.
+   --  The same manifest without the comment. Only for a manifest as the IDE writes it: the line is cut from the first
+   --  "# project = " on, wherever that stands.
+   function Without_Title (Text : String) return String;
 
-   function Targets (Text : String) return String_Vectors.Vector;             --  empty if they are not named
-   --  As they stand there: the caller has to check that there are such targets. Empty also if it is not a JSON array.
+   --  The targets as they stand there, empty if they are not named: the caller has to check that there are such
+   --  targets. Empty also if it is not a JSON array.
+   function Targets (Text : String) return String_Vectors.Vector;
 
-   function Runtime (Text : String) return String;                            --  "" if it is not named
+   --  "" if it is not named
+   function Runtime (Text : String) return String;
 
-   function Dependencies (Text : String) return String_Vectors.Vector;
    --  The names of the crates it depends on, in the order of the file, without their versions
+   function Dependencies (Text : String) return String_Vectors.Vector;
 
-   function Changed
-     (Text : String; Targets : String_Vectors.Vector; Runtime : String; Add, Remove : String_Vectors.Vector; Like : String := "") return String;
    --  Text with these targets and this runtime, with the dependencies Add and without the dependencies Remove. Crates
    --  in Add that are there already stay as they are. The result has the line ends of Text and ends with one.
    --  Like is the manifest that the IDE would write, followed by the one it would have written before, or "".
    --  From it come the versions and pins of added crates; without it they get the version "*" and no pin. The pin of a
    --  removed crate goes only if it stands there too: any other one was written by a person.
+   function Changed
+     (Text : String; Targets : String_Vectors.Vector; Runtime : String; Add, Remove : String_Vectors.Vector; Like : String := "") return String;
 
 end Storage.Manifests;

@@ -39,7 +39,7 @@ with JSON;
 --  caller: JSON.Format_Error if a value has another kind than expected, Constraint_Error for an unknown call.
 package Storage is
 
-   function Handle (Name : String; Args : JSON.Value; Data : Bridge.Bytes) return JSON.Value;
    --  Answers one call. Data is not used by any of them. The package body makes this function the Bridge.Handler.
+   function Handle (Name : String; Args : JSON.Value; Data : Bridge.Bytes) return JSON.Value;
 
 end Storage;

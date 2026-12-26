@@ -18,11 +18,16 @@ package body Costs is
 
    --  Why a total has no limit (Recursion) or is only a lower bound; the names go to the page in lower case.
    type Reasons is (Recursion, Data, Calls, Stack);
-   type Places is array (Reasons) of Integer;               --  the subprogram each reason comes from, or None
-   type Phases is (Untouched, Open, Done);                  --  see Settle
+
+   --  The subprogram each reason comes from, or None
+   type Places is array (Reasons) of Integer;
+
+   --  See Settle
+   type Phases is (Untouched, Open, Done);
 
    --  With and without calls to the handler that ends the program when a check fails
    type Views is (Usual, Failing);
+
    type Bound is record
       Total   : Natural := 0;                               --  meaningless with Recursion
       Deepest : Integer := None;                            --  the callee on the deepest path
@@ -174,6 +179,7 @@ package body Costs is
          B.Total := Sum;
          B.Deepest := Callee;
       end if;
+
       --  Reasons go up with every call, also from subprograms that are not on the deepest path: they might be.
       for R in Reasons loop
          if B.Why (R) = None and then Of_Callee.Why (R) /= None then

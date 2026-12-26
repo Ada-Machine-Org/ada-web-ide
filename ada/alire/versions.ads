@@ -9,32 +9,32 @@
 --  Solver, Releases and Alire use this.
 package Versions is
 
-   Error : exception;
    --  A version or a set cannot be read; the message quotes it
+   Error : exception;
 
-   function Is_Version (S : String) return Boolean;
    --  Numbers may have up to 15 digits; zeros in front of them are accepted
+   function Is_Version (S : String) return Boolean;
 
-   function Whole (S : String) return String;
    --  With all three numbers: 1.6 -> 1.6.0, 1.6-rc1 -> 1.6.0-rc1. S has to be a version.
+   function Whole (S : String) return String;
 
-   function Is_Less (L, R : String) return Boolean;
    --  By the rules of semver.org: a pre-release comes before its release, and build metadata do not count.
    --  Raises Error if L or R is not a version.
+   function Is_Less (L, R : String) return Boolean;
 
-   function Is_Same (L, R : String) return Boolean;
    --  Neither is less than the other: 1.0 and 1.0.0+x are the same. Raises Error like Is_Less.
+   function Is_Same (L, R : String) return Boolean;
 
+   --  Whether Set can be read
    function Is_Set (Set : String) return Boolean;
-   --  Whether it can be read
 
-   function Is_In (Version, Set : String) return Boolean;
    --  Raises Error if Set cannot be read, or if it compares with something and Version is not a version
+   function Is_In (Version, Set : String) return Boolean;
 
-   function Caret (Version : String) return String;
    --  The set that "alr with" writes: ^1.2.3 or ~0.2.3, without build metadata. Raises Error if it is not a version.
+   function Caret (Version : String) return String;
 
-   function Is_Any (Set : String) return Boolean;
    --  Whether Set is written as "*" or "any". Other sets may allow everything too.
+   function Is_Any (Set : String) return Boolean;
 
 end Versions;

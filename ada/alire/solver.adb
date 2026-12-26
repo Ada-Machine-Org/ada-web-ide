@@ -41,6 +41,7 @@ package body Solver is
       Crate, Version : Unbounded_String;        --  Crate differs from the name asked for if it only provides that
       Fixed          : Boolean := False;        --  given from outside
    end record;
+
    --  By the name that was asked for. A crate that stands for another name is in it twice, under both.
    package Choices is new Ada.Containers.Indefinite_Ordered_Maps (String, Choice);
 
@@ -60,6 +61,7 @@ package body Solver is
       Tries  : Natural := 0;
 
       function Is_Tool (Name : String) return Boolean is (for some I in 1 .. Tools.Length => Tools.Item (I).Str = Name);
+
       --  Parts of sentences for the reason
       function Spelled (Set : String) return String is (if Versions.Is_Any (Set) then "" else " " & Trim (Set));
       function Who (From : Unbounded_String) return String is
@@ -253,6 +255,7 @@ package body Solver is
                   raise Too_Hard;
                end if;
                R := Catalogue.Release (Crate, Version);
+
                --  Nobody may forbid it, under its own name or one it provides
                for F of Rules loop
                   if F.Forbidden and then Forbids (+F.Set, Version_As (+F.On, Crate, Version, R)) then
@@ -284,6 +287,7 @@ package body Solver is
                      return;
                   end if;
                end if;
+
                --  What it forbids must not be there yet
                for I in 1 .. R.Get ("forbids").Length loop
                   declare
@@ -436,6 +440,7 @@ package body Solver is
 
    begin
       Add_Rules ("", Roots, Forbidden => False);
+
       --  A solution or a dead end counts only if no manifest is missing.
       begin
          if Search (1, Against) then

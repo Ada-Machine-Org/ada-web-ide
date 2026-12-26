@@ -20,9 +20,10 @@ package body Stack_Flow with SPARK_Mode => Off is
    use Program_Image, Interfaces;
 
    --  What is known about a register. Thumb registers have 32 bits, AVR registers 8.
-   --  Stack: the entry value of the stack pointer plus Amount. Low, High: a byte of such a sum. After "subtract low
-   --  byte", Low and High disagree until the high byte is done too; Pending is the low byte of what was added.
-   type Kinds is (Unknown, Fixed, Stack, Low, High, Back);  --  Back: the return address
+   --  Stack: the entry value of the stack pointer plus Amount. Low, High: a byte of such a sum. Back: the return
+   --  address. After "subtract low byte", Low and High disagree until the high byte is done too; Pending is the low
+   --  byte of what was added.
+   type Kinds is (Unknown, Fixed, Stack, Low, High, Back);
    type Value is record
       Kind    : Kinds := Unknown;
       Amount  : Integer := 0;                               --  Fixed: 0 .. 255 on AVR, bits of the word on Thumb
@@ -31,9 +32,12 @@ package body Stack_Flow with SPARK_Mode => Off is
    type Registers is array (0 .. 31) of Value;
 
    type State is record
-      Depth : Integer := 0;                                 --  bytes pushed since entry
+      --  Bytes pushed since entry
+      Depth : Integer := 0;
+
       --  Thumb: the depth at which the return address was stored, 0 if it was not
       Saved : Integer := 0;
+
       R     : Registers;
    end record;
 
@@ -70,6 +74,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          when 0      => Shift_Left (W, By),
          when 1      => (if By = 0 then 0 else Shift_Right (W, By)),
          when others => Shift_Right_Arithmetic (W, (if By = 0 then 32 else By)));
+
    function Signed (N, Width : Natural) return Integer is (if N >= 2 ** (Width - 1) then N - 2 ** Width else N);
    function Offset (Address : Word; By : Integer) return Word is (Address + To_Word (By));
 
@@ -326,8 +331,7 @@ package body Stack_Flow with SPARK_Mode => Off is
                if Bits (I, 10, 1) = 0 then                  --  data processing
                   case Bits (I, 6, 4) is
                      when 8 | 10 | 11 => null;              --  tst, cmp, cmn
-                     --  neg
-                     when 9      =>
+                     when 9      =>                         --  neg
                        S.R (Rd) := (if S.R (Rs).Kind = Fixed then Number (Difference (0, S.R (Rs).Amount))
                                     else (others => <>));
                      when 15     =>
@@ -412,6 +416,7 @@ package body Stack_Flow with SPARK_Mode => Off is
                elsif Bits (I, 8, 4) in 2 | 10 then          --  sign and zero extension, byte order
                   S.R (Rd) := (others => <>);
                end if;                                      --  else cps, bkpt, hints
+
             --  stm writes its address back
             when 24 => S.R (Bits (I, 8, 3)) := Plus (S.R (Bits (I, 8, 3)), (others => <>));
             when 25 =>
@@ -484,13 +489,14 @@ package body Stack_Flow with SPARK_Mode => Off is
             S.R (N) := (others => <>);
          end Forget;
 
-         procedure Skip is                                  --  over the next instruction, or not
+         --  Over the next instruction, or not
+         procedure Skip is
          begin
             Go (Next, S);
             Go (Next + Length (Next), S);
          end Skip;
 
-         --  Add a constant to the low byte, then to the high byte with the carry of the first
+         --  Add_Low and Add_High: add a constant to the low byte, then to the high byte with the carry of the first
          procedure Add_Low (N, By : Natural) is
             V : constant Value := S.R (N);
          begin
@@ -517,6 +523,7 @@ package body Stack_Flow with SPARK_Mode => Off is
                Forget (N);
             end if;
          end Add_High;
+
          procedure Add_Word (N, By : Integer) is
          begin
             if S.R (N).Kind = Low and then S.R (N + 1).Kind = High and then S.R (N).Pending = 0 then
@@ -552,6 +559,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          --  Registers 30 and 31, which hold the target of icall and ijmp, in words
          function Z_Known return Boolean is (S.R (30).Kind = Fixed and then S.R (31).Kind = Fixed);
          function Z return Word is (2 * Word (S.R (30).Amount + 256 * S.R (31).Amount));
+
          function From (Address : Word) return String is
             P : constant Integer := Holder (Address);
          begin
@@ -698,8 +706,8 @@ package body Stack_Flow with SPARK_Mode => Off is
                   if Bits (I, 11, 1) = 0 then
                      S.R (D) := (case Port is when 16#3D# => (Low, -S.Depth, 0), when 16#3E# => (High, -S.Depth, 0),
                                  when others => (others => <>));
-                  --  the low byte decides; the high byte is written next to it
                   elsif Port = 16#3D# then
+                     --  the low byte decides; the high byte is written next to it
                      if S.R (D).Kind = Low and then S.R (D).Pending = 0 then
                         S.Depth := -S.R (D).Amount;
                         Note_Depth (A, S.Depth);
@@ -759,6 +767,7 @@ package body Stack_Flow with SPARK_Mode => Off is
                end if;
             end;
          end loop;
+
          --  All that jumps and calls lead to is done. Now the targets of a switch: the first instruction nothing has
          --  reached yet is taken for one, and all it leads to is followed before the next is looked for.
          exit when not Switched or else Ada.Strings.Fixed.Index (Named, "__gnu_thumb1_case") = 1;

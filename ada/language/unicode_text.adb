@@ -69,8 +69,9 @@ package body Unicode_Text with SPARK_Mode is
       end if;
    end Space_Before;
 
-   --  A code point, or Stray plus a byte that belongs to no well-formed character
    Stray : constant := 16#11_0000#;
+
+   --  A code point, or Stray plus a byte that belongs to no well-formed character
    subtype Code is Natural range 0 .. Stray + 16#FF#;
    type Code_List is array (Positive range <>) of Code;
 
@@ -92,7 +93,8 @@ package body Unicode_Text with SPARK_Mode is
       else [Character'Val (C - Stray)])
    with Post => Encode'Result'Length in 1 .. 4;
 
-   function First_Of (S : String) return Code  --  what S begins with
+   --  What S begins with
+   function First_Of (S : String) return Code
    with Pre => S'Length > 0, Post => Encode (First_Of'Result)'Length <= S'Length
    is
       Lead : constant Natural := Character'Pos (S (S'First));
@@ -112,6 +114,7 @@ package body Unicode_Text with SPARK_Mode is
               when 2 => Lead mod 32 * 64 + Bits (1),
               when 3 => Lead mod 16 * 4096 + Bits (1) * 64 + Bits (2),
               when others => Lead mod 8 * 2**18 + Bits (1) * 4096 + Bits (2) * 64 + Bits (3));
+
          --  Well-formed is what encodes back to the same bytes: this rules out overlong forms and missing
          --  continuation bytes. Surrogates (U+D800 .. U+DFFF) pass, although UTF-8 does not allow them; they have no
          --  lower case and come out as they went in.

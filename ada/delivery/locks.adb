@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 package body Locks is
 
    Head  : constant String := "{""note"": ""Written by the Ada Machine IDE: the crates from Alire, in the versions this project uses."",";
+
    --  Where the page reads sources, lists of files, and what it shows to the person; as Origins in ada/alire
    --  writes them
    Raw   : constant String := "https://raw.githubusercontent.com/";
@@ -44,6 +45,7 @@ package body Locks is
    function Is_Ref (S : String) return Boolean is
      (Plain (S, "+/") and then S /= "."
       and then not (for some I in S'First .. S'Last - 1 => S (I) = '.' and then S (I + 1) = '.'));
+
    function Is_Commit (S : String) return Boolean is
      (S'Length = 40 and then (for all C of S => C in '0' .. '9' | 'a' .. 'f'));
 
@@ -79,8 +81,9 @@ package body Locks is
       then
          return False;
       end if;
+
+      --  From Is_Ref to Web, one place in all addresses: the page shows one of them, and loads from the others
       return Plain (R.Str ("name")) and then Plain (R.Str ("version"), "+") and then Is_Repository (O.Str ("repo"))
-        --  One place in all addresses: the page shows one of them, and loads from the others
         and then Is_Ref (O.Str ("ref")) and then O.Bool ("fixed") = Is_Commit (O.Str ("ref"))
         and then O.Str ("raw") = Raw & O.Str ("repo") & "/" & Escaped (O.Str ("ref")) & "/"
         and then O.Str ("tree") = Trees & O.Str ("repo") & "/git/trees/" & Escaped (O.Str ("ref")) & "?recursive=1"

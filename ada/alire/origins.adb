@@ -8,6 +8,7 @@ package body Origins is
    --  The full name of a commit in git
    function Is_Commit (S : String) return Boolean is (S'Length = 40
      and then (for all C of S => C in '0' .. '9' | 'a' .. 'f'));
+
    --  These parts become an address, so nothing else may be in them
    function Is_Plain (S : String) return Boolean is
      (S /= "" and then S not in "." | ".." and then not Contains (S, "..")

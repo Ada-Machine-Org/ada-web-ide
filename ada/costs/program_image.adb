@@ -28,9 +28,11 @@ package body Program_Image with SPARK_Mode => Off is
       Address : Word;
       Data    : Boolean;
    end record;
+
    --  At one address data comes last, so it is what counts there.
    function "<" (A, B : Mark) return Boolean
      is (A.Address < B.Address or else (A.Address = B.Address and then A.Data < B.Data));
+
    package Mark_Vectors is new Ada.Containers.Vectors (Natural, Mark);
    package Mark_Sorting is new Mark_Vectors.Generic_Sorting;
    Marks : Mark_Vectors.Vector;                             --  sorted; each holds up to the next one
@@ -224,6 +226,7 @@ package body Program_Image with SPARK_Mode => Off is
       Unload;
       File := new Bytes'(1 .. Data'Length => 0);
       File.all := Data;
+
       --  The header has 52 bytes. In it: magic number at 0, class at 4 (1: 32 bits), byte order at 5 (1:
       --  little-endian), e_machine at 18, e_shoff at 32, e_shentsize at 46, e_shnum at 48, e_shstrndx at 50.
       if Data'Length < 52 or else U32 (0) /= 16#464C_457F# or else U8 (4) /= 1 or else U8 (5) /= 1 then
@@ -252,6 +255,7 @@ package body Program_Image with SPARK_Mode => Off is
             Read_Symbols (P);
          end if;
       end loop;
+
       --  A subprogram without a size goes up to the next one, or to the first data.
       for I in Subprograms.First_Index .. Subprograms.Last_Index loop
          if not Subprograms (I).Sized then

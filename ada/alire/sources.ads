@@ -8,7 +8,6 @@ with JSON;
 --  way this cannot follow is refused with the reason.
 package Sources is
 
-   function Plan (Release, Releases, System, Tree, Files, Taken : JSON.Value) return JSON.Value;
    --  Release, Releases: from package Releases; Releases are all of the solution, because they may set values for
    --  each other.
    --  Tree: [{ path, sha, size, type }], the files of the repository as GitHub lists them; type is "blob" for a file
@@ -22,9 +21,10 @@ package Sources is
    --    generated  <crate>_config.ads, if the crate has one
    --    switches   those for the version of Ada, the encoding and preprocessor symbols; others are dropped
    --    notes      what the person should know, though the crate can be used
+   function Plan (Release, Releases, System, Tree, Files, Taken : JSON.Value) return JSON.Value;
 
+   --  A crate with more sources than this is refused as too large for the browser
    Max_Files : constant := 600;
    Max_Bytes : constant := 6_000_000;
-   --  A crate with more sources than this is refused as too large for the browser
 
 end Sources;
