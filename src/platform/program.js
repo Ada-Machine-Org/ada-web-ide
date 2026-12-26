@@ -19,7 +19,7 @@ export function program(project, tid, library = { crates: [] }) {
 }
 /** A message of the compiler -> a problem of the IDE; null for a warning about something outside the project. */
 export function place(prog, m, tid) {
-  const gone = prog.absent?.length && /^file "\S+" not found$/.test(m.msg), p = { severity: m.severity, msg: gone ? `${m.msg}. The sources of ${prog.absent.join(', ')} are not here` : m.msg, code: 'compiler', targets: [tid] }
+  const gone = prog.absent?.length && /^file "\S+" not found$/.test(m.msg), p = { severity: m.severity, msg: gone ? `${m.msg}. The sources of ${prog.absent.join(', ')} are not here` : m.msg, code: 'compiler', targets: [tid], ...(m.rule && { rule: m.rule }) }
   if (m.crate) return m.severity === 'error' ? { ...p, msg: `crate ${m.crate}: ${m.msg}`, code: 'crate-source', crate: m.crate, ...usedAt(prog, m.crate) } : null
   if (!prog.docs[m.file]) return m.severity === 'error' ? { ...p, msg: `${m.file}:${m.line}: ${m.msg}`, doc: prog.docs[prog.main + '.adb'], tok: 0 } : null
   const text = prog.app[m.file], lines = text.split('\n'), line = lines[m.line - 1] || ''

@@ -5,6 +5,7 @@
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
 
 - **Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico, Blink also on a real Uno; everything else has only been run in emulators so far.
+- **Runtimes explained:** "Details" in the runtime menu says what works, what does not and what it costs, as the compiler and the runtimes in the page have it.
 - **Upload** goes to the Pico over WebUSB and to the Uno and the ESP32-C3 over Web Serial, and the **serial monitor** shows what they report, in Chrome and Edge. The upload to a real Uno works. Otherwise Uno, ESP32-C3 and the monitor have been tested with the real bootloaders in emulators, not with boards.
 - **Storage:** folders on this computer (Chrome and Edge) and repositories on github.com and gitlab.com. Committing has only been tried against imitations of these hosts.
 - **Alire:** search over the community index, a solver, and crates in pure Ada hosted on GitHub or gitlab.com, compiled with the project.
@@ -18,7 +19,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, crates, shared sessions, Ada modules, the rules for proved units, the language core against its former JavaScript
+npm test                  # formatter, analysis, refactorings, compiler messages, facts about the runtimes, upload, storage, crates, shared sessions, Ada modules, the rules for proved units, the language core against its former JavaScript
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
@@ -29,7 +30,7 @@ The first Check or Upload loads the compiler, about 16 MB for one board. Drafts 
 
 1. Drag the line between package list and source, and watch the source lay itself out.
 2. In `Main`, put the cursor on `Blink` and press F2.
-3. Open Targets, add ESP32-C3 and remove Uno. Runtime now offers light-tasking. Choose it, add Uno again, and the runtime drops back to light.
+3. Open Targets, add ESP32-C3 and remove Uno. Runtime now offers light-tasking. Choose it, add Uno again, and the runtime drops back to light. Details next to each runtime tells more about it.
 4. In `Main`, change `Healthy : Boolean;` to `Healthy : Boolean := 3;` and press Check. The compiler's message appears at its place.
 5. Undo it, press Check and save the UF2 file for the Pico.
 6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes on each target. The command Costs lists them all. For a program with tasks on the Pico it also compares what each task needs with its stack.

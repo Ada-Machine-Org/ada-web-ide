@@ -43,12 +43,14 @@ export function messages(text) {
   const out = []
   for (const l of text.split('\n')) {
     const m = /^(?:.*\/)?([^\/:\s]+\.ad[sb]):(\d+):(\d+): (?:(error|warning|info|low|medium|high|\(style\)): )?(.*)$/.exec(l); if (!m) continue
-    const p = { file: m[1], line: +m[2], col: +m[3], severity: !m[4] || m[4] === 'error' ? 'error' : 'warning', msg: m[5].replace(/ \[(-gnat[^\]]*|enabled by default|restriction warning|warning-as-error)\]/g, '') }, last = out.at(-1)
-    if (last && last.file === p.file && last.line === p.line && last.col === p.col && last.severity === p.severity) last.msg += ', ' + p.msg; else out.push(p)
+    const p = { file: m[1], line: +m[2], col: +m[3], severity: !m[4] || m[4] === 'error' ? 'error' : 'warning', rule: rule(m[5]), msg: m[5].replace(/ \[(-gnat[^\]]*|enabled by default|restriction warning|warning-as-error)\]/g, '') }, last = out.at(-1)
+    if (last && last.file === p.file && last.line === p.line && last.col === p.col && last.severity === p.severity) { last.msg += ', ' + p.msg; if (!last.rule || (p.rule && /^s-/.test(last.rule))) last.rule = p.rule } else out.push(p)
   }
   // A unit the runtime does not have is reported where the program starts; the chain of units that led to it comes with the message.
-  return out.map(p => { const by = /is not a predefined library unit/.test(p.msg) && [...p.msg.matchAll(/"([^"\s]+) \((spec|body)\)" depends on/g)].at(-1); return { ...p, msg: plain(p.msg), ...(by && { by: fileName(by[1], by[2]) }) } })
+  return out.map(p => { const by = /is not a predefined library unit/.test(p.msg) && [...p.msg.matchAll(/"([^"\s]+) \((spec|body)\)" depends on/g)].at(-1); if (!p.rule) delete p.rule; return { ...p, msg: plain(p.msg), ...(by && { by: fileName(by[1], by[2]) }) } })
 }
+/** What in the runtime a message is about: a restriction, a package it does not have, or a file of its own that is missing. */
+const rule = msg => (/violation of (?:implicit )?restriction "?(\w+)/i.exec(msg) || /pragma Restrictions \((\w+)\) in effect/.exec(msg) || /^"([^"]+)" is not a predefined library unit/.exec(msg) || /^file (s-\w+)\.ads not found/.exec(msg))?.[1]
 // The IDE shows neither line numbers nor the runtime's files.
 const plain = msg => /configurable run-time mode|violation of restriction .* at \S*(gnat\.adc|system\.ads)/i.test(msg) ? 'the runtime of this board does not support this' : msg.replace(/^"([^"]+)" is not a predefined library unit.*$/, 'the runtime of this board has no $1').replace(/( (defined|declared))? at (line \d+|[^\s:]+\.ad[sb]:\d+(:\d+)?)/g, '')
 /** The program has errors: `problems` has them all. Anything else that goes wrong is an ordinary Error. */

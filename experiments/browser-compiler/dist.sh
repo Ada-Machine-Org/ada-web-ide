@@ -9,3 +9,4 @@ fi
 for k in pico pico-tasking uno; do node pack.mjs $k "$WC/dist" "$WC/dist/$k.pack.gz"; done
 ../esp32c3/setup.sh "$WORK"; OBJCOPY="$WC/sdk/bin/llvm-objcopy" node ../esp32c3/pack.mjs "$WC/dist" "$WC/dist/esp32c3.pack.gz"
 cp "$WC"/dist/{gnat1.wasm,gnatbind.wasm,pico.pack,pico-tasking.pack,uno.pack,esp32c3.pack}.gz $out/
+node ../../tools/build-runtimes.mjs     # what the IDE says about the runtimes

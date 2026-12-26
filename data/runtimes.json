@@ -1,0 +1,607 @@
+{
+ "pico": {
+  "crate": "light_rp2040",
+  "version": "16.1.0",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 363,
+   "from the Ada Reference Manual, free to copy": 16,
+   "without a notice": 12
+  },
+  "profile": null,
+  "restrictions": [
+   "No_Exception_Propagation",
+   "No_Exception_Registration",
+   "No_Finalization",
+   "No_Implicit_Dynamic_Code",
+   "No_Tasking"
+  ],
+  "works": {
+   "tasks": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "protected": {
+    "why": [
+     "s-tpoben"
+    ]
+   },
+   "delay": {
+    "why": [
+     "s-reldel"
+    ]
+   },
+   "clock": {
+    "why": [
+     "Ada.Real_Time"
+    ]
+   },
+   "interrupts": {
+    "why": [
+     "Ada.Interrupts"
+    ]
+   },
+   "rendezvous": {
+    "why": [
+     "No_Tasking",
+     "s-tpoben"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "handler": true,
+   "propagation": {
+    "why": [
+     "No_Exception_Propagation"
+    ]
+   },
+   "checks": true,
+   "finalization": {
+    "why": [
+     "Ada.Finalization",
+     "No_Finalization"
+    ]
+   },
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": true,
+   "float": true,
+   "maths": true,
+   "strings": true,
+   "text": true,
+   "containers": {
+    "why": [
+     "Ada.Containers"
+    ]
+   },
+   "wide": true
+  },
+  "frees": false,
+  "failure": {
+   "report": "probe",
+   "then": "restart"
+  },
+  "packages": [
+   "Ada.Assertions",
+   "Ada.Characters.Handling",
+   "Ada.Characters.Latin_1",
+   "Ada.Exceptions",
+   "Ada.Numerics",
+   "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Elementary_Functions",
+   "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Strings",
+   "Ada.Strings.Bounded",
+   "Ada.Strings.Fixed",
+   "Ada.Strings.Maps",
+   "Ada.Strings.Maps.Constants",
+   "Ada.Strings.Search",
+   "Ada.Tags",
+   "Ada.Text_IO",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocation",
+   "GNAT.Debug_Utilities",
+   "GNAT.IO",
+   "GNAT.Secondary_Stack_Info",
+   "GNAT.Source_Info",
+   "Interfaces",
+   "Interfaces.C",
+   "Interfaces.C.Extensions",
+   "Interfaces.C.Pointers",
+   "Interfaces.C.Strings",
+   "Interfaces.RP2040",
+   "Interfaces.RP2040.CLOCKS",
+   "Interfaces.RP2040.PLL_SYS",
+   "Interfaces.RP2040.PSM",
+   "Interfaces.RP2040.RESETS",
+   "Interfaces.RP2040.ROSC",
+   "Interfaces.RP2040.SIO",
+   "Interfaces.RP2040.TIMER",
+   "Interfaces.RP2040.WATCHDOG",
+   "Interfaces.RP2040.XOSC",
+   "System.Address_To_Access_Conversions",
+   "System.Machine_Code",
+   "System.Storage_Elements"
+  ],
+  "clock": 125,
+  "alarm": null,
+  "cores": 1,
+  "stacks": {
+   "main": 2048,
+   "secondary": 512
+  },
+  "size": {
+   "empty": {
+    "flash": 1448,
+    "ram": 2072
+   }
+  }
+ },
+ "pico-tasking": {
+  "crate": "light_tasking_rp2040",
+  "version": "16.1.0",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 444,
+   "from the Ada Reference Manual, free to copy": 20,
+   "without a notice": 13
+  },
+  "profile": "Jorvik",
+  "restrictions": [
+   "Max_Asynchronous_Select_Nesting => 0",
+   "Max_Select_Alternatives => 0",
+   "Max_Task_Entries => 0",
+   "No_Abort_Statements",
+   "No_Asynchronous_Control",
+   "No_Dynamic_Attachment",
+   "No_Dynamic_CPU_Assignment",
+   "No_Dynamic_Priorities",
+   "No_Exception_Propagation",
+   "No_Exception_Registration",
+   "No_Finalization",
+   "No_Implicit_Dynamic_Code",
+   "No_Implicit_Protected_Object_Allocations",
+   "No_Implicit_Task_Allocations",
+   "No_Local_Protected_Objects",
+   "No_Local_Timing_Events",
+   "No_Protected_Type_Allocators",
+   "No_Requeue_Statements",
+   "No_Select_Statements",
+   "No_Specific_Termination_Handlers",
+   "No_Task_Allocators",
+   "No_Task_Attributes_Package",
+   "No_Task_Hierarchy",
+   "No_Task_Termination",
+   "No_Terminate_Alternatives",
+   "Pure_Barriers"
+  ],
+  "works": {
+   "tasks": true,
+   "protected": true,
+   "delay": true,
+   "clock": true,
+   "interrupts": true,
+   "rendezvous": {
+    "why": [
+     "Max_Task_Entries",
+     "No_Abort_Statements",
+     "No_Select_Statements",
+     "s-tasren"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Task_Allocators",
+     "No_Task_Hierarchy"
+    ]
+   },
+   "handler": true,
+   "propagation": {
+    "why": [
+     "No_Exception_Propagation"
+    ]
+   },
+   "checks": true,
+   "finalization": {
+    "why": [
+     "Ada.Finalization",
+     "No_Finalization"
+    ]
+   },
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": true,
+   "float": true,
+   "maths": true,
+   "strings": true,
+   "text": true,
+   "containers": {
+    "why": [
+     "Ada.Containers"
+    ]
+   },
+   "wide": true
+  },
+  "frees": false,
+  "failure": {
+   "report": "probe",
+   "then": "restart"
+  },
+  "packages": [
+   "Ada.Assertions",
+   "Ada.Characters.Handling",
+   "Ada.Characters.Latin_1",
+   "Ada.Exceptions",
+   "Ada.Execution_Time",
+   "Ada.Execution_Time.Interrupts",
+   "Ada.Interrupts",
+   "Ada.Interrupts.Names",
+   "Ada.Numerics",
+   "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Elementary_Functions",
+   "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Real_Time",
+   "Ada.Real_Time.Delays",
+   "Ada.Real_Time.Timing_Events",
+   "Ada.Strings",
+   "Ada.Strings.Bounded",
+   "Ada.Strings.Fixed",
+   "Ada.Strings.Maps",
+   "Ada.Strings.Maps.Constants",
+   "Ada.Strings.Search",
+   "Ada.Synchronous_Barriers",
+   "Ada.Synchronous_Task_Control",
+   "Ada.Tags",
+   "Ada.Task_Identification",
+   "Ada.Task_Termination",
+   "Ada.Text_IO",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocation",
+   "GNAT.Debug_Utilities",
+   "GNAT.IO",
+   "GNAT.Secondary_Stack_Info",
+   "GNAT.Source_Info",
+   "Interfaces",
+   "Interfaces.C",
+   "Interfaces.C.Extensions",
+   "Interfaces.C.Pointers",
+   "Interfaces.C.Strings",
+   "Interfaces.RP2040",
+   "Interfaces.RP2040.CLOCKS",
+   "Interfaces.RP2040.PLL_SYS",
+   "Interfaces.RP2040.PSM",
+   "Interfaces.RP2040.RESETS",
+   "Interfaces.RP2040.ROSC",
+   "Interfaces.RP2040.SIO",
+   "Interfaces.RP2040.TIMER",
+   "Interfaces.RP2040.WATCHDOG",
+   "Interfaces.RP2040.XOSC",
+   "System.Address_To_Access_Conversions",
+   "System.Machine_Code",
+   "System.Multiprocessors",
+   "System.Storage_Elements"
+  ],
+  "clock": 125,
+  "alarm": 3,
+  "cores": 1,
+  "stacks": {
+   "main": 2048,
+   "secondary": 512,
+   "task": 4096,
+   "interrupt": 1024
+  },
+  "size": {
+   "empty": {
+    "flash": 1448,
+    "ram": 2072
+   },
+   "task": {
+    "flash": 8448,
+    "ram": 10320
+   }
+  }
+ },
+ "uno": {
+  "crate": "avrada_rts",
+  "version": "2.0.1",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 26,
+   "from the Ada Reference Manual, free to copy": 13,
+   "GPL-2.0-or-later with the older GNAT exception": 8,
+   "without a notice": 2
+  },
+  "profile": null,
+  "restrictions": [
+   "Immediate_Reclamation",
+   "Max_Entry_Queue_Length => 1",
+   "No_Dynamic_Attachment",
+   "No_Entry_Calls_In_Elaboration_Code",
+   "No_Enumeration_Maps",
+   "No_Exception_Propagation",
+   "No_Exception_Registration",
+   "No_Finalization",
+   "No_IO",
+   "No_Implicit_Dynamic_Code",
+   "No_Implicit_Heap_Allocations",
+   "No_Local_Protected_Objects",
+   "No_Protected_Type_Allocators",
+   "No_Reentrancy",
+   "No_Select_Statements",
+   "No_Task_Attributes_Package",
+   "No_Task_Termination",
+   "No_Tasking",
+   "No_Wide_Characters",
+   "Simple_Barriers",
+   "Static_Priorities",
+   "Static_Storage_Size"
+  ],
+  "works": {
+   "tasks": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "protected": {
+    "why": [
+     "s-tpoben"
+    ]
+   },
+   "delay": {
+    "why": []
+   },
+   "clock": {
+    "why": [
+     "Ada.Real_Time"
+    ]
+   },
+   "interrupts": {
+    "why": [
+     "Ada.Interrupts"
+    ]
+   },
+   "rendezvous": {
+    "why": [
+     "No_Select_Statements",
+     "No_Tasking",
+     "s-tpoben"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "handler": true,
+   "propagation": {
+    "why": [
+     "No_Exception_Propagation"
+    ]
+   },
+   "checks": {
+    "why": []
+   },
+   "finalization": {
+    "why": [
+     "Ada.Finalization",
+     "No_Finalization"
+    ]
+   },
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": {
+    "why": [
+     "No_Enumeration_Maps",
+     "s-imgflt",
+     "s-imgint",
+     "s-valint"
+    ]
+   },
+   "float": true,
+   "maths": {
+    "why": [
+     "Ada.Numerics"
+    ]
+   },
+   "strings": {
+    "why": [
+     "Ada.Strings"
+    ]
+   },
+   "text": {
+    "why": [
+     "No_Io"
+    ]
+   },
+   "containers": {
+    "why": [
+     "Ada.Containers.Bounded_Vectors",
+     "Ada.Containers.Vectors"
+    ]
+   },
+   "wide": {
+    "why": [
+     "No_Wide_Characters"
+    ]
+   }
+  },
+  "frees": true,
+  "failure": {
+   "report": null,
+   "then": "sleep"
+  },
+  "packages": [
+   "Ada.Characters.Latin_1",
+   "Ada.Characters.Latin_9",
+   "Ada.Containers",
+   "Ada.Containers.Generic_Array_Sort",
+   "Ada.Containers.Generic_Constrained_Array_Sort",
+   "Ada.Exceptions",
+   "Ada.Tags",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocation",
+   "GNAT.Source_Info",
+   "Interfaces",
+   "Interfaces.C",
+   "System.Machine_Code",
+   "System.Storage_Elements"
+  ],
+  "clock": null,
+  "alarm": null,
+  "cores": 1,
+  "stacks": {
+   "main": null,
+   "secondary": 256
+  },
+  "size": {
+   "empty": {
+    "flash": 144,
+    "ram": 0
+   }
+  }
+ },
+ "esp32c3": {
+  "crate": "light-rv32im",
+  "version": "16.1.0",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 348,
+   "from the Ada Reference Manual, free to copy": 16
+  },
+  "profile": null,
+  "restrictions": [
+   "No_Exception_Propagation",
+   "No_Exception_Registration",
+   "No_Finalization",
+   "No_Implicit_Dynamic_Code",
+   "No_Tasking"
+  ],
+  "works": {
+   "tasks": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "protected": {
+    "why": [
+     "s-tpoben"
+    ]
+   },
+   "delay": {
+    "why": [
+     "s-reldel"
+    ]
+   },
+   "clock": {
+    "why": [
+     "Ada.Real_Time"
+    ]
+   },
+   "interrupts": {
+    "why": [
+     "Ada.Interrupts"
+    ]
+   },
+   "rendezvous": {
+    "why": [
+     "No_Tasking",
+     "s-tpoben"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "handler": true,
+   "propagation": {
+    "why": [
+     "No_Exception_Propagation"
+    ]
+   },
+   "checks": true,
+   "finalization": {
+    "why": [
+     "Ada.Finalization",
+     "No_Finalization"
+    ]
+   },
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": true,
+   "float": true,
+   "maths": true,
+   "strings": true,
+   "text": true,
+   "containers": {
+    "why": [
+     "Ada.Containers"
+    ]
+   },
+   "wide": true
+  },
+  "frees": false,
+  "failure": {
+   "report": "uart",
+   "then": "stop"
+  },
+  "packages": [
+   "Ada.Assertions",
+   "Ada.Characters.Handling",
+   "Ada.Characters.Latin_1",
+   "Ada.Exceptions",
+   "Ada.Numerics",
+   "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Elementary_Functions",
+   "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Strings",
+   "Ada.Strings.Bounded",
+   "Ada.Strings.Fixed",
+   "Ada.Strings.Maps",
+   "Ada.Strings.Maps.Constants",
+   "Ada.Strings.Search",
+   "Ada.Tags",
+   "Ada.Text_IO",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocation",
+   "GNAT.Debug_Utilities",
+   "GNAT.IO",
+   "GNAT.Secondary_Stack_Info",
+   "GNAT.Source_Info",
+   "Interfaces",
+   "Interfaces.C",
+   "Interfaces.C.Extensions",
+   "Interfaces.C.Pointers",
+   "Interfaces.C.Strings",
+   "System.Address_To_Access_Conversions",
+   "System.Machine_Code",
+   "System.Storage_Elements"
+  ],
+  "clock": null,
+  "alarm": null,
+  "cores": 1,
+  "stacks": {
+   "main": 8192,
+   "secondary": 512
+  },
+  "size": {
+   "empty": {
+    "flash": 352,
+    "ram": 8464
+   }
+  }
+ }
+}
