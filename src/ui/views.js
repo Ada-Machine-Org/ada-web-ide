@@ -6,6 +6,7 @@ import { target, presetCrates, PROFILES } from '../platform/targets.js'
 import { planned } from '../platform/alire.js'
 import { crateNote } from './crates.js'
 import { signature } from '../ada/model.js'
+import { inline } from './code.js'
 import { label, mainNames } from '../ada/refactor.js'
 import { unitCase, docInfoSafe } from './app.js'
 import { menu, toast } from './overlays.js'
@@ -136,7 +137,7 @@ export class Panel {
   }
   refs() {
     const r = this.app.refs, by = new Map(); for (const o of r.list) (by.get(o.doc) || by.set(o.doc, []).get(o.doc)).push(o)
-    return [h('p.refhead', h('code', r.sig)), [...by].map(([doc, l]) => h('section', h('h3', label(doc)), h('ul.list', l.map(o => h('li', h('button.item', { onclick: () => { if (this.app.project.docs[doc] !== undefined) this.app.open(doc, o.tok) } }, h('code.grow', o.text[0], o.text[3] ? ' ' : '', h('mark', o.text[1]), /^[.,;)']/.test(o.text[2]) ? '' : ' ', o.text[2]), h('span.dim', o.decl ? 'declaration' : `${o.write ? 'writes, ' : ''}in ${o.where.split('.').slice(-1)[0]}`)))))))]
+    return [h('p.refhead', inline(r.sig, { names: r.sigNames })), [...by].map(([doc, l]) => h('section', h('h3', label(doc)), h('ul.list', l.map(o => h('li', h('button.item', { onclick: () => { if (this.app.project.docs[doc] !== undefined) this.app.open(doc, o.tok) } }, h('span.grow', inline(o.text, o)), h('span.dim', o.decl ? 'declaration' : `${o.write ? 'writes, ' : ''}in ${o.where.split('.').slice(-1)[0]}`)))))))]
   }
   build() {
     const app = this.app; if (!app.builds.size) return h('p.empty', 'Check compiles for every selected target. Upload also writes the program to the connected boards.')

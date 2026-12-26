@@ -117,7 +117,7 @@ function verify(project, library, an, plan, sameTokens = false) {
       }
     }
   }
-  plan.next = next
+  plan.next = next; plan.after = after
   return plan
 }
 export const label = id => { const i = docInfo(id); return unitCase(i.name) + (i.board ? ` (${i.board})` : '') + (i.part === 'body' ? ' body' : '') }

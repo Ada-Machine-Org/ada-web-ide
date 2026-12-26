@@ -2,7 +2,7 @@
 // Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 // Wires commands, keys, build and upload to the views.
 import { h, $, fill, icon, keyLabel, isMac, plural } from './dom.js'
-import { App, docInfoSafe } from './app.js'
+import { App, docInfoSafe, kindsIn } from './app.js'
 import { Tree, Panel, crates, header, editorHead, status, mark } from './views.js'
 import { toast, menu, popover, ask, palette, closeAll, changesOf, setHome } from './overlays.js'
 import * as D from './dialogs.js'
@@ -33,11 +33,15 @@ const START = () => app.load(app.sample('climate_station'), { kind: 'browser' })
 
 // ---- refactorings ------------------------------------------------------------
 const anchor = () => { const c = app.editor.coords(); return { getBoundingClientRect: () => ({ left: c.left, top: c.top, bottom: c.bottom }) } }
+/** Position in the text -> kind of symbol. The text has the tokens of the analysed one. */
+const namesIn = (an, doc, text) => { const T = lex(text).toks; return new Map([...an ? kindsIn(an, doc) : []].filter(([k]) => T[k]).map(([k, x]) => [T[k].from, x])) }
 const preview = plan => {
   if (!plan.next) return []
   const a = {}, b = {}, was = plan.rename ? new Map([...plan.rename].map(([x, y]) => [y, x])) : new Map()
   for (const id of new Set([...Object.keys(app.project.docs), ...Object.keys(plan.next.docs)])) { const o = was.get(id) || id, x = app.project.docs[o], y = plan.next.docs[id]; if (plan.rename?.has(id) && y === undefined) continue; if (x === y) continue; if (x !== undefined) a[id] = format(x); if (y !== undefined) b[id] = format(y) }
-  return changesOf(a, b, R.label)
+  // Names look as in the editor: each side has the kinds of its own analysis.
+  const seen = new Map(), names = k => id => { const key = k + id; if (!seen.has(key)) seen.set(key, k === 'was' ? namesIn(app.analysis(), was.get(id) || id, a[id]) : namesIn(plan.after, id, b[id])); return seen.get(key) }
+  return changesOf(a, b, R.label).map(c => ({ ...c, names: k => new Map([...names(k)(c.id)].map(([p, x]) => [p - c.at[k], x])) }))
 }
 const planned = (plan, text) => plan.error ? plan : { plan, text: text || plan.summary || '', changes: preview(plan) }
 const proj = () => { app.analysis(); return [app.project, library] }
