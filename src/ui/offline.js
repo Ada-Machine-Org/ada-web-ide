@@ -18,11 +18,11 @@ export class Offline {
   /** ask: { busy() -> why this page must not be reloaded now, or a falsy value; kits() -> names of the libraries the project's targets need; reset() starts a new project } */
   constructor(app, ask) {
     this.app = app; this.asks = ask; this.keeper = null; this.state = 'none'; this.update = null; this.leaving = false; this.views = new Set()
-    this.can = isSecureContext && !!navigator.serviceWorker && !!globalThis.caches && !!globalThis.crypto?.subtle
+    // A browser may refuse even the look at these. The page has to open all the same.
+    try { this.can = isSecureContext && !!navigator.serviceWorker && !!globalThis.caches && !!globalThis.crypto?.subtle; if (this.can) this.keeper = new Keeper(ROOT) } catch (e) { this.can = false; console.info('no offline copy:', e) }
     this.first = !this.controller                  // opened without the copy: the first visit, or a hard reload
-    if (this.can) this.keeper = new Keeper(ROOT)
   }
-  get controller() { const c = navigator.serviceWorker?.controller; return c?.scriptURL === new URL('sw.js', ROOT).href ? c : null }
+  get controller() { const c = this.can && navigator.serviceWorker?.controller; return c?.scriptURL === new URL('sw.js', ROOT).href ? c : null }
   get refused() { return local.get(NO_COPY) !== null }
   changed() { $('update').hidden = !this.update; $('net').hidden = navigator.onLine !== false; for (const f of this.views) f() }
 
@@ -30,6 +30,8 @@ export class Offline {
   async start() {
     for (const e of ['online', 'offline']) addEventListener(e, () => { this.changed(); if (e === 'online') this.look() })
     addEventListener('focus', () => this.look()); addEventListener('beforeinstallprompt', e => { this.install = e; this.changed() }); addEventListener('appinstalled', () => { this.install = null; this.changed() })
+    // ?fresh has done its work: left in the address, it would drop the copy with every reload.
+    const u = new URL(location); if (this.controller && u.searchParams.has('fresh')) { u.searchParams.delete('fresh'); history.replaceState(history.state, '', u) }
     this.changed(); if (!this.can) return
     if (globalThis.BroadcastChannel) { this.others = new BroadcastChannel(this.keeper.name); this.others.onmessage = e => this.heard(e.data) }
     try { if (this.controller) this.doubt = await this.tell(this.controller, 'started') } catch (e) { console.info('service worker:', e) }
@@ -44,6 +46,7 @@ export class Offline {
   async registration() { const r = await navigator.serviceWorker.getRegistration(ROOT.href); return r?.scope === ROOT.href ? r : null }
   tell(worker, what, ms = 4000) { return new Promise((ok, no) => { const c = new MessageChannel(), t = setTimeout(() => no(new Error('The service worker does not answer.')), ms); c.port1.onmessage = e => { clearTimeout(t); c.port1.close(); 'error' in e.data ? no(new Error(e.data.error)) : ok(e.data.value) }; worker.postMessage({ do: what }, [c.port2]) }) }
   async compare() {
+    if (this.refused) return                       // deleted while this waited for another tab
     const k = this.keeper, now = this.at = await k.current(); this.trouble = null; if (now) this.state = 'kept'
     let list; try { list = await k.published() } catch (e) { this.last = 1; if (now) return; throw e }      // a copy is there, so a server that does not answer is no trouble
     this.last = Date.now(); this.server = list
@@ -51,15 +54,17 @@ export class Offline {
     const known = await this.registration(), r = await navigator.serviceWorker.register(new URL('sw.js', ROOT), { updateViaCache: 'none' }); if (!r) return
     if (!now || this.doubt) {
       if (!now) this.state = 'loading'; this.changed()
-      await k.clean(now, list); await k.fill(list, core(list), { note: (got, of) => this.progress(got, of) }); await this.use(list); this.doubt = false; if (this.update) this.offer(null)
+      const all = await this.parts(list); await k.clean(now, list); await k.fill(list, core(list), { note: (got, of) => this.progress(got, of) }); await this.use(list); this.doubt = false; if (this.update) this.offer(null)
       if (!known && this.first) { const w = await this.active(r); if (w) await this.tell(w, 'claim') }
-      return
+      return k.fill(list, all)                     // a compiler that was kept, in the version of the page
     }
     if (list.version === now.version) { this.offer(null); await k.clean(now); await k.fill(now, core(now)); return }
     // The whole new version next to the old one: with the compiler too, if that is kept.
-    await k.clean(now, list); const large = (await k.kept(now, now.later)).filter(p => list.files[p])
-    this.changed(); await k.fill(list, [...core(list), ...large], { note: (got, of) => this.progress(got, of) }); this.offer({ list })
+    await k.clean(now, list); const all = await this.parts(list)
+    this.changed(); await k.fill(list, all, { note: (got, of) => this.progress(got, of) }); this.offer({ list })
   }
+  /** What has to be there before a version replaces the one in use: with the large files that are kept now */
+  async parts(list) { const k = this.keeper, now = await k.current(); return [...core(list), ...now ? (await k.kept(now, now.later)).filter(p => list.files[p]) : []] }
   async use(list) { await this.keeper.use(list); this.at = list; this.state = 'kept'; const r = await this.registration(); if (r?.active) await this.tell(r.active, 'changed') }
   active(r) { return r.active ? Promise.resolve(r.active) : new Promise(ok => { const w = r.installing || r.waiting; if (!w) return ok(null); w.addEventListener('statechange', () => { if (w.state === 'activated') ok(w); if (w.state === 'redundant') ok(null) }) }) }
   progress(got, of) { this.loading = { got, of }; for (const f of this.views) f(true) }
@@ -71,10 +76,10 @@ export class Offline {
   // ---- the large files -------------------------------------------------------------
   /** For the compiler: one of its files, from the copy or from the server. */
   async open(url) {
-    const path = String(url).startsWith(ROOT.href) ? String(url).slice(ROOT.href.length) : '', strict = !!this.controller && !!this.at, list = this.at || this.server
+    const path = String(url).startsWith(ROOT.href) ? String(url).slice(ROOT.href.length) : '', mine = this.controller && !this.doubt && this.at, strict = !!mine, list = mine || this.server      // a page that came from the server gets the server's files
     this.missed = null
     try { if (!this.can || this.refused || !list?.files[path]) return await fetch(url) } catch (e) { throw this.missed = this.absent(e) }
-    try { const r = await this.keeper.open(list, path, strict); if (!strict || r.status !== 404) return r; throw new Changed() }
+    try { const r = await this.keeper.open(list, path, strict, { wanted: () => !this.refused, changed: () => { this.missed = new Error(why(new Changed())); this.check() } }); if (!strict || r.status !== 404) return r; throw new Changed() }
     catch (e) { if (e instanceof Changed) { this.check(); throw this.missed = new Error(why(e)) } if (e instanceof TypeError) throw this.missed = this.absent(e); return fetch(url) }       // the browser's storage failed, not the server
   }
   absent(e) { return new Error('The server cannot be reached, and this part of the compiler is not kept in this browser yet. Connect to a network once and press Check, or choose "Offline and storage" in the menu.', { cause: e }) }
@@ -104,17 +109,20 @@ export class Offline {
     const u = this.update; if (!u) return
     return dialog('Update the IDE?', () => [h('p', u.gone ? 'The server does not offer a copy for offline use any more. The copy in this browser is removed, and the page opens from the server.' : 'The new version is in this browser already. The page opens again with it, in all tabs of the IDE.'),
       h('p', 'Your draft stays. Undo starts anew, and the results of the last build are gone.')],
-    [{ label: 'Later' }, { label: 'Update', primary: true, run: fail => this.take(fail) }])
+    [{ label: 'Later' }, { label: 'Update', primary: true, run: fail => this.take(fail, u) }])
   }
-  async take(fail) {
+  async take(fail, u) {
     const own = this.busy(); if (own) return fail(`${own} Update when that is over.`)
+    const other = () => this.update?.list?.version !== u.list?.version || !this.update, late = 'The version on the server has changed in the meantime. Close this and look at the bottom whether there is still an update.'
+    // The compiler may have been kept since the new version was loaded. Before the other tabs are asked, because it can take a while.
+    try { await this.locked(async () => { if (!other() && !u.gone) await this.keeper.fill(u.list, await this.parts(u.list)) }) } catch (e) { this.check(); return fail(e instanceof Changed ? late : why(e)) }
+    if (other()) return fail(late)
     const no = await this.poll().catch(why); if (no) { this.others?.postMessage({ stay: true }); return fail(no) }
     this.leaving = true
     try {
-      const u = this.update
-      await this.locked(async () => { if (u.gone) return this.remove(); await this.keeper.fill(u.list, core(u.list)); if (this.busy()) throw new Error(this.busy()); await this.use(u.list) })
+      await this.locked(async () => { if (other()) throw new Changed(); if (u.gone) return this.remove(); await this.keeper.fill(u.list, core(u.list)); if (this.busy()) throw new Error(this.busy()); await this.use(u.list) })
       this.others?.postMessage({ go: true }); location.reload()
-    } catch (e) { this.leaving = false; this.others?.postMessage({ stay: true }); this.check(); return fail(why(e)) }
+    } catch (e) { this.leaving = false; this.others?.postMessage({ stay: true }); this.check(); return fail(e instanceof Changed ? late : why(e)) }
   }
   async remove() { await (await this.registration())?.unregister(); await this.keeper.drop(); this.at = null; this.state = 'none' }
 
@@ -170,19 +178,20 @@ export class Offline {
   async stored() {
     const out = [], bytes = k => 2 * (local.get(k)?.length ?? 0), name = k => { try { return JSON.parse(local.get(k)) } catch { return null } }, app = this.app
     if (local.get(STORE) !== null) { const p = name(STORE)?.project?.name; out.push({ name: `Draft of the project ${p ?? ''}`.trim(), note: 'Source, settings, and where it is stored. Can contain names and addresses.', size: bytes(STORE), draft: p, drop: () => { local.drop(STORE); this.asks.reset() } }) }
-    if (local.get(BEFORE) !== null) out.push({ name: 'Version from before a shared session', note: `Of the project ${name(BEFORE)?.name ?? 'before it'}. Can contain names and addresses.`, size: bytes(BEFORE), drop: () => local.drop(BEFORE) })
+    if (local.get(BEFORE) !== null) out.push({ name: 'Version from before a shared session', note: `Of the project ${name(BEFORE)?.name ?? 'before it'}. Can contain names and addresses.`, size: bytes(BEFORE), shared: true, drop: () => local.drop(BEFORE) })
     if (local.get(RESCUED) !== null) out.push({ name: 'Draft that could not be opened', note: 'A copy, kept so that no work is lost.', size: bytes(RESCUED), drop: () => local.drop(RESCUED) })
     const f = await folder.held().catch(() => null); if (f) out.push({ name: `Access to the folder ${f.name}`, note: 'The files in the folder stay.', drop: async () => { await folder.forget(); if (app.storage.kind === 'disk') { app.away = true; app.emit('project') } } })
     const c = await keptCrates().catch(() => null); if (c?.files) out.push({ name: 'Sources of crates', note: `${plural(c.files, 'file')} from GitHub, which can name their authors. Loaded again when needed.`, size: c.size, drop: forgetCrates })
     if (local.get(PLAIN) !== null) out.push({ name: 'Setting: ligatures off', note: 'Deleting it switches them on.', drop: () => { local.drop(PLAIN); document.documentElement.classList.remove('plain-symbols') } })
     for (const k of local.keys().filter(k => ![STORE, BEFORE, RESCUED, PLAIN, NO_COPY].includes(k))) out.push({ name: k, note: 'From another version of the IDE.', size: bytes(k), drop: () => local.drop(k) })
-    if (this.at) out.push({ name: 'Copy of the IDE', note: 'Contains no personal data. The page then needs a network to open.', size: size(this.at, [...this.here || []]), drop: async () => { local.set(NO_COPY, '1'); await this.locked(() => this.remove()); this.offer(null) } })
+    const w = this.can ? await this.keeper.weight().catch(() => null) : null       // with a new version that waits, and one that is not complete
+    if (w?.files) out.push({ name: 'Copy of the IDE', note: 'Contains no personal data. The page then needs a network to open.', size: w.size, drop: async () => { local.set(NO_COPY, '1'); await this.locked(() => this.remove()); this.offer(null) } })
     return out
   }
   ask(list, done) {
     const draft = list.find(x => 'draft' in x), app = this.app
     const go = async fail => { try { for (const x of list) await x.drop() } catch (e) { return fail(why(e)) } await done(); toast('Deleted.') }
-    if (draft && app.session?.refuses('open')) return
+    if (app.session && (draft || list.some(x => x.shared))) return toast('End the shared session first: it uses the draft and the version from before it.', 'error')
     if (draft && this.asks.busy()) return toast(`${this.asks.busy()} Wait until that is done.`, 'error')
     const lost = draft && app.changeText()
     return dialog(list.length > 1 ? 'Delete everything?' : 'Delete this?', () => [h('ul.plain', list.map(x => h('li', x.name))), draft && h('p', app.storage.kind === 'browser' ? `${app.project.name} is not stored anywhere else. It cannot be brought back.` : lost ? `In ${app.project.name}, ${lost} changed since it was last stored. These changes cannot be brought back.` : `${app.project.name} stays where it is stored.`), draft && h('p', 'The page then shows the sample project, whose draft takes its place.'),

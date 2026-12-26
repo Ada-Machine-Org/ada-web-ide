@@ -4,7 +4,8 @@
 // Whatever goes wrong here, the request goes to the network as if there were no service worker.
 //
 // Ways out of a copy that does not work: files missing from it, or three starts in a row that the page did not report as
-// successful, let the network answer first until the page has made a new copy. Opening the page with ?fresh drops the copy.
+// successful, let the network answer first until the page has made a new copy. Opening the page with ?fresh drops the copy,
+// once the server has answered: without a network the copy is all there is.
 const ROOT = new URL(registration.scope), NAME = `ada-web-ide offline ${ROOT.pathname}`, at = name => new URL('.kept/' + name, ROOT).href
 const FAILURES = 2, APART = 5000                   // ms: tabs that open together count as one start
 let state = null                                   // of the copy: a promise of { list, doubt }
@@ -28,6 +29,10 @@ async function answer(q, path) {
   try { const r = await (q.mode === 'navigate' ? fetch(q) : fetch(q, { cache: 'no-cache' })); if (r.ok) return r } catch { /* no network: better an incomplete copy than nothing */ }
   return await kept() || Response.error()
 }
+async function fresh(q, path) {
+  const r = await fetch(q).catch(() => null); if (!r?.ok) return answer(q, path).catch(() => r || Response.error())
+  await caches.delete(NAME).catch(() => {}); state = null; return r
+}
 
 addEventListener('install', () => skipWaiting())   // safe at any time: which version the page gets is in the record, not here
 addEventListener('fetch', e => {
@@ -36,7 +41,7 @@ addEventListener('fetch', e => {
   if (q.method !== 'GET' || u.origin !== ROOT.origin || !u.pathname.startsWith(ROOT.pathname) || u.searchParams.has('v') || q.headers.has('range') || q.headers.has('authorization')) return
   let path; try { path = decodeURIComponent(u.pathname.slice(ROOT.pathname.length)) || 'index.html' } catch { return }
   if (path === 'sw.js' || path === 'files.json') return
-  if (q.mode === 'navigate' && u.searchParams.has('fresh')) { state = null; e.respondWith(caches.delete(NAME).catch(() => {}).then(() => fetch(q))); return }
+  if (q.mode === 'navigate' && u.searchParams.has('fresh')) { e.respondWith(fresh(q, path)); return }
   e.respondWith(answer(q, path).catch(() => { state = null; return fetch(q) }))
 })
 const does = {

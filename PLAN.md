@@ -303,11 +303,11 @@ The page is a web app that can be installed and works without a network. A servi
 - **Nobody is locked out:**
   - A download that breaks off, or meets a file with a wrong checksum, changes nothing and goes on later with what is missing.
   - If files are missing from the copy, or three starts in a row do not succeed, the server answers first. The page then replaces the copy with the server's version. This is the only case in which a version changes without a question.
-  - An error in the service worker leads to the network. Ctrl+Shift+R passes it by, and `?fresh` in the address drops the copy.
+  - An error in the service worker leads to the network. Ctrl+Shift+R passes it by, and `?fresh` in the address drops the copy as soon as the server has answered.
   - A site that goes back to an older version is an update like any other. One without `files.json`, or with `"version": null`, lets the page offer to remove the copy.
 - **No third party:** the service worker answers only GET requests for files of the IDE's own folder that are in the list, and passes everything else by, also requests with an `Authorization` header. The IDE asks its server for a newer version when it opens, and then at most every 12 hours unless a try failed.
 - **JavaScript, not Ada:** this part has to work when the Ada modules cannot be loaded.
-- **Tests:** `test/offline.test.mjs` runs keeper and service worker against a pretended browser. Browser scenes stop the server and switch the network off, then edit, analyse and compile for the Pico and the Uno; one updates between two versions with a changed project in two tabs; one goes through a version that does not start, a damaged copy, a hard reload and a site without copies.
+- **Tests:** `test/offline.test.mjs` runs keeper and service worker against a pretended browser. Browser scenes stop the server and switch the network off, then edit, analyse and compile for the Pico and the Uno; one updates between two versions with a changed project in two tabs; one goes through a version that does not start, a damaged copy, a hard reload, a site without copies and a browser that refuses service workers; one checks that files of two versions never mix and that deleted parts stay deleted.
 - **Open:** Firefox and Safari, the first update of the published site, uploading to a board with the network off.
 
 ## Data protection (GDPR / DSGVO)

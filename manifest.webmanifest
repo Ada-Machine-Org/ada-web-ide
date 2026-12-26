@@ -1,5 +1,4 @@
 {
-  "id": "./",
   "name": "Ada Machine IDE",
   "short_name": "Ada Machine",
   "description": "Edit, check and upload Ada programs for microcontrollers. The compiler runs in the browser.",

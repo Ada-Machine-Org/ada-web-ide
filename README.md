@@ -46,7 +46,7 @@ The first Check or Upload loads the compiler, about 16 MB for one board. Drafts 
 
 ## Offline
 
-The browser keeps a copy of the published site: 6 MB at once, the compiler and the libraries of the boards (0.4 to 14 MB each) when they are used or asked for. A newer version is loaded next to it and taken only after "Update". "Offline and storage" in the menu shows everything the page has stored and deletes it. If the page ever does not open, reload it with Ctrl+Shift+R, or add `?fresh` to its address, which drops the copy but not your draft.
+The browser keeps a copy of the published site: 6 MB at once, the compiler and the libraries of the boards (0.4 to 14 MB each) when they are used or asked for. A newer version is loaded next to it and taken only after "Update". "Offline and storage" in the menu shows everything the page has stored and deletes it. If the page ever does not open, reload it with Ctrl+Shift+R, or add `?fresh` to its address: once the server answers, that drops the copy but not your draft.
 
 ## Upload to the ESP32-C3
 

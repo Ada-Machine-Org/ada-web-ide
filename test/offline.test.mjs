@@ -9,7 +9,7 @@ import vm from 'node:vm'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { ROOT, paths, listing, NONE } from '../tools/site.mjs'
-import { Keeper, Changed, core } from '../src/offline/keeper.js'
+import { Keeper, Changed, core, size } from '../src/offline/keeper.js'
 const text = f => fs.readFileSync(path.join(ROOT, f), 'utf8'), enc = new TextEncoder()
 
 /** Cache storage of a browser, as far as it is used here. full: no more room */
@@ -70,7 +70,7 @@ test('the workflow publishes what the tool writes, with a list that fits', () =>
   } finally { fs.rmSync(dir, { recursive: true }) }
 })
 test('the manifest works at any address, and its icons have the sizes it names', () => {
-  const m = JSON.parse(text('manifest.webmanifest')); for (const k of ['id', 'start_url', 'scope']) assert.equal(new URL(m[k], BASE + 'manifest.webmanifest').href, BASE)
+  const m = JSON.parse(text('manifest.webmanifest')); assert.equal(m.id, undefined, 'browsers resolve it at the root of the origin, where all project sites would be one app; without it the start address counts'); for (const k of ['start_url', 'scope']) assert.equal(new URL(m[k], BASE + 'manifest.webmanifest').href, BASE)
   for (const i of m.icons) { const b = fs.readFileSync(path.join(ROOT, i.src)); assert.equal(`${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`, i.sizes, i.src) }
   assert.ok(m.icons.some(i => i.sizes === '192x192') && m.icons.some(i => i.sizes === '512x512' && !i.purpose) && m.icons.some(i => i.purpose === 'maskable'))
 })
@@ -106,6 +106,7 @@ test('a download that breaks off, or meets files of another version, changes not
   // Deployed again in the middle of it: the checksum of one file does not fit.
   keeper.fetch = fetch; server.files = { ...V2, 'src/new.js': 'other' }; await assert.rejects(keeper.fill(next, core(next)), Changed); await assert.rejects(keeper.use(next)); assert.equal(await sw.get('src/b.js'), 'b1')
   server.files = V2; server.asked = []; await keeper.fill(next, core(next)); assert.ok(server.asked.every(u => /src\/new/.test(u)), 'only what is missing is loaded'); await keeper.use(next)
+  const n = await keeper.weight(); assert.ok(n.size > size(next, core(next)), 'what is there of all versions counts')
   caches.full = true; server.publish({ ...V2, 'src/b.js': 'b3' }); const more = await keeper.published(); await assert.rejects(keeper.fill(more, core(more)), { name: 'QuotaExceededError' }); assert.equal((await keeper.current()).version, next.version)
 })
 test('a copy with missing files gives way to the server, and without one shows what it has', async () => {
@@ -123,6 +124,8 @@ test('a version that does not start gives way to the server after three attempts
 })
 test('opening the page with ?fresh drops the copy', async () => {
   const { server, sw, keeper } = await setup(); server.publish(V2); assert.equal(await sw.get('?fresh', { mode: 'navigate' }), 'page 2'); assert.equal(await keeper.current(), null); assert.equal(await sw.get('src/b.js'), 'b2')
+  // Not without a server: then the copy is all there is.
+  const c = await setup(); c.server.down = true; assert.equal(await c.sw.get('?fresh', { mode: 'navigate' }), 'page 1'); assert.ok(await c.keeper.current()); assert.equal(await c.sw.open(), 'page 1')
 })
 test('what the server says about its version is only believed if it makes sense', async () => {
   const { server, keeper } = await setup(); server.list = null; assert.equal(await keeper.published(), null); server.list = NONE; assert.equal(await keeper.published(), null)
@@ -135,5 +138,8 @@ test('a large file is kept once it was used, unless it belongs to another versio
   assert.equal(await (await keeper.open(list, big, true)).text(), 'big 1'); assert.deepEqual(await keeper.kept(list, [big]), [big]); server.down = true; assert.equal(await (await keeper.open(list, big, true)).text(), 'big 1'); assert.equal(await sw.get(big), 'big 1')
   server.down = false; await keeper.remove(list, [big]); server.files = V2; await assert.rejects((await keeper.open(list, big, true)).text(), Changed); assert.deepEqual(await keeper.kept(list, [big]), [])
   assert.equal(await (await keeper.open(list, big, false)).text(), 'big 2'); assert.deepEqual(await keeper.kept(list, [big]), [])
+  let told = 0; await assert.rejects((await keeper.open(list, big, true, { changed: () => told++ })).text(), Changed); assert.equal(told, 1)
+  // The copy is deleted while the file is on its way: nothing of it comes back.
+  server.files = V1; const r = await keeper.open(list, big, true, { wanted: () => false }); await keeper.drop(); assert.equal(await r.text(), 'big 1'); assert.deepEqual(await keeper.weight(), { files: 0, size: 0 })
 })
 test('sw.js and the keeper name the copy alike', async () => { const { caches, keeper } = await setup(); assert.deepEqual([...caches.all.keys()], [keeper.name]); assert.equal(await worker(BASE, caches, new Server(BASE, {})).open(), 'page 1') })

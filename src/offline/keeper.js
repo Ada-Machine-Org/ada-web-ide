@@ -63,19 +63,25 @@ export class Keeper {
     for (const k of await this.keys()) if (!wanted.has(k)) await s.delete(k)
   }
   async remove(list, paths) { const s = await this.store(); for (const p of paths) await s.delete(this.key(list, p)) }
+  /** All that lies here, also of a version that is not complete or not in use yet: { files, size } */
+  async weight() {
+    const n = { files: 0, size: 0 }; if (!await this.caches.has(this.name)) return n; const s = await this.store()
+    for (const k of await s.keys()) { n.files++; n.size += +(await s.match(k))?.headers.get('content-length') || 0 } return n
+  }
   drop() { return this.caches.delete(this.name) }
 
   /**
    * One of the large files, from the copy or else from the server; then it is kept for the next time, also when the page is not
-   * controlled by sw.js. strict: a file of another version ends with an error instead of being used.
+   * controlled by sw.js. strict: a file of another version ends with an error instead of being used, and changed() is called, because
+   * whoever reads the file may get to see another error. wanted() is asked at the end: the copy may have been deleted in the meantime.
    */
-  async open(list, path, strict) {
+  async open(list, path, strict, { wanted = () => true, changed = () => {} } = {}) {
     const hit = await (await this.store()).match(this.key(list, path)); if (hit) return hit
     const r = await this.fetch(this.fresh(list, path), { cache: 'no-store' }); if (!r.ok) return r
     const parts = [], self = this
     return new Response(r.body.pipeThrough(new TransformStream({
       transform(x, out) { parts.push(x); out.enqueue(x) },
-      async flush() { const bytes = join(parts); if (await self.right(list, path, bytes)) await self.put(list, path, bytes, r.headers.get('content-type')).catch(e => console.info('not kept', e)); else if (strict) throw new Changed() },
+      async flush() { const bytes = join(parts); if (await self.right(list, path, bytes)) { if (wanted()) await self.put(list, path, bytes, r.headers.get('content-type')).catch(e => console.info('not kept', e)) } else if (strict) { changed(); throw new Changed() } },
     })), { headers: r.headers })
   }
 }

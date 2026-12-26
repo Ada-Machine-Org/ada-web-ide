@@ -891,6 +891,8 @@ const scenes = [
       // The site goes back to a version from before there were copies.
       site.publish(named('Before'), false); await site.check(); await p.click('#update'); assert.match(await p.locator('dialog').innerText(), /does not offer a copy/); await Promise.all([p.waitForEvent('load'), p.locator('dialog button.primary').click()]); await p.waitForFunction(() => window.adaIde); assert.equal(await title(), 'Before'); assert.ok(await typed(t))
       assert.deepEqual(await t.app(async () => [(await navigator.serviceWorker.getRegistrations()).length, (await caches.keys()).length]), [0, 0])
+      // A browser that refuses the very look at service workers or their storage: the page opens, and says that there is no copy.
+      for (const what of ['serviceWorker', 'caches']) { const q = await p.context().newPage(); t.watch(q); await q.addInitScript(w => Object.defineProperty(w === 'caches' ? window : navigator, w, { get() { throw new DOMException('denied', 'SecurityError') } }), what); await site.open(q); await site.settings(q); assert.match(await q.locator('dialog').innerText(), /This browser cannot keep a copy of the IDE/); await q.close() }
     } finally { await site.down() }
   }],
   ['offline: the dialog shows what the browser keeps and deletes it', OFFLINE, async (t, p) => {
@@ -905,6 +907,31 @@ const scenes = [
       assert.ok(!await typed(t)); assert.deepEqual(await t.app(async () => [Object.keys(localStorage).sort(), (await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length]), [['ada-web-ide/1', 'ada-web-ide/no-offline', 'someone-else'], 0, 0], 'only the sample project and the wish remain')
       // The wish lasts, and can be taken back.
       await t.key('Escape'); await site.again(); await t.wait(1500); assert.equal(await t.app(async () => (await caches.keys()).length), 0); await site.settings(); await p.locator('dialog', { hasText: 'as you chose' }).waitFor(); await p.locator('#keep-all').click(); await p.locator('dialog', { hasText: 'Done.' }).waitFor(); await t.key('Escape'); await site.off(); await site.again()
+    } finally { await site.down() }
+  }],
+  ['offline: files of two versions never mix, and what is deleted stays deleted', OFFLINE, async (t, p) => {
+    const site = await published(t, p); try {
+      const uno = 'compiler/uno.pack.gz', other = b => gzipSync(gunzipSync(b), { level: 1 }), two = { 'index.html': b => String(b).replace('<title>Ada Machine IDE', '<title>Second'), [uno]: other }, three = { ...two, 'styles.css': b => b + '\n' }, title = () => p.evaluate(() => document.title), old = await site.version()
+      const load = () => t.app(async u => { await (await adaIde.offline.open(new URL(u, location.href))).arrayBuffer() }, uno), whose = () => t.app(async u => { const { listed, bytes } = { listed: adaIde.offline.server.files[u][0], bytes: await (await adaIde.offline.open(new URL(u, location.href))).arrayBuffer() }; return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('') === listed }, uno), kept = () => t.app(async u => { const o = adaIde.offline; return (await o.keeper.kept(await o.keeper.current(), [u])).length }, uno)
+      // The server is ahead: the build says why it cannot go on, and offers the update.
+      site.publish(two); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await t.key('Control+r'); await t.wait(100); await t.built(); assert.match(await p.locator('.builds').innerText(), /The server has another version of the IDE than this copy\. Update the IDE first/); await p.locator('#update').waitFor(); assert.equal(await site.version(), old)
+      // The library is kept only after the new version was loaded: the update brings it along.
+      site.publish({}); await load(); assert.equal(await kept(), 1); site.publish(two); await site.check(); await t.app(async u => { const k = adaIde.offline.keeper; await k.remove(adaIde.offline.update.list, [u]) }, uno)
+      await p.click('#update'); await Promise.all([p.waitForEvent('load'), p.locator('dialog button.primary', { hasText: 'Update' }).click()]); await site.ready(); assert.equal(await title(), 'Second'); assert.equal(await kept(), 1)
+      // The question is still open when the server goes back.
+      site.publish(three); await site.check(); await p.click('#update'); site.publish(two); await site.check(); await p.locator('dialog button.primary', { hasText: 'Update' }).click(); await p.locator('dialog', { hasText: 'has changed in the meantime' }).waitFor(); await t.key('Escape')
+      // A reload past the service worker: the page is from the server, so its compiler is too.
+      site.publish({}); const cdp = await p.context().newCDPSession(p); await Promise.all([p.waitForEvent('load'), cdp.send('Page.reload', { ignoreCache: true })]); await p.locator('#update').waitFor(); assert.equal(await title(), 'Ada Machine IDE'); assert.ok(await whose()); await site.again(); await site.ready(); assert.equal(await title(), 'Second')
+      // ?fresh keeps the copy as long as there is no server, and does not stay in the address.
+      await site.off(); await p.goto(site.url + '?fresh'); await p.waitForFunction(() => window.adaIde); assert.equal(await title(), 'Second'); assert.equal(await t.app(() => location.search), ''); await site.on(); await p.goto(site.url + '?fresh'); await p.waitForFunction(() => window.adaIde); assert.equal(await title(), 'Ada Machine IDE'); await site.ready()
+      // Deleted while a file is on its way, and while another tab waits to look for a version.
+      const left = () => t.app(async () => [(await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length]), copy = () => t.app(async () => (await adaIde.offline.stored()).some(x => x.name === 'Copy of the IDE'))
+      await t.app(async u => { const o = adaIde.offline, k = o.keeper; await k.remove(o.at, [u]); const r = await o.open(new URL(u, location.href)); await (await o.stored()).find(x => x.name === 'Copy of the IDE').drop(); await r.arrayBuffer() }, uno); assert.deepEqual(await left(), [0, 0])
+      await t.app(async () => { const o = adaIde.offline, no = 'ada-web-ide/no-offline'; localStorage.removeItem(no); const gone = o.locked(async () => { localStorage.setItem(no, '1'); await o.remove() }), look = o.check(); await gone; await look }); assert.deepEqual(await left(), [0, 0])
+      // A copy that is not complete is shown too.
+      await t.app(async () => { localStorage.removeItem('ada-web-ide/no-offline'); await adaIde.offline.check(); await (await adaIde.offline.keeper.store()).delete(adaIde.offline.keeper.at('current')) }); assert.ok(await copy())
+      // What a running session needs is not deleted under it.
+      await t.app(() => { localStorage.setItem('ada-web-ide/1/before-session', '{"name":"Old","docs":{}}'); adaIde.app.session = { refuses() {}, status() {}, cursor() {}, heard() {} } }); await site.settings(); await p.getByLabel('Delete: Version from before a shared session').click(); assert.match(await t.toast(), /End the shared session first/); assert.ok(await t.app(() => localStorage.getItem('ada-web-ide/1/before-session'))); await t.app(() => { adaIde.app.session = null })
     } finally { await site.down() }
   }],
   ['offline: the other scenes meet no service worker', {}, async (t, p) => { await t.wait(1500); assert.deepEqual(await t.app(async () => [(await navigator.serviceWorker.getRegistrations()).length, (await caches.keys()).length, adaIde.offline.state]), [0, 0, 'none']); await p.click('#more'); await p.locator('.menu >> text=Offline and storage').click(); assert.match(await p.locator('dialog').innerText(), /offers no copy for offline use/) }],
