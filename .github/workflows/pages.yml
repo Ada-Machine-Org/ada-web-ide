@@ -26,11 +26,9 @@ jobs:
         with:
           node-version: 24
       - run: npm test
+      # With files.json: checksums of all files, from which browsers keep a copy that works offline.
       - name: Collect the files of the site
-        run: |
-          mkdir _site
-          cp -r index.html styles.css LICENSE.txt LICENSING.md assets data fonts src vendor compiler wasm _site/
-          rm _site/wasm/selftest.wasm
+        run: node tools/site.mjs _site
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

@@ -26,6 +26,7 @@ import { kitFor, Misfit } from '../compiler/driver.js'
 import { Boards } from './boards.js'
 import { runtimePop } from './runtimes.js'
 import { behind } from '../platform/runtimes.js'
+import { Offline } from './offline.js'
 
 const [library, runtimes] = await Promise.all(['library', 'runtimes'].map(async n => (await fetch(new URL(`../../data/${n}.json`, import.meta.url))).json()))
 const app = new App(library); app.onToast = toast
@@ -160,7 +161,7 @@ async function compile(id, kit, prog, set, alive, again) {
       found(e.problems); const first = place(prog, e.problems.find(p => p.severity === 'error'), id), all = () => app.allProblems(id).filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id)))
       set(id, { state: 'failed', step: plural(Math.max(1, all().length), 'error'), action: { label: 'Show', run: () => show(all().find(p => p.code === 'compiler') || all()[0] || first) } })
     } else if (e instanceof Misfit) set(id, { state: 'failed', step: e.title, detail: e.message })
-    else { console.warn(e); const got = gnat.modules && gnat.done?.[kit] && !e.unloaded; set(id, { state: 'failed', step: got ? 'The compiler stopped' : 'The compiler could not be loaded', detail: e.message.trim().slice(0, 1500), action: got ? null : { label: 'Try again', run: again } }) }
+    else { console.warn(e); const missed = !gnat.modules || !gnat.done?.[kit] ? offline.missed : null, got = gnat.modules && gnat.done?.[kit] && !e.unloaded; set(id, { state: 'failed', step: got ? 'The compiler stopped' : 'The compiler could not be loaded', detail: (missed || e).message.trim().slice(0, 1500), action: got ? null : { label: 'Try again', run: again } }) }
     return null
   } finally { clearInterval(loading) }
 }
@@ -176,6 +177,7 @@ addEventListener('beforeunload', e => { if (busy || espBusy || boards.busy || ap
 const writing = () => busy || espBusy || boards.busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
   if (send && app.session?.refuses('upload')) return
+  if (offline.leaving) return toast('The IDE is being updated.')
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll(); if (!complete(app, () => make(send))) return
   waiting = boards.waiting = null
@@ -245,6 +247,10 @@ function listen() {
 }
 
 const shared = new Shared(app), share = () => shared.start()
+const working = () => writing() ? 'A board is being written.' : [...app.builds.values()].some(b => b.state === 'run') ? 'A build is running.' : boards.reading ? 'The monitor is reading.' : ''
+const kits = () => app.project.targets.map(id => kitFor(id, effective(target(id), app.project.profile)) || (target(id).bare && kitFor(id, 'light'))).filter(Boolean)
+const offline = new Offline(app, { busy: working, kits, reset: () => { app.devices.clear(); START() } }), storage = () => offline.show()
+gnat.get = url => offline.open(url)
 
 // ---- commands ------------------------------------------------------------------------
 const save = () => { if (app.session?.refuses('store')) return; app.editor.layout(); app.save(); S.save(app) }
@@ -264,7 +270,7 @@ const commands = [
   C('Project', 'Commit or save', 'Mod+S', save), C('Project', 'New package', null, () => newPackage()), C('Project', 'Delete this package', null, () => { const i = docInfoSafe(app.doc); if (!i || app.isMain(app.doc) || i.name === 'board') return toast('Open one of your packages first.'); app.deletePackage(i.name) }),
   C('Project', 'Add crate', null, () => addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => S.openGit(app)), C('Project', 'Open folder on disk', null, () => S.openDisk(app)), C('Project', 'Get changes of others', null, () => S.pull(app)), C('Project', 'Derived files', null, () => derived(app)), C('Project', 'Add CI template', null, () => addCI(app)), C('Project', 'Share session', null, share),
   C('View', 'Commands', 'Mod+Shift+P', () => palette('>', sources), ['F1']), C('View', 'Package list', 'Alt+1', () => side(true)), C('View', 'Source', 'Alt+2', () => app.editor.view.focus()), C('View', 'Results', 'Alt+3', () => { panel.show(panel.tab); $('tabs').querySelector('[aria-selected=true]').focus() }),
-  C('View', 'Close results', null, closePanel), C('View', 'Ligatures on or off', null, ligatures), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'What is real here', null, about),
+  C('View', 'Close results', null, closePanel), C('View', 'Ligatures on or off', null, ligatures), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'Offline and storage', null, storage), C('View', 'Update the IDE', null, () => offline.update ? offline.updating() : toast('There is no other version ready.')), C('View', 'What is real here', null, about),
 ]
 function keysheet() { const g = new Map(); for (const c of commands) if (c.key) (g.get(c.group) || g.set(c.group, []).get(c.group)).push(c); g.get('Change').push({ title: 'Complete a name', key: 'Mod+ ' }); D.keys([...g]) }
 function about() { D.about(app, () => { setTimeout(() => D.guard(app, () => { app.devices.clear(); START(); toast('Back to the start.') })) }) }
@@ -316,9 +322,9 @@ $('side').addEventListener('keydown', e => { if (e.key === 'Escape' && document.
 const on = (id, f) => { $(id).onclick = f }
 on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimeMenu); on('find', () => palette('', sources))
 on('add-package', () => newPackage()); on('add-crate', () => addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
-on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about); on('session', share)
+on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about); on('session', share); on('net', storage); on('update', () => offline.updating())
 on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => S.openGit(app) }, { label: 'Open folder on disk…', run: () => S.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit…' : app.storage.kind === 'disk' ? (app.away ? 'Reconnect folder' : 'Save to folder') : 'Store project…', key: 'Mod+S', run: save }, app.storage.kind !== 'browser' && { label: 'Get changes of others', run: () => S.pull(app) }, { label: 'Derived files…', run: () => derived(app) }, { label: 'Add CI template…', run: () => addCI(app) }], 'Project'))
-on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: app.session ? 'People in this session' : 'Share session…', run: share }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, 'line', { label: 'What is real here', run: about }]))
+on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: app.session ? 'People in this session' : 'Share session…', run: share }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, { label: 'Offline and storage', run: storage }, 'line', { label: 'What is real here', run: about }]))
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
 
 const tree = new Tree($('tree'), app, act), panel = new Panel(app, act)
@@ -343,5 +349,6 @@ if (!app.restore()) START()
 S.connect(app); addEventListener('focus', () => S.look(app))
 draw()
 shared.back = () => { if (!app.restore()) START(); S.connect(app) }; shared.recall(); fromAddress(shared)
-window.adaIde = { app, setSpeed, commands }     // for the browser tests
+window.adaIde = { app, setSpeed, commands, offline }     // for the browser tests
+offline.start().catch(e => console.warn(e))
 

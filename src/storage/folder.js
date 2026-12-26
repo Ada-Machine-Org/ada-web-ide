@@ -69,4 +69,6 @@ const db = (mode, f) => new Promise((ok, no) => {
 })
 export const keep = (key, handle) => db('readwrite', s => s.put({ key, handle }, 'current'))
 export const kept = async key => { const x = await db('readonly', s => s.get('current')).catch(() => null); return x?.key === key ? x.handle : null }
+/** The folder the browser holds for the page, whichever project it belongs to, or null */
+export const held = async () => (await db('readonly', s => s.get('current')))?.handle ?? null
 export const forget = () => db('readwrite', s => s.delete('current')).catch(() => {})

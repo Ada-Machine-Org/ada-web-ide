@@ -109,6 +109,9 @@ export function palette(start, sources) {
   document.body.append(dlg); dlg.showModal(); input.value = start; update(); input.focus(); return dlg
 }
 
+/** For dialogs that need the network, when there is none. */
+export const offline = (what = 'This needs a network.') => navigator.onLine === false && h('p.note', { role: 'status' }, `You are offline. ${what}`)
+
 /** body(close) returns the content; buttons: [{ label, primary, run(fail, signal) -> false keeps it open, submit }]. The signal is aborted once the dialog is closed. */
 export function dialog(title, body, buttons = [], { wide = false } = {}) {
   closeAll(); const back = document.activeElement, dlg = h(`dialog.sheet${wide ? '.wide' : ''}`, { 'aria-labelledby': 'dlg-title' }), close = () => dlg.close(), closed = new AbortController()

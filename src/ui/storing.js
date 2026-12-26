@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dialogs and commands around storing a project: open, commit or save, get changes, conflicts, reconnect.
 import { h, plural } from './dom.js'
-import { dialog, toast } from './overlays.js'
+import { dialog, toast, offline } from './overlays.js'
 import { unitCase, settingNames } from './app.js'
 import { block } from './code.js'
 import { guard, text, cards, picked, link } from './dialogs.js'
@@ -84,7 +84,7 @@ export const openGit = app => guard(app, () => {
     token.use(); if (!hasToken(host.value)) return mine.replaceChildren(h('p.bad', 'Enter an access token first.')); mine.replaceChildren(h('p.dim', `Asking ${host.value}…`))
     try { const l = await new HOSTS[host.value]('').repositories(); mine.replaceChildren(...(l.length ? l.map(r => h('label.card', h('input', { type: 'radio', name: 'mine', onchange: () => { repo.value = `https://${host.value}/${r.repo}` } }), h('b', r.repo), h('small', [r.private && 'Private', r.note].filter(Boolean).join('. ')))) : [h('p.dim', 'This token covers no repository.')])) } catch (e) { mine.replaceChildren(h('p.bad', said(e))) }
   } }, 'List my repositories')
-  dialog('Open from Git', () => [field, h('p.dim.fine', 'On github.com or gitlab.com. Public repositories open without an account. The host sees your IP address.'),
+  dialog('Open from Git', () => [offline(), field, h('p.dim.fine', 'On github.com or gitlab.com. Public repositories open without an account. The host sees your IP address.'),
     h('details', h('summary', 'Private repository, or list my own'), h('div.stack', h('label.field', h('span', 'Host'), host), token.box, h('div', list), mine))],
     [{ label: 'Cancel' }, { label: 'Open', primary: true, run: inside(async (fail, job) => {
       const a = await address(repo.value); if (a.error) return fail(a.error)
@@ -118,7 +118,7 @@ export const save = tell(async app => {
 /** Where a project that is only in this browser goes */
 function first(app) {
   let dlg; const [repo, f1] = text('store-repo', 'Address of the repository', '', 'text'), [branch, f2] = text('store-branch', 'Branch', 'main'), host = () => repo.value.includes('gitlab.com') ? 'gitlab.com' : 'github.com', token = tokenField(host)
-  const git = h('div.stack', f1, f2, token.box, h('p.dim.fine', `The repository has to exist already; an empty one is best. ${VISIBLE}`)), turn = () => { git.hidden = picked(dlg, 'place') !== 'git' }
+  const git = h('div.stack', offline(), f1, f2, token.box, h('p.dim.fine', `The repository has to exist already; an empty one is best. ${VISIBLE}`)), turn = () => { git.hidden = picked(dlg, 'place') !== 'git' }
   repo.placeholder = 'https://github.com/owner/name'; repo.oninput = token.show
   dlg = dialog('Store project', () => [cards('place', [{ value: 'disk', label: 'Folder on this computer', note: 'Choose or create an empty folder. In Chrome and Edge.' }, { value: 'git', label: 'Git repository', note: 'On github.com or gitlab.com.' }]), git], [{ label: 'Cancel' }, { label: 'Store', primary: true, run: inside(async (fail, job) => {
     const p = app.project; let place, storage, message
@@ -140,7 +140,7 @@ const VISIBLE = 'Commits carry the name and e-mail address of your account at th
 function commit(app, message = null, branchName = app.storage.branch) {
   const s = app.storage, by = new Map(), set = app.settingsChanged(); for (const c of app.changes()) { const n = docInfo(c.id).name; (by.get(n) || by.set(n, []).get(n)).push(c) }
   const names = [...[...by.keys()].map(unitCase), ...settingNames(set)], [msg, field] = text('commit-msg', 'Message', message ?? `Update ${names.slice(0, 3).join(', ')}${names.length > 3 ? ' and others' : ''}`), [branch, f2] = text('commit-branch', 'Branch', branchName), token = tokenField(() => s.host)
-  dialog(`Commit to ${s.name}`, () => [field, h('ul', [...by].map(([n, l]) => h('li', h('b', unitCase(n)), ' ', h('span.dim', l.every(x => x.state === 'new') ? 'new' : l.every(x => x.state === 'removed') ? 'removed' : [...new Map(l.flatMap(x => x.symbols).map(s => [s.name, s.state === 'changed' ? s.name : `${s.name} (${s.state})`])).values()].join(', ') || 'context'))),
+  dialog(`Commit to ${s.name}`, () => [offline(), field, h('ul', [...by].map(([n, l]) => h('li', h('b', unitCase(n)), ' ', h('span.dim', l.every(x => x.state === 'new') ? 'new' : l.every(x => x.state === 'removed') ? 'removed' : [...new Map(l.flatMap(x => x.symbols).map(s => [s.name, s.state === 'changed' ? s.name : `${s.name} (${s.state})`])).values()].join(', ') || 'context'))),
     set.length > 0 && h('li', h('b', 'Project settings'), ' ', h('span.dim', set.filter(k => k !== 'lock').map(k => `${settingNames([k])}: ${[].concat(k === 'ci' ? Object.keys(app.settingsOf().ci) : app.settingsOf()[k]).join(', ') || 'none'}`).concat(set.includes('lock') ? `crates from Alire: ${app.settingsOf().lock.map(r => `${r.name} ${r.version}`).join(', ') || 'none'}` : []).join('; ')))), f2, h('p.dim.fine', 'A new name creates a branch, starting from this one.'), hasToken(s.host) ? h('details', h('summary', 'Use another access token'), h('div.stack', token.box)) : token.box, h('p.dim.fine', VISIBLE)],
     [{ label: 'Cancel' }, { label: 'Commit', primary: true, run: inside(async (fail, job) => {
       const m = msg.value.trim(), b = branch.value.trim(), bad = await branchProblem(b); if (!m) return fail('Say in a few words what changed.'); if (bad) return fail(bad)
