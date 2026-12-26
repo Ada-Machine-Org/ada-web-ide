@@ -9,10 +9,13 @@ const num = n => n.toLocaleString('en'), bytes = n => `${num(n)} ${n === 1 ? 'by
 /** Something was edited, or built without success, since the figures were made. */
 const old = (app, tid) => app.stale || app.costs.get(tid)?.old
 
+/** Its programs are compiled, but the Ada module does not read them yet. */
+const unread = tid => target(tid).costs === false
 /** A new build has begun. Figures stay until there are newer ones, unless this target's build is simulated. */
 export function begin(app, real) { for (const [id, c] of app.costs) if (real(id)) c.old = true; else app.costs.delete(id) }
 /** r: result of the compiler, prog: what it compiled, an: the analysis of the same sources. */
 export async function note(app, tid, r, prog, an, alive) {
+  if (unread(tid)) return
   try {
     const m = await measure(r.elf, an.worlds.get(tid), prog); if (!alive()) return
     app.costs.set(tid, { ...m, main: prog.main, free: r.stack ?? target(tid).ram - r.ram, tasks: r.tasks })
@@ -33,9 +36,10 @@ const absent = s => s.generic ? 'no instance of it in the program' : 'not in the
 export function lines(app, k) {
   const out = []; let stale = false
   for (const tid of app.project.targets) {
-    const c = app.costs.get(tid), w = app.analysis().worlds.get(tid); if (!c || !w) continue
+    const c = app.costs.get(tid), w = app.analysis().worlds.get(tid), none = unread(tid) && (app.costs.size || app.builds.get(tid)?.flash); if (!w || !c && !none) continue
     let s = app.refsIn(w, app.doc)?.get(k); if (!s || s.opaque) continue
     const all = keys(w); s = w.canonical(s); if (!all.has(s)) { s = w.follow(s); s = s && !s.opaque && w.canonical(s) }
+    if (none) { if (s && all.has(s)) out.push([target(tid).short, 'costs are not available for RISC-V yet']); continue }
     const d = s && c.of.get(all.get(s)); if (!d) continue
     const t = target(tid).short; stale ||= old(app, tid)
     if (!d.own.length) out.push([t, d.inlined ? into(d) : absent(s)])
@@ -53,7 +57,8 @@ export function here(app, anchor) {
 
 /** The tab "Costs". panel remembers the target that is shown. */
 export function list(app, panel) {
-  const ids = app.project.targets.filter(t => app.costs.has(t)); if (!ids.length) return h('p.empty', 'Press Check. The costs are taken from the compiled program, so there are none for simulated builds.')
+  const missing = app.project.targets.filter(unread), gap = missing.length > 0 && h('p.note', `Costs are not available for the ${missing.map(t => target(t).short).join(' and the ')} yet. They cannot be read from RISC-V programs.`); if (missing.length === app.project.targets.length) return gap
+  const ids = app.project.targets.filter(t => app.costs.has(t)); if (!ids.length) return [gap, h('p.empty', 'Press Check. The costs are taken from the compiled program, so there are none for simulated builds.')]
   const tid = ids.includes(panel.costsOf) ? panel.costsOf : ids[0], c = app.costs.get(tid), w = app.analysis().worlds.get(tid), names = new Map(), rows = [], seen = new Set()
   const all = [...keys(w)].filter(([, k]) => c.of.has(k) && !seen.has(k) && seen.add(k)); for (const [s] of all) { const p = path(s).toLowerCase(); names.set(p, (names.get(p) || 0) + 1) }
   const types = s => `(${(s.params || []).map(p => p.unit.tree.toks.slice(...p.type || [0, 0]).map(t => t.s).join('')).join(', ')})`
@@ -65,7 +70,7 @@ export function list(app, panel) {
   rows.sort((a, b) => (deep(a) === deep(b) ? 0 : deep(b) - deep(a)) || !!b.x - !!a.x || a.name.localeCompare(b.name))
   const main = c.of.get([...keys(w)].find(([s]) => s === s.unit.main && s.kind === 'subprogram')?.[1])?.own[0], most = main && Math.max(main.total ?? 0, main.failing?.total ?? 0), t = target(tid).short, fails = rows.some(r => r.x?.failing)
   const name = r => h('td', h('button.link', { onclick: r.go }, r.name))
-  return [ids.length > 1 && h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, ids.map(id => h('button', { 'aria-pressed': String(id === tid), onclick: () => { panel.costsOf = id; panel.render() } }, target(id).short)))),
+  return [gap, ids.length > 1 && h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, ids.map(id => h('button', { 'aria-pressed': String(id === tid), onclick: () => { panel.costsOf = id; panel.render() } }, target(id).short)))),
     old(app, tid) && h('p.note', 'Out of date: the source or the settings have changed since this build. Press Check for new figures.'),
     h('p.dim.fine', `${c.tasks ? 'The start procedure' : `The ${t}`} has ${bytes(c.free)} for the stack${c.tasks ? ', each task has its own' : ''}. Interrupts come on top of these figures.`),
     most > c.free && h('p.note', `The start procedure may need ${bytes(most)} of stack. That is more than there is.`),

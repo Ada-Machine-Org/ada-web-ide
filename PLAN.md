@@ -160,6 +160,7 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 Pointing at a procedure or function also shows what it costs on each selected target, as of the last build. Ctrl+I shows the same at the cursor, and the command Costs lists all subprograms of the project by deepest stack.
 
 - **Source of the figures:** the Ada module `costs` reads the linked ELF file. It decodes the instructions of each subprogram and follows the stack pointer along every path. On AVR the return address is included.
+- **Boards:** the module reads Cortex-M0+ and AVR. It does not read RISC-V yet, so there are no costs for the ESP32-C3; the hover and the list say so.
 - **Limits:** recursion has no upper limit. Calls through access values, dispatching and frames whose size depends on data give a lower bound, shown as "at least". Interrupts come on top. A failing check is shown separately. The number of instructions says nothing about loops, so it is not a running time.
 - **Names:** the project's units are compiled with `-g`, so that the ELF file says which subprogram comes from which line. The image stays the same.
 - **Inlining:** link-time optimisation merges many small subprograms into their callers. The hover then says "inlined into" and the caller; unused ones are "not in the program".
