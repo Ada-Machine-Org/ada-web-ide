@@ -13,7 +13,7 @@ import { label } from '../ada/refactor.js'
 import { docInfo } from '../platform/project.js'
 import { target, PROFILES, TARGETS } from '../platform/targets.js'
 import { load } from '../core/ada.js'
-import { planned } from '../platform/alire.js'
+import { planned, samePlan } from '../platform/alire.js'
 import { Session, changed, MAX_GUESTS } from '../session/session.js'
 import { invite, answer, supported, LinkError } from '../session/link.js'
 
@@ -39,7 +39,7 @@ export class Shared {
   /** Is this up to somebody else? Then say so. */
   refuses(what, plan) {
     if (!this.guest) return false
-    if (what === 'edit' && plan?.next?.crates && String(plan.next.crates) !== String(this.app.project.crates)) what = 'settings'
+    if (what === 'edit' && plan?.next?.crates && (String(plan.next.crates) !== String(this.app.project.crates) || (plan.next.lock !== undefined && !samePlan(planned(plan.next), planned(this.app.project))))) what = 'settings'
     const why = what === 'edit' ? this.over ? 'The session has ended. Keep a copy of the project to go on.' : !this.s.mayEdit && 'You may only read in this session. The host can change that.'
       : { settings: 'Only the host changes targets, runtime and crates.', store: 'Only the host saves and commits. After the session you can keep a copy.', upload: 'Only the host uploads. Press Check to compile here.', open: 'Leave the shared session first.' }[what]
     if (why) toast(why, 'error'); return !!why
@@ -100,7 +100,11 @@ export class Shared {
   trusted(lock) { return this.reader?.call('lock', JSON.stringify({ crates: lock || [] })) ?? [] }
   /** Settings from the host, as far as this version of the page knows them */
   known(s) { const t = s.targets.filter(target); return { name: s.name, targets: t.length ? t : [TARGETS[0].id], profile: PROFILES.some(p => p.id === s.profile) ? s.profile : PROFILES[0].id, crates: [...s.crates], lock: { crates: this.guest ? this.trusted(s.lock) : s.lock || [] }, ci: { ...s.ci } } }
-  settings(s) { const app = this.app, was = app.project.profile, p = Object.assign(app.project, this.known(s)); if (this.guest || p.profile !== was) app.wanted = p.profile; if (!p.targets.includes(app.board)) app.board = p.targets[0] }
+  settings(s) {
+    const app = this.app, was = app.project.profile, { crates, lock, ...rest } = this.known(s), p = Object.assign(app.project, rest)
+    if (app.doc) app.setCrates(crates, lock); else Object.assign(p, { crates, lock })      // a crate that is gone is not shown any longer
+    if (this.guest || p.profile !== was) app.wanted = p.profile; if (!p.targets.includes(app.board)) app.board = p.targets[0]
+  }
   /** Make the source view editable or not, as things are now. */
   again() { const app = this.app, id = app.doc, pos = app.editor.pos; if (!id) return; app.states.clear(); app.doc = null; app.editor.doc = null; app.open(id, null, { pos, focus: false, history: false }) }
 

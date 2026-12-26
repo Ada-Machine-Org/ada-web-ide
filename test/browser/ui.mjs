@@ -720,7 +720,9 @@ const scenes = [
     await g.locator('#crates button', { hasText: 'bits' }).click(); assert.match(await g.locator('.menu').innerText(), /GitHub then sees your IP address/); await g.locator('text=Load sources from GitHub').click(); await g.waitForFunction(() => !/no sources/.test(document.getElementById('crates').innerText)); assert.ok(asked.length)
     await g.click('#add-crate'); await g.waitForTimeout(80); assert.match(await g.locator('#toast').innerText(), /Only the host changes/)
     const plan = () => t.app(() => adaIde.app.project.lock.crates.map(r => `${r.name} ${r.version}`)), had = await plan(); assert.equal(had.length, 1)
-    await p.locator('#crates button', { hasText: 'bits' }).click(); await p.locator('.menu >> text=Remove crate').click(); await g.waitForFunction(() => !/bits/.test(document.getElementById('crates').innerText)); await agree(p, g)
+    // A guest who reads the crate while the host removes it is shown Main.
+    assert.match(await g.evaluate(() => { const a = adaIde.app; a.open('crate:bits/bits.ads'); return a.doc }), /^crate:bits/)
+    await p.locator('#crates button', { hasText: 'bits' }).click(); await p.locator('.menu >> text=Remove crate').click(); await g.waitForFunction(() => !/bits/.test(document.getElementById('crates').innerText)); await g.waitForFunction(() => adaIde.app.doc === 'main#body'); await agree(p, g)
     // The host's undo brings the crate back with its version and sources, and leaves the targets chosen since.
     await t.app(() => adaIde.app.setTargets(['pico', 'uno'])); await p.evaluate(() => adaIde.app.editor.view.focus()); await t.key('Control+z'); await g.waitForFunction(() => /bits/.test(document.getElementById('crates').innerText)); assert.deepEqual(await plan(), had); assert.deepEqual(await t.app(() => adaIde.app.project.targets), ['pico', 'uno']); await t.wait(400); assert.doesNotMatch(await p.locator('#crates').innerText(), /no sources/)
   }],
