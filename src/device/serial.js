@@ -26,7 +26,9 @@ export class Line {
   constructor(port) { this.port = port; this.isOpen = false; this.noise = 0 }
   async open(baudRate) {
     await this.close(); this.got = []; this.lost = null; this.closing = false; this.noise = 0
-    try { await within(this.port.open({ baudRate, bufferSize: 4096 }), 5000, 'It did not open in time.') } catch (e) {
+    const opening = this.port.open({ baudRate, bufferSize: 4096 })
+    try { await within(opening, 5000, 'It did not open in time.') } catch (e) {
+      opening.then(() => this.port.close()).catch(() => {})                     // it may still open, then nobody uses it
       const linux = /Linux/.test(globalThis.navigator?.userAgent || '') && !/Android/.test(navigator.userAgent)
       throw new UploadError('The port could not be opened', `Another program or browser tab may be using it, such as a serial monitor. Close that and try again.${linux ? ' On Linux, your account must also be allowed to use serial ports: it needs the group "dialout", or "uucp" on some systems.' : ''} The browser says: ${e.message}`, e)
     }

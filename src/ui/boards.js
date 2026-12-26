@@ -27,8 +27,10 @@ export class Boards {
   read(...a) { return this.turn = this.turn.then(() => this.open(...a)).catch(e => console.warn(e)) }        // one after the other
   /** A port was plugged in: go on reading, if it is clear which board that is. Its object is usually a new one, and two adapters of one kind look the same. */
   resume(port) {
-    const gone = [...this.links.values()].filter(l => l.state === 'gone'), same = gone.filter(l => serial.alike(l.port, port)), l = gone.find(l => l.port === port) ?? (same.length === 1 ? same[0] : null)
-    if (l) return this.read(l.tid, port, 5)
+    const links = [...this.links.values()], gone = links.filter(l => l.state === 'gone'), own = gone.find(l => l.port === port); if (own) return this.read(own.tid, port, 5)
+    if (links.some(l => l.port === port)) return                                        // of a board that was disconnected here
+    const alike = l => l.port && serial.alike(l.port, port), same = gone.filter(alike), away = new Set(links.filter(l => alike(l) && (l.state === 'gone' || l.port.connected === false)).map(l => l.port))
+    if (same.length && away.size === 1) return this.read(same[0].tid, port, 5)
     for (const l of same) l.detail = 'Two ports of the same kind were unplugged, so it is not clear which one is back. Connect each one again.'
     if (same.length) this.draw()
   }

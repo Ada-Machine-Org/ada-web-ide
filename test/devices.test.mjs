@@ -96,6 +96,7 @@ test('Disconnect while a port is being opened gives it back', async () => {
   let r = b.read('uno', p); await wait(30); assert.equal(state('uno'), 'opening'); await b.stop('uno'); await r; assert.equal(state('uno'), 'closed'); assert.equal(p.isOpen, false)
   await b.read('uno', p); assert.equal(state('uno'), 'open'); await b.stop('uno'); assert.equal(p.isOpen, false)
   const q = new FakePort({ busy: 99 }); r = b.read('uno', q, 5); await wait(30); await b.stop('uno'); await r; assert.equal(state('uno'), 'closed'); assert.equal(b.links.get('uno').detail, null)
+  const late = new FakePort(), slowly = late.open.bind(late); late.open = async o => { await wait(5200); return slowly(o) }; await b.read('uno', late); assert.equal(state('uno'), 'failed'); await until(() => late.opens.length && !late.isOpen); assert.equal(late.isOpen, false, 'a port that opens too late is closed again'); assert.equal(late.opens.length, 1)
 })
 test('two adapters of the same kind are not mixed up when they come back', async () => {
   const same = { vendor: 0x1a86, product: 0x7523 }, start = async () => { const x = boards(), pico = new FakePort(same), uno = new FakePort(same); await x.b.read('pico', pico); await x.b.read('uno', uno); return { ...x, pico, uno } }
@@ -105,4 +106,9 @@ test('two adapters of the same kind are not mixed up when they come back', async
   x = await start(); x.pico.unplug(); x.uno.unplug(); await until(() => x.state('pico') === 'gone' && x.state('uno') === 'gone')               // new objects for the same ports
   const a = new FakePort(same), c = new FakePort(same); await x.plug(a); await x.plug(c); assert.ok(!a.isOpen && !c.isOpen); for (const t of ['pico', 'uno']) assert.match(x.b.links.get(t).detail, /not clear which one is back\. Connect each/)
   await x.b.read('pico', a); await x.b.read('uno', c); c.unplug(); await until(() => x.state('uno') === 'gone'); const d = new FakePort(same); await x.plug(d); assert.equal(x.b.links.get('uno').port, d, 'only one is missing'); assert.equal(x.b.links.get('pico').port, a); await x.b.stop('pico'); await x.b.stop('uno')
+  for (const own of [true, false]) {                                                                                  // the Uno was disconnected here, then both were unplugged
+    x = await start(); await x.b.stop('uno'); x.pico.unplug(); x.uno.unplug(); x.pico.connected = x.uno.connected = false; await until(() => x.state('pico') === 'gone'); const back = own ? again(x.uno) : new FakePort(same)
+    await x.plug(back); assert.equal(back.isOpen, false, 'it may be the port of the Uno'); assert.deepEqual([x.state('pico'), x.state('uno')], ['gone', 'closed'])
+  }
+  x = await start(); await x.b.read('uno', x.pico); assert.equal(x.state('pico'), 'closed'); x.pico.unplug(); x.pico.connected = false; await until(() => x.state('uno') === 'gone'); const e = new FakePort(same); await x.plug(e); assert.equal(x.b.links.get('uno').port, e, 'one port that two boards have used is one port'); await x.b.stop('uno')
 })
