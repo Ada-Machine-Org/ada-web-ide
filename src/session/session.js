@@ -14,7 +14,7 @@ import { atomize, wire, edits } from './atoms.js'
 import { applyEdits } from '../ada/format.js'
 
 export const MAX_GUESTS = 4
-const VERSION = 2, PAUSE = 800, LONG = 5000, LAST = 63, PATIENCE = 20
+const VERSION = 3, PAUSE = 800, LONG = 5000, LAST = 63, PATIENCE = 20
 // Steps (Merging.Receive) that a guest's changes may take: so many a second, and more for a while. Each change counts for some, as the page has work with it too.
 const EACH = 20000, SPEED = 1e6, BURST = 8e6
 /** The documents of a desk after a change */
@@ -219,7 +219,9 @@ export class Session {
   }
   undo(redo = false) {
     if (!this.mayEdit || this.over) return false
-    this.flush(); this.since = 0; const r = this.call('undo', { redo }); if (!r) return false
+    this.flush(); this.since = 0; let r
+    try { r = this.call('undo', { redo }) } catch (e) { this.tell('problem', `This step cannot be ${redo ? 'redone' : 'undone'}: ${e.message}.`); return true }      // nothing of it was
+    if (!r) return false
     this.send({ t: 'change', epoch: this.epoch, change: r.change }); this.pull(r, r.at); return true
   }
 

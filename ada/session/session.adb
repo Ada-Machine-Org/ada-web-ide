@@ -49,14 +49,14 @@ package body Session is
          return JSON."+" (Connections.Shown_Name (Args.Str ("name")));
       elsif Name = "fits" then
          return Merging.Fits (Args);
-      elsif Name = "new" then
-         I := New_Copy;
-         Merging.Start (Copies (I).all, Args.Int ("me"));
-         return JSON."+" (I);
-      elsif Name = "open" then
+      elsif Name = "new" or else Name = "open" then
          I := New_Copy;
          begin
-            Merging.Open (Copies (I).all, Args.Get ("state"), Args.Int ("me"));
+            if Name = "new" then
+               Merging.Start (Copies (I).all, Args.Int ("me"));
+            else
+               Merging.Open (Copies (I).all, Args.Get ("state"), Args.Int ("me"));
+            end if;
          exception
             when others =>
                Close (I);

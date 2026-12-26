@@ -44,8 +44,9 @@ package Merging is
    Max_Steps    : constant := 500;              --  that can be undone
    Max_File     : constant := 200_000;          --  bytes of a CI file
 
-   --  Steps to apply one change. A guest could otherwise keep the page of the host busy for minutes. This page's own
-   --  changes need less, whatever a person does.
+   --  Steps to check and apply one change. A guest could otherwise keep the page of the host busy for minutes. Edit
+   --  stays below that, whatever a person does: from Max_Own_Work on it replaces what was edited in a document as one
+   --  piece, and doing so for all documents takes less than the rest.
    Max_Work     : constant := 4_000_000;
    Max_Own_Work : constant := 2_000_000;
 
@@ -72,7 +73,8 @@ package Merging is
    --  A change from a person has to be that person's, allowed, and the next one.
    function Receive (R : in out Replica; Change : JSON.Value; From : Natural) return JSON.Value;
 
-   --  Take back the last step of this person, or redo it. Of the settings only the crates are taken back. Returns { change, docs, at: [doc, atom] }, or null.
+   --  Take back the last step of this person, or redo it. Of the settings only the crates are taken back. Returns
+   --  { change, docs, at: [doc, atom] }, or null. If this raises Refused, nothing has changed.
    function Undo (R : in out Replica; Redo : Boolean) return JSON.Value;
 
    procedure Allow (R : in out Replica; Who : Person; Edit : Boolean);

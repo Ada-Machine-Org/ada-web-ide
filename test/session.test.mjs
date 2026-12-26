@@ -99,6 +99,29 @@ test('one change cannot keep the host busy, and changes of honest people stay be
   const w = Array.from({ length: 12000 }, (_, i) => 'w' + i), M = people(2, w.join(' ')), [a, b] = M.all, now = w.flatMap((x, i) => i % 9 ? [x] : [x, 'n' + i]).join(' '); call(a, 'allow', { who: 2, edit: true })
   const e = call(b, 'edit', { docs: [{ doc: M.doc, atoms: plain(now) }] }); assert.equal(quick(() => call(a, 'receive', { change: e, from: 2 })).applied, 1); assert.equal(said(a, M.doc), now); assert.equal(content(a), content(b)); close([a, b])
 })
+test('long lists and new packages count as work', () => {
+  const { all: [h, g] } = people(2); call(h, 'allow', { who: 2, edit: true }); call(h, 'edit', { docs: Array.from({ length: 1900 }, (_, i) => ({ doc: 0, name: `p${i}#spec`, atoms: plain('x') })) })
+  const doc = call(h, 'docs').at(-1).doc, [id] = call(h, 'stamps', { doc, at: [0] }), send = (q, o) => call(h, 'receive', { change: { r: 2, q, c: call(h, 'state').clock + 1, v: [], o }, from: 2 }), quick = f => { const t = performance.now(), r = f(); assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`); return r }
+  assert.ok(quick(() => send(1, [['d', doc, Array(300000).fill(id)]])).work > 300000); assert.ok(quick(() => send(2, [['u', doc, Array(300000).fill(id)]])).work > 300000); close([h, g])
+  const { all: [a, b] } = people(2); call(a, 'allow', { who: 2, edit: true }); const c = call(a, 'state').clock + 1, last = (c + 1899) * 64 + 2
+  assert.ok(call(a, 'receive', { change: { r: 2, q: 1, c, v: [], o: [...Array.from({ length: 1900 }, (_, i) => ['D', `p${i}#spec`]), ...Array(1000).fill(['X', last])] }, from: 2 }).work > 1000 * 1900 / 16); close([a, b])
+})
+test('what a person does in all packages at once is not too much for the host, nor is its undo', () => {
+  const host = m.call('new', { me: 1 }), words = Array.from({ length: 40 }, (_, i) => 'w' + i); call(host, 'edit', { docs: Array.from({ length: 2000 }, (_, i) => ({ doc: 0, name: `p${i}#spec`, atoms: plain(words.join(' ')) })), settings: SETTINGS, undo: false })
+  const guest = m.call('open', { me: 2, state: call(host, 'state') }), docs = call(guest, 'docs').map(d => d.doc), send = change => assert.equal(call(host, 'receive', { change, from: 2 }).applied, 1), was = content(host); call(host, 'allow', { who: 2, edit: true })
+  const half = words.filter((_, i) => i % 2).join(' '); send(call(guest, 'edit', { docs: docs.map(doc => ({ doc, atoms: plain(half) })) })); assert.equal(said(host, docs[0]), half); assert.equal(said(host, docs[1999]), half); const now = content(host); assert.equal(content(guest), now)
+  send(call(guest, 'undo').change); assert.equal(content(host), was); send(call(guest, 'undo', { redo: true }).change); assert.equal(content(host), now); assert.equal(content(guest), now); close([host, guest])
+})
+test('a step that cannot be undone as a whole stays as it is', () => {
+  const long = c => c.repeat(8000), { all: [a], doc } = people(1, `a ${long('b')} c ${long('d')} e`); call(a, 'edit', { docs: [{ doc, atoms: plain('a x c y e') }] })
+  call(a, 'edit', { docs: [{ doc: 0, name: 'big#spec', atoms: Array.from({ length: 2998 }, () => ['t', long('z'), 0, 1]) }], undo: false }); const state = JSON.stringify(call(a, 'state')), big = call(a, 'docs')[1].doc
+  assert.throws(() => call(a, 'undo'), /the session is full/); assert.ok(JSON.stringify(call(a, 'state')) === state, 'nothing has changed'); assert.equal(call(a, 'size').steps, 1)
+  // With room again, all of it is undone.
+  call(a, 'edit', { docs: [{ doc: big, atoms: Array.from({ length: 2998 }, (_, i) => ['t', i < 2995 ? long('z') : 'z', 0, 1]) }], undo: false }); assert.ok(call(a, 'undo')); assert.equal(said(a, doc), `a ${long('b')} c ${long('d')} e`); close([a])
+})
+test('a session that cannot begin does not take the place of another', () => {
+  for (let i = 0; i < 20; i++) assert.throws(() => m.call('new', { me: 99 })); close([m.call('new', { me: 1 })])
+})
 test('undo takes back one’s own changes only, and one step across all packages', () => {
   const { all: [a, b], doc } = people(2, 'a b c')
   const send = (from, to, c) => { if (c) call(to, 'receive', { change: c.change || c, from: 0 }) }
@@ -236,6 +259,10 @@ test('a session: what the copy refuses is said, and others’ work still arrives
   const { 'climate#body': gone, ...rest } = desks[1].d; desks[1].d = rest; all[1].project(); assert.equal(format(desks[1].d['climate#body']), format(gone), 'a package that could not be deleted is there again')
   full = false; type(M, 1, 'main#body', t => t + '\n'); M.sync(); assert.match(desks[0].d['main#body'], /Mine;/); assert.match(desks[1].d['main#body'], /Theirs;/); assert.deepEqual(desks.map(d => format(d.d['main#body'])).filter((x, i, l) => x !== l[0]), []); M.end()
 })
+test('a session: an undo that is refused is said', async () => {
+  const M = await meeting([79, 60]), { all, told } = M, call = all[1].call; all[1].call = function (n, a) { if (n === 'undo') throw new Error('the session is full'); return call.call(this, n, a) }
+  assert.equal(all[1].undo(), true); assert.deepEqual(told[1].at(-1), ['problem', 'This step cannot be undone: the session is full.']); M.sync(); M.same(); M.end()
+})
 test('a session: a guest who floods the host is removed', async () => {
   const M = await meeting([79, 60]), { all, told } = M; for (let i = 0; i < 1200 && all[0].guests.size; i++) { const c = all[1].call('undo', { redo: false })?.change || all[1].call('edit', { docs: [{ doc: all[1].stamps().get('climate#spec'), atoms: plain('a b c') }] }); all[1].send({ t: 'change', epoch: 0, change: c }); M.lines.forEach(l => l.step()) }
   assert.equal(all[0].guests.size, 0); assert.ok(told[0].some(([w, d]) => w === 'problem' && /Guest 1.*removed/.test(d))); M.end()
@@ -285,4 +312,6 @@ test('connection data: only what is needed, and only what is harmless', () => {
   const e = m.call('essence', { description: sdp }); assert.deepEqual(e, ['ab+/', 'p'.repeat(24), print, [['5f4d3c2b-0000-4000-8000-123456789abc.local', 50001, '2113937151', 'host']]]); assert.deepEqual(m.call('essence', { description: m.call('description', { essence: e, offer: false }) }), e)
   for (const [i, v] of [[0, 'a\r\na=x'], [0, 'a'], [1, 'short'], [2, print.slice(1)], [2, print.toLowerCase()], [3, []], [3, [['x\r\na=y', 1, '1', 'host']]], [3, [['10.0.0.1', 70000, '1', 'host']]], [3, [['10.0.0.1', 7, '1', 'relay']]], [3, Array(17).fill(e[3][0])]]) assert.throws(() => m.call('description', { essence: e.with(i, v), offer: true }), JSON.stringify(v).slice(0, 60))
   assert.equal(m.call('shown', { name: '  Ada\n\u202e L.  \u200b 😀 ' }), 'Ada L. 😀'); assert.equal([...m.call('shown', { name: 'ü'.repeat(99) })].length, 40); assert.throws(() => m.call('shown', { name: ' \u200b' }), /type a name/)
+  assert.equal(m.call('shown', { name: 'a'.repeat(39) + ' bc' }), 'a'.repeat(39)); assert.equal(m.call('shown', { name: 'a'.repeat(38) + ' bc' }), 'a'.repeat(38) + ' b')
+  for (const c of '\u061c\u3000\u1680\u180e\u205f\u2800\u3164') { assert.equal(m.call('shown', { name: `Ä${c}中` }), 'Ä 中', c.codePointAt(0).toString(16)); assert.throws(() => m.call('shown', { name: c }), /type a name/) }
 })

@@ -157,22 +157,25 @@ package body Connections is
               (case Character'Pos (Name (I)) is when 16#C0# .. 16#DF# => 2, when 16#E0# .. 16#EF# => 3,
                when 16#F0# .. 16#F7# => 4, when others => 1);
             Part : constant String := Name (I .. Integer'Min (Name'Last, I + Size - 1));
-            Two  : constant String := (if Size = 3 and then Part'Length = 3 then Part (Part'First .. Part'First + 1)
-                                       else "");
-            Low  : constant Natural := (if Two /= "" then Character'Pos (Part (Part'Last)) else 0);
-            --  U+2000 .. U+200F, U+2028 .. U+202F, U+2060 .. U+206F, U+FEFF
-            Hidden : constant Boolean := Part'Length /= Size
-              or else (Two = Character'Val (16#E2#) & Character'Val (16#80#)
-                       and then Low in 16#80# .. 16#8F# | 16#A8# .. 16#AF#)
-              or else (Two = Character'Val (16#E2#) & Character'Val (16#81#) and then Low in 16#A0# .. 16#AF#)
-              or else (Two = Character'Val (16#EF#) & Character'Val (16#BB#) and then Low = 16#BF#)
-              or else (Size = 2 and then Part (Part'First) = Character'Val (16#C2#)
-                       and then Character'Pos (Part (Part'Last)) in 16#80# .. 16#A0# | 16#AD#)
-              or else (Size = 1 and then (Part (Part'First) <= ' ' or else Part (Part'First) >= ASCII.DEL));
+            function Bits (I : Positive) return Natural is (Character'Pos (Part (Part'First + I)) mod 64);
+            Code : constant Natural :=              --  meaningful only if the character is complete
+              (if Part'Length /= Size then 0
+               else (case Size is
+                        when 2 => Character'Pos (Part (Part'First)) mod 32 * 64 + Bits (1),
+                        when 3 => (Character'Pos (Part (Part'First)) mod 16 * 64 + Bits (1)) * 64 + Bits (2),
+                        when 4 => 16#1_0000#,       --  none of these is looked at
+                        when others => Character'Pos (Part (Part'First))));
+            --  Control characters, blanks of all kinds, fillers without a shape, and what changes the direction
+            Hidden : constant Boolean :=
+              (Size = 1 and then Code >= 16#7F#)
+              or else Code in 0 .. 16#20# | 16#7F# .. 16#A0# | 16#AD# | 16#61C# | 16#115F# .. 16#1160# | 16#1680#
+                | 16#180E# | 16#2000# .. 16#200F# | 16#2028# .. 16#202F# | 16#205F# .. 16#206F# | 16#2800# | 16#3000#
+                | 16#3164# | 16#FEFF# | 16#FFA0#;
          begin
             if Hidden then
                Blank := Count > 0;
             else
+               exit when Blank and then Count = 39;      --  no room for both
                if Blank then
                   Append (Result, ' ');
                   Count := Count + 1;
