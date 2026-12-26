@@ -23,6 +23,8 @@ package Scripts is
    function Template (P : Project; H : Hosters) return String;
    --  Did a person write or change this file? Line ends do not count, because Git may change them.
    function Is_Edited (File : String) return Boolean;
+   --  A repository has one such file, perhaps for a project in another folder of it. Then Folder is that folder, "" for the top.
+   procedure Find_Other (File : String; P : Project; Found : out Boolean; Folder : out Text);
 
 private
 

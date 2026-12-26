@@ -298,4 +298,32 @@ package body Scripts is
         or else File (Sum + Mark_2'Length .. Sum + Mark_2'Length + 15) /= Checksum (File (At_2 + 1 .. File'Last));
    end Is_Edited;
 
+   procedure Find_Other (File : String; P : Project; Found : out Boolean; Folder : out Text) is
+      Script : constant String := "ada-machine.sh";
+      Call   : constant String := ": sh ";                  --  see Run
+      From   : Natural := Fixed.Index (File, Call);
+   begin
+      Found := False;
+      while From > 0 loop
+         declare
+            First : constant Positive := From + Call'Length;
+            Stop  : constant Natural := Fixed.Index (File (First .. File'Last), "" & ASCII.LF);
+            Line  : constant String := File (First .. (if Stop = 0 then File'Last else Stop - 1));
+            Last  : constant Natural := Fixed.Index (Line, Script);
+            Start : constant Positive := (if Line'Length > 0 and then Line (Line'First) = ''' then First + 1 else First);
+         begin
+            if Last >= Start and then (Last = Start or else File (Last - 1) = '/') then
+               if File (Start .. Last + Script'Length - 1) = Under (P, Script) then
+                  Found := False;
+                  return;
+               elsif not Found then
+                  Found := True;
+                  Folder := To_Unbounded_String (File (Start .. Integer'Max (Start - 1, Last - 2)));
+               end if;
+            end if;
+            From := (if First > File'Last then 0 else Fixed.Index (File (First .. File'Last), Call));
+         end;
+      end loop;
+   end Find_Other;
+
 end Scripts;

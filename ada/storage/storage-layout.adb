@@ -153,6 +153,7 @@ package body Storage.Layout is
       Toml       : constant String :=
         (if Files.Contains (Join (Root, Manifest)) then Files (Join (Root, Manifest)) else "");
       Name       : constant String := Manifests.Crate_Name (Toml);
+      Title      : constant String := Manifests.Title (Toml);
       Targets    : String_Vectors.Vector;
       Known      : Boolean := False;
       Hals       : String_Vectors.Vector;                   --  the targets whose HAL the crate uses
@@ -266,7 +267,7 @@ package body Storage.Layout is
       end loop;
 
       return R : constant JSON.Value := JSON.New_Object do
-         R.Set ("name", (if Name = "" then Identifier (Args.Str ("name")) else Identifier (Name)));
+         R.Set ("name", (if Name = "" then Identifier (Args.Str ("name")) elsif Title /= "" then Title else Identifier (Name)));
          R.Set ("docs", To_JSON (Docs));
          R.Set ("paths", To_JSON (Places));
          R.Set ("sources", Sources);
@@ -366,11 +367,18 @@ package body Storage.Layout is
       function Place (Name : String) return String is
         (if Starts (Name, "/") then Name (Name'First + 1 .. Name'Last) else Join (Root, Name));
 
+      --  Is the file at Path as it was derived from the settings before? Line ends do not count, because Git for Windows changes them.
+      --  Earlier versions did not write the project's name into the manifest.
+      function As_Derived (Path, Name : String) return Boolean is
+        (Text_Of (Was, Name) /= ""
+         and then (Unix (Stored (Path)) = Unix (Text_Of (Was, Name))
+                   or else (Name = Manifest and then Unix (Stored (Path)) = Manifests.Without_Title (Text_Of (Was, Name)))));
+
       --  A crate that was not made here gets none of the derived files with its first change, only once a CI file is added.
       function Made_Here return Boolean is
       begin
          if Args.Get ("base").Is_Null or else Base.Is_Empty or else Stored.Contains (Place (Script))
-           or else (Stored.Contains (Place (Manifest)) and then Stored (Place (Manifest)) = Text_Of (Was, Manifest))
+           or else (Stored.Contains (Place (Manifest)) and then As_Derived (Place (Manifest), Manifest))
          then
             return True;
          end if;
@@ -432,10 +440,10 @@ package body Storage.Layout is
                elsif Complete or else Name = Manifest or else Starts (Name, "/") then
                   Create (Path, Text, "");
                end if;
-            elsif Stored (Path) = Text then
+            elsif Unix (Stored (Path)) = Unix (Text) then
                null;
-            elsif Always (Derived, Name) or else (Text_Of (Was, Name) /= "" and then Stored (Path) = Text_Of (Was, Name)) then
-               Write (Path, "update", Text, "");
+            elsif Always (Derived, Name) or else As_Derived (Path, Name) then
+               Write (Path, "update", (if Name = Script then Text else With_Line_Ends (Text, Stored (Path))), "");      --  sh needs LF
             elsif Name = Manifest and then Settings_Differ then
                --  Somebody else wrote this manifest, or added to it: only what the IDE is responsible for changes.
                declare
@@ -456,7 +464,8 @@ package body Storage.Layout is
                   end loop;
                   Write (Path, "update",
                          Manifests.Changed (Stored (Path), To_Vector (Args.Get ("settings").Get ("targets")),
-                                            Args.Get ("settings").Str ("runtime"), Add, Remove), "");
+                                            Args.Get ("settings").Str ("runtime"), Add, Remove,
+                                            Like => (if Complete then Text else "")), "");
                end;
             end if;                                         --  changed by hand: it stays
          end;
@@ -466,7 +475,7 @@ package body Storage.Layout is
             Path : constant String := Place (Was.Name (I));
          begin
             if (Derived.Is_Null or else not Derived.Has (Was.Name (I))) and then Stored.Contains (Path)
-              and then Stored (Path) = Text_Of (Was, Was.Name (I))
+              and then As_Derived (Path, Was.Name (I))
             then
                Write (Path, "delete", "", "");
             end if;

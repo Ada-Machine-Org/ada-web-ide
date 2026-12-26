@@ -11,7 +11,7 @@ import { Storage, merge, projects, setDerived, address, branchProblem } from '..
 import { HOSTS, setToken } from '../src/storage/hosts.js'
 import { Folder } from '../src/storage/folder.js'
 import { importProject } from '../src/platform/project.js'
-import { derivedFiles, ciFile } from '../src/platform/delivery.js'
+import { derive, derivedFiles, ciFile, crateOf } from '../src/platform/delivery.js'
 
 const ada = await load('storage'), manifest = async p => (await derivedFiles(p))['alire.toml'], derived = f => /(^|\/)alire\.toml$|\.gpr$|\.adc$|ada-machine\.sh$|\.gitignore$/.test(f)
 const three = (base, ours, theirs, choices) => { const r = ada.call('merge', { docs: [{ id: 'a#body', base, ours, theirs }], settings: { base: null, ours: { targets: ['pico'], runtime: 'light', crates: [] }, theirs: { targets: ['pico'], runtime: 'light', crates: [] } }, choices }); return { text: r.docs['a#body'], conflicts: r.conflicts, theirs: r.theirs } }
@@ -86,7 +86,35 @@ test('a manifest written by the IDE follows the settings, one edited by hand kee
   const own = '# My crate\r\nname = "climate_station"\r\nversion = "1.2.0"   # keep\r\n\r\n[[depends-on]]\r\nmachine = "*"\r\nbme280 = "~0.1"\r\n\r\n[[pins]]\r\nmachine = { path = "../machine" }\r\n'
   f.put('alire.toml', own); f.at.get('boards').at.delete('esp32c3'); const b = await opened(new Folder(f)); assert.deepEqual(b.o.settings, { targets: ['pico', 'uno'], runtime: 'light', crates: ['bme280'], ci: {} }, 'as far as the files tell'); assert.deepEqual((await b.s.commit(b.p, b.o.base, b.o.settings)).files.map(x => x.path), ['boards/uno/alire.toml', 'boards/uno/climate_station_uno.gpr'], 'what is missing is added')
   b.p.targets = ['pico']; b.p.profile = 'light-tasking'; b.p.crates = ['cobs']; await b.s.commit(b.p, b.o.base, b.o.settings)
-  assert.equal(f.all()['alire.toml'], own.replace('bme280 = "~0.1"\r\n', 'machine_tasking = "*"\r\ncobs = "*"\r\n') + '\r\n# Read by the IDE only\r\n# targets = ["pico"]\r\n# runtime = "light-tasking"\r\n'); assert.deepEqual((await b.s.open()).settings, { targets: ['pico'], runtime: 'light-tasking', crates: ['cobs'], ci: {} })
+  assert.equal(f.all()['alire.toml'], own.replace('bme280 = "~0.1"\r\n', 'machine_tasking = "~0.1.0-dev"\r\ncobs = "=1.1.0"\r\n') + 'machine_tasking = { path = "ada-machine/ada-machine-spikes/machine_tasking" }\r\n\r\n# Read by the IDE only\r\n# targets = ["pico"]\r\n# runtime = "light-tasking"\r\n'); assert.deepEqual((await b.s.open()).settings, { targets: ['pico'], runtime: 'light-tasking', crates: ['cobs'], ci: {} })
+})
+test('a project keeps its name, and its derived files follow it', async () => {
+  const long = 'A_Name_That_Is_Really_Very_Long_For_A_Project_Of_This_Kind'
+  for (const name of ['WeatherStation', 'My_Station', 'My_LED', 'Go', 'Machine', long]) for (const old of [false, true]) {
+    const p = { ...project('climate_station', ['pico']), name, crates: [] }, f = new FakeFolder(await stored(p)), toml = f.all()['alire.toml']; assert.equal(/# project = /.test(toml), name !== 'My_Station', name); if (old) f.put('alire.toml', toml.replace(/# project = .*\n/, ''))      // as earlier versions wrote it
+    const a = await opened(new Folder(f)); assert.equal(a.p.name, name); assert.equal(await crateOf(a.p), await crateOf(p)); a.p.crates = ['bme280']; await a.s.commit(a.p, a.o.base, a.o.settings); const { ci, ...want } = await derivedFiles(a.p); for (const [k, t] of Object.entries(want)) assert.equal(f.all()[k], t, `${name}: ${k}`)
+  }
+  // A name in the comment that does not fit the crate, for example after the crate was renamed, does not count.
+  const f = new FakeFolder({ 'alire.toml': 'name = "lamp"\n# project = "WeatherStation"\n', 'src/main.adb': 'procedure Main is\nbegin\n   null;\nend Main;\n' }); assert.equal((await opened(new Folder(f))).p.name, 'Lamp'); assert.equal(await crateOf({ ...project('blink'), name: 'Go' }), await crateOf({ ...project('blink'), name: 'Go_App' }))
+})
+test('an edited manifest gets crates of Ada Machine with version and pin, and loses both', async () => {
+  const f = new FakeFolder(await stored({ ...project('climate_station'), crates: [] })); f.put('alire.toml', f.all()['alire.toml'].replace('[configuration]', 'authors = ["Me"]\n\n[configuration]')); const was = f.all()['alire.toml'], a = await opened(new Folder(f)); a.p.crates = ['bme280']; await a.s.commit(a.p, a.o.base, a.o.settings)
+  const now = f.all()['alire.toml']; assert.match(now, /\[\[depends-on\]\][^[]*\nbme280 = "~0\.1\.0-dev"\n/); assert.match(now, /\[\[pins\]\]\n[^[]*\nbme280 = \{ path = "ada-machine\/ada-machine-spikes\/bme280" \}\n/); assert.match(now, /authors = \["Me"\]/)
+  const b = await opened(new Folder(f)); b.p.crates = []; await b.s.commit(b.p, b.o.base, b.o.settings); assert.equal(f.all()['alire.toml'], was.replace('"pico", "uno"', '"pico","uno"'))
+})
+test('derived files follow in a checkout with the line ends of Windows', async () => {
+  const p = project('climate_station', ['pico']), ci = await ciFile(p, 'github'), f = new FakeFolder(await stored({ ...p, ci: { [ci.path]: ci.text } })); delete p.docs['board@uno#spec']; for (const [k, t] of Object.entries(f.all())) f.put(k, t.replace(/\n/g, '\r\n'))
+  const a = await opened(new Folder(f)); a.p.docs['events#spec'] = a.p.docs['events#spec'].replace('end Events;', '   Zz : Integer;\nend Events;'); assert.deepEqual((await a.s.commit(a.p, a.o.base, a.o.settings)).files.map(x => x.path), ['src/events.ads'], 'line ends alone are no difference')
+  const b = await opened(new Folder(f)); b.p.targets = ['pico', 'uno']; const r = await b.s.commit(b.p, b.o.base, b.o.settings), all = f.all(), want = await derivedFiles(b.p); assert.deepEqual(r.files.filter(x => x.action === 'update').map(x => x.path).sort(), [ci.path, 'ada-machine.sh', 'alire.toml'])
+  assert.equal(all['ada-machine.sh'], want['ada-machine.sh'], 'sh needs LF'); for (const k of [ci.path, 'alire.toml']) assert.equal(all[k], want[k].replace(/\n/g, '\r\n'), k); assert.equal(await b.s.moved(b.p.docs, { targets: b.p.targets, runtime: b.p.profile, crates: b.p.crates, ci: r.ci }), null)
+})
+test('a CI file for a project in another folder stays, unless it is replaced on purpose', async () => {
+  const GH = '.github/workflows/ada-machine.yml', A = { ...project('blink', ['pico']), folder: 'a' }, B = project('climate_station', ['pico']), a = await ciFile(A, 'github'), f = new FakeFolder(); await new Storage(new Folder(f), 'a').commit({ ...A, ci: { [GH]: a.text } }, null, null); await new Storage(new Folder(f), 'b').commit(B, null, null)
+  const s = new Storage(new Folder(f), 'b'), o = await s.open(), p = { ...o.project, crates: [] }; assert.deepEqual((await derive(p)).other, { [GH]: 'a' }); assert.deepEqual((await derive(p)).edited, []); assert.deepEqual((await derive({ ...A, ci: { [GH]: a.text } })).other, {}); await s.commit(p, o.base, o.settings); assert.equal(f.all()[GH], a.text)
+  const b = await ciFile(p, 'github'), o2 = await s.open(), r = await s.commit({ ...p, ci: { [GH]: b.text } }, o2.base, o2.settings); assert.deepEqual(r.files.map(x => `${x.action} ${x.path}`), [`update ${GH}`]); assert.match(f.all()[GH], /sh b\/ada-machine\.sh pico/); f.put(GH, a.text)
+  const o3 = await s.open(); assert.deepEqual((await s.commit({ ...p, ci: {} }, o3.base, o3.settings)).files.map(x => `${x.action} ${x.path}`), [`delete ${GH}`])
+  const both = a.text.replace('      - run: sh a/ada-machine.sh prove', '      - run: sh a/ada-machine.sh prove\n      - run: sh b/ada-machine.sh prove'); assert.notEqual(both, a.text); assert.deepEqual((await derive({ ...p, ci: { [GH]: both } })).other, {}, 'somebody made it build both')
+  for (const [folder, from] of [['', ''], ['my project', 'my project']]) assert.deepEqual((await derive({ ...p, ci: { [GH]: (await ciFile({ ...A, folder }, 'github')).text } })).other, { [GH]: from })
 })
 test('further derived files are stored, unless somebody edited them', async () => {
   try {

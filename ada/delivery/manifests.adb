@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+with Ada.Characters.Handling;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Fixes; use Fixes;
 
@@ -20,6 +21,10 @@ package body Manifests is
    begin
       Line (T, Crate & " = { path = """ & Up & Folder & Crate & """ }");
    end Pin;
+
+   --  The name that is read back if only that of the crate is known: my_station -> My_Station
+   function Unit_Case (S : String) return String is
+     [for I in S'Range => (if I = S'First or else S (I - 1) = '_' then Ada.Characters.Handling.To_Upper (S (I)) else S (I))];
 
    function Description (S : String) return String is (if S'Length > 72 then S (S'First .. S'First + 71) else S);
 
@@ -105,6 +110,9 @@ package body Manifests is
          end loop;
          Line (T, "# targets = [" & To_String (Ids) & "]");
          Line (T, "# runtime = """ & Profile (P) & """");
+         if Title (P) /= Unit_Case (Crate (P)) then
+            Line (T, "# project = """ & Title (P) & """");
+         end if;
       end;
       return To_String (T);
    end Shared_Manifest;

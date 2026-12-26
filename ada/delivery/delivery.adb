@@ -1,5 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Handling; use Ada.Characters.Handling;
+with Ada.Strings.Unbounded;   use Ada.Strings.Unbounded;
 with Archives;
 with Bridge;                  use Bridge;
 with JSON;
@@ -12,7 +13,10 @@ package body Delivery is
    function Derive (P : Project) return JSON.Value is
       Files  : constant JSON.Value := JSON.New_Object;
       Edited : constant JSON.Value := JSON.New_Array;
+      Other  : constant JSON.Value := JSON.New_Object;
       CI     : constant JSON.Value := P.Get ("ci");
+      Found  : Boolean;
+      Folder : Text;
    begin
       Files.Set ("alire.toml", Shared_Manifest (P));
       Files.Set (Crate (P) & ".gpr", Shared_Project (P));
@@ -33,9 +37,15 @@ package body Delivery is
       end loop;
       for H in Hosters loop
          if CI.Has (Path (H)) then
+            Find_Other (CI.Str (Path (H)), P, Found, Folder);
+            if Found then
+               Other.Set (Path (H), To_String (Folder));
+            end if;
             if Is_Edited (CI.Str (Path (H))) then
                Files.Set (Path (H), CI.Str (Path (H)));
                Edited.Append (JSON."+" (Path (H)));
+            elsif Found then
+               Files.Set (Path (H), CI.Str (Path (H)));
             else
                Files.Set (Path (H), Template (P, H));
             end if;
@@ -44,6 +54,8 @@ package body Delivery is
       return R : constant JSON.Value := JSON.New_Object do
          R.Set ("files", Files);
          R.Set ("edited", Edited);
+         R.Set ("other", Other);
+         R.Set ("crate", Crate (P));
       end return;
    end Derive;
 

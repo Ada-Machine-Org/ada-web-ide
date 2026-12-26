@@ -8,6 +8,7 @@ import { label } from '../ada/refactor.js'
 import { docInfo } from '../platform/project.js'
 import { clampProfile, target } from '../platform/targets.js'
 import { Storage, StoreProblem, projects, address, branchProblem, merge } from '../storage/storage.js'
+import { crateOf } from '../platform/delivery.js'
 import { HOSTS, setToken, hasToken } from '../storage/hosts.js'
 import * as folder from '../storage/folder.js'
 
@@ -153,7 +154,7 @@ async function send(app, how = {}, job = null) {
     const r = await s.commit(mine, app.base, app.baseSettings, { ...how, begin: () => job?.begin(`Committing to ${where({ ...app.storage, branch: how.branch })}`) }); if (app.project !== p) return r.moved ? undefined : toast(`${p.name}: ${what || 'changes'} ${to}`)
     if (r.moved) job?.stop(); else {
       if (how.branch && how.branch !== app.storage.branch) { app.storage = { ...app.storage, branch: how.branch }; s.place.branch = how.branch; adopt(app, app.storage, s) }
-      p.ci = r.ci; app.stored(mine.docs, { ...app.settingsOf(mine), ci: { ...r.ci } }); return toast(r.files.length || what ? `${cap(what || 'changes')} ${to}` : 'The other version is the same as yours.')
+      p.ci = r.ci; app.stored(mine.docs, { ...app.settingsOf(mine), ci: { ...r.ci } }); return toast(r.files.length ? `${cap(what || 'changes')} ${to}` : what ? `Nothing was written: no file in ${where(app.storage)} had to change.` : 'The other version is the same as yours.')
     }
     if (!await take(app, r.moved, () => tell(once)(() => send(app, how)))) return
     if (!app.changeText()) return toast(`Everything you changed is in ${where(app.storage)} already.`)
@@ -202,7 +203,7 @@ async function reconnect(app) {
   const place = new folder.Folder(handle); if (!await place.allowed(true)) return toast('Without permission the folder cannot be used. The draft stays in this browser.', 'error')
   const store = new Storage(place, s.root, app.project.name), now = await store.open(); if (app.project !== p) return
   const n = Object.keys(now.base).length
-  if (!n || (again && now.project.name !== app.project.name)) throw new StoreProblem('missing', `The folder ${handle.name} holds ${n ? `the project ${now.project.name}, not` : 'no packages of'} ${app.project.name}. The draft stays in this browser.`)
+  if (!n || (again && await crateOf(now.project) !== await crateOf(app.project))) throw new StoreProblem('missing', `The folder ${handle.name} holds ${n ? `the project ${now.project.name}, not` : 'no packages of'} ${app.project.name}. The draft stays in this browser.`)
   if (again) { app.storage = { ...s, folder: handle.name, key: crypto.randomUUID() }; await folder.keep(app.storage.key, handle).catch(() => {}); app.save() }
   adopt(app, app.storage, store); app.emit('project'); toast(`${cap(where(app.storage))} is connected.`); const theirs = await store.moved(app.base, app.baseSettings, now); if (theirs && app.project === p) await take(app, theirs, () => {})
 }
