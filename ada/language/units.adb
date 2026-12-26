@@ -47,6 +47,9 @@ package body Units is
       for I in reverse 0 .. U.D.Uses.Count - 1 loop
          U.D.Uses.Data (I).Next := Scopes.Data (U.D.Uses.Data (I).Of_What).First_Use;
          Scopes.Data (U.D.Uses.Data (I).Of_What).First_Use := I;
+         for K in U.D.Uses.Data (I).Tokens.First .. U.D.Uses.Data (I).Tokens.Last - 1 loop
+            U.Flag.Data (K).Use_At := U.D.Uses.Data (I).Tokens.First;
+         end loop;
       end loop;
       if U.D.Main /= None then
          U.Name := Name_Of (Unicode_Text.Lower (Full_Name (U)));

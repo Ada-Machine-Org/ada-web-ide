@@ -31,6 +31,17 @@ test('rename refuses capture, reserved words, crates and other main names', () =
   assert.match(R.rename(p, library, 'main#body', at(p, 'main#body', 'procedure Main', 11), 'Start').error, /Main or Climate_Station/)
   assert.ok(R.rename(p, library, 'main#body', at(p, 'main#body', 'procedure Main', 11), 'Climate_Station').next.docs['climate_station#body'])
 })
+test('rename reaches labels, parameters of accept statements, handlers and units in use clauses', () => {
+  const to = (src, needle, offset, name, docs = {}) => clean(R.rename({ name: 'Main', docs: { 'main#body': src, ...docs }, targets: ['pico'], profile: 'embedded', crates: [] }, library, 'main#body', src.indexOf(needle) + offset, name)).docs
+  const label = 'procedure Main is begin goto L; <<L>> null; end Main;'
+  for (const [needle, offset] of [['goto L', 5], ['<<L', 2]]) assert.match(to(label, needle, offset, 'Done')['main#body'], /goto Done;\s+<<Done>>/)
+  const task = 'procedure Main is X : Integer := 0; task T is entry S (A : Integer); entry F (1 .. 3) (B : Integer); end T; task body T is begin accept S (A : Integer) do X := A; end S; accept F (2) (B : Integer) do X := B; end F; end T; begin T.S (A => X); T.F (2) (B => 3); end Main;'
+  for (const [needle, offset] of [[':= A', 3], ['entry S (A', 9], ['T.S (A', 5]]) assert.equal(to(task, needle, offset, 'Value')['main#body'].match(/\bValue\b/g).length, 4)
+  assert.equal(to(task, ':= B', 3, 'Value')['main#body'].match(/\bValue\b/g).length, 4)
+  const handler = 'procedure Main is begin null; exception when E : others => declare Limit : Integer := 3; begin if 1 < Limit then raise; end if; exception when F : others => Limit := 4; end; end Main;'
+  assert.equal(to(handler, 'Limit := 4', 0, 'Top')['main#body'].match(/\bTop\b/g).length, 3)
+  const n = to('with P; procedure Main is use P; use Q; begin X := 1; end Main;', 'X :=', 0, 'Y', { 'p#spec': 'package P is package Q is X : Integer; end Q; end P;' }); assert.match(n['p#spec'], /Y : Integer/); assert.match(n['main#body'], /Y := 1/)
+})
 test('extract procedure derives parameters and modes', () => {
   const p = project('climate_station'), d = 'climate#body', s = p.docs[d]
   const from = s.indexOf('if Primed then'), to = s.indexOf('Next := Next + 1;') + 17

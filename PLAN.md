@@ -116,7 +116,7 @@ Compiler and analysis then run in workers, so that the source view never waits.
 
 - **Editing and layout** run on every keystroke, so they use the own parser in any case.
 - **The experiment** succeeded: after an edit, all references of a name take at most 22 ms and all names of the edited unit at most 54 ms. In the crates Libadalang and the symbol model differ in 78 names, and Libadalang is right each time. Proposal: it takes over navigation and refactoring in its own worker, and the symbol model answers until it is loaded.
-- **State:** parser, formatter and symbol model are ported, the refactorings are not. The JavaScript version is kept in `test/reference/` and compared with the Ada version by `test/language.test.mjs`: no difference on 2,853 Ada files and several hundred thousand changed or random texts. Text nested deeper than 200 levels is an error.
+- **State:** parser, formatter and symbol model are ported, the refactorings are not. The JavaScript version is kept in `test/reference/` and compared with the Ada version by `test/language.test.mjs`: when it was ported, there was no difference on 2,853 Ada files and several hundred thousand changed or random texts. Since then the Ada version knows more of Ada; `test/reference/differences.mjs` lists what may differ, and `test/reference/programs.mjs` holds correct programs in which nothing may be called an error. Text nested deeper than 200 levels is an error.
 - **Speed**, measured in Node: laying out a file of 3,064 lines takes about 4 ms (JavaScript: 30 ms), analysing the project after a typed letter about 27 ms with that file and 2 ms for the largest sample project (JavaScript: about 50 ms and 2 ms).
 - **Errors:** GNAT in the browser has the last word either way.
 

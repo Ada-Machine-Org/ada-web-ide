@@ -90,6 +90,14 @@ package body World_Calls is
       return N;
    end New_World;
 
+   function World_Of (N : Integer) return World_Access is
+   begin
+      if N not in 1 .. All_Worlds.Count - 1 or else All_Worlds.Data (N) = null then
+         raise Constraint_Error with "no world" & N'Image;
+      end if;
+      return All_Worlds.Data (N);
+   end World_Of;
+
    procedure Drop (Texts, Numbers : JSON.Value) is
    begin
       for I in 1 .. Numbers.Length loop
@@ -221,7 +229,7 @@ package body World_Calls is
          Drop (Args.Item (1), Args.Item (2));
          return Null_Value;
       end if;
-      return Ask (All_Worlds.Data (Args.Item (1).Int).all, Name, Args);
+      return Ask (World_Of (Args.Item (1).Int).all, Name, Args);
    end Handle;
 
 end World_Calls;

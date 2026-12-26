@@ -47,6 +47,7 @@ package body Language is
 
    function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
    begin
+      Output.Integer_Lists.Clear (Output.Numbers);  --  an exception may have left some
       if Name = "keywords" then
          return List : constant JSON.Value := JSON.New_Array do
             for W in Tokens.Keywords loop

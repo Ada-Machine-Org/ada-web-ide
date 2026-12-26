@@ -21,6 +21,7 @@ package Units is
       Declared : Integer := None;  --  the symbol this token declares
       Is_Busy  : Boolean := False;  --  a use clause that is being looked at just now
       Is_Deep  : Boolean := False;  --  a subtype mark that is being looked for just now
+      Use_At   : Integer := None;  --  where the use clause begins that this token is in
    end record;
    package Flag_Lists is new Growing (Flags);
 

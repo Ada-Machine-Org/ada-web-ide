@@ -164,6 +164,7 @@ package body Model is
 
       procedure Declare_Items (First : Natural; Into : Integer; O : Options := (others => <>));
       procedure Declare_Statements (First : Natural; Into : Integer);
+      procedure Declare_Statement_Parts (Id : Positive; Into : Integer);
 
       --  The components of a record, those of its variants included
       procedure Declare_Components (I : Positive; S, Into : Integer) is
@@ -222,7 +223,9 @@ package body Model is
          Inner   : Integer;
          Ignored : Natural;
       begin
-         if V (F.A) = K_Type then
+         if V (F.A) = K_Use then
+            Place_Lists.Append (U.Uses, (Into, (F.A, F.B), others => <>));
+         elsif V (F.A) = K_Type then
             K := Find (F.A, F.B, K_Is);
             S :=
               New_Symbol
@@ -330,7 +333,7 @@ package body Model is
                U.Symbols.Data (S).Has_Members := True;
                Declare_Items (List_Of (Id, Declarations), Mine);
                Declare_Items (List_Of (Id, Private_Part), Mine, (Is_Private => True, others => <>));
-               Declare_Statements (List_Of (Id, Statements), Mine);
+               Declare_Statement_Parts (Id, Mine);
                Add_End (Id, S);
                U.Symbols.Data (S).Has_Full := True;
                return S;
@@ -352,16 +355,24 @@ package body Model is
                     Tok,
                     Into);
                return S;
-            when Stub =>
-               return
-                 New_Symbol (Common (if V (I.What) = K_Package then Package_Symbol else Subprogram_Symbol), Tok, Into);
-            when Subprogram | Subprogram_Body | Entry_Spec | Entry_Body =>
+            when Subprogram | Subprogram_Body | Entry_Spec | Entry_Body | Stub =>
+               if I.Kind = Stub and then V (I.What) not in K_Procedure | K_Function then
+                  return
+                    New_Symbol
+                      ((Common
+                          (case V (I.What) is
+                             when K_Package => Package_Symbol,
+                             when K_Task => Task_Symbol,
+                             when others => Protected_Symbol) with delta Side => In_Body),
+                       Tok,
+                       Into);
+               end if;
                N := (if Is_Set (I.Name) then Tok else I.A + 1);
                S :=
                  New_Symbol
                    ((Common (Subprogram_Symbol) with delta Is_Function => I.What >= 0 and then V (I.What) = K_Function,
                      Is_Entry => I.Kind in Entry_Spec | Entry_Body,
-                     Side => (if I.Kind in Subprogram_Body | Entry_Body then In_Body else In_Spec),
+                     Side => (if I.Kind in Subprogram_Body | Entry_Body | Stub then In_Body else In_Spec),
                      Is_Complete => I.Is_Complete,
                      Has_Profile => True,
                      Has_Full => True),
@@ -370,7 +381,14 @@ package body Model is
                Mine := Nested (S);
                K := N + 1;
                if I.Kind = Entry_Body and then V (K) = Open_Paren and then V (K + 1) = K_For then
+                  if Kind (K + 2) = Identifier then
+                     E :=
+                       New_Symbol
+                         ((Kind => Object, Is_Constant => True, Is_Loop => True, others => <>), K + 2, Mine);
+                  end if;
                   K := Close (K) + 1;
+               elsif I.Kind = Entry_Spec and then V (K) = Open_Paren and then V (Close (K) + 1) = Open_Paren then
+                  K := Close (K) + 1;  --  behind the index of a family
                end if;
                if V (K) = Open_Paren then
                   Read_Parameters (S, K, Mine);
@@ -390,7 +408,7 @@ package body Model is
                U.Symbols.Data (S).Is_Abstract :=
                  I.Kind not in Subprogram_Body | Entry_Body and then Find (K, I.B, K_Abstract) >= 0;
                Declare_Items (List_Of (Id, Declarations), Mine);
-               Declare_Statements (List_Of (Id, Statements), Mine);
+               Declare_Statement_Parts (Id, Mine);
                Add_End (Id, S);
                return S;
             when Task_Unit | Protected_Unit | Task_Body | Protected_Body =>
@@ -408,7 +426,7 @@ package body Model is
                end if;
                Declare_Items (List_Of (Id, Declarations), Mine);
                Declare_Items (List_Of (Id, Private_Part), Mine, (Is_Private => True, others => <>));
-               Declare_Statements (List_Of (Id, Statements), Mine);
+               Declare_Statement_Parts (Id, Mine);
                Add_End (Id, S);
                return S;
             when Type_Decl | Subtype_Decl =>
@@ -450,6 +468,10 @@ package body Model is
                U.Symbols.Data (S).Has_Members := True;
                return S;
             when Plain =>
+               --  X renames Y;
+               if not Given.Is_Library and then Kind (I.A) = Identifier and then V (I.A + 1) = K_Renames then
+                  return New_Symbol ((Common (Object) with delta Has_Mode => True), I.A, Outside);
+               end if;
                N := U.Symbols.Count;
                K := Declare_Objects (I.A, I.B - 1, Outside, Common (Object));
                return (if K = 0 then None else N);
@@ -474,7 +496,6 @@ package body Model is
       procedure Declare_Statements (First : Natural; Into : Integer) is
          Id      : Natural := First;
          Inner   : Integer;
-         P       : Natural;
          Ignored : Integer;
          Unused  : Natural;
          K       : Integer;
@@ -488,6 +509,19 @@ package body Model is
                end if;
                Inner := Into;
                case I.Kind is
+                  when Label =>
+                     if Kind (I.A + 1) = Identifier then
+                        Ignored := New_Symbol ((Kind => Label_Symbol, Item => Id, others => <>), I.A + 1, Into);
+                     end if;
+                  when Accept_Stmt =>
+                     Inner := New_Scope (None, Into, I.A, I.B);
+                     K := I.A + 2;
+                     if V (K) = Open_Paren and then V (Close (K) + 1) = Open_Paren then
+                        K := Close (K) + 1;  --  behind the index of a family
+                     end if;
+                     if V (K) = Open_Paren then
+                        Declare_Parameters (K, Inner, A_Parameter);
+                     end if;
                   when Block_Stmt =>
                      Inner := New_Scope (None, Into, I.A, I.B);
                      Declare_Items (List_Of (Id, Declarations), Inner);
@@ -519,17 +553,42 @@ package body Model is
                   when others =>
                      null;
                end case;
-               P := I.Parts;
-               while P /= 0 loop
-                  if T.Parts.Data (P).Is_List and then T.Parts.Data (P).Role /= Declarations then
-                     Declare_Statements (T.Parts.Data (P).First, Inner);
-                  end if;
-                  P := T.Parts.Data (P).Next;
-               end loop;
+               Declare_Statement_Parts (Id, Inner);
                Id := I.Next;
             end;
          end loop;
       end Declare_Statements;
+
+      --  What the statements of an item declare, those of its exception handlers
+      --  included. `when E : others =>` declares E for its handler.
+      procedure Declare_Statement_Parts (Id : Positive; Into : Integer) is
+         P       : Natural := T.Items.Data (Id).Parts;
+         Inner   : Integer := Into;
+         K       : Integer;
+         Ignored : Integer;
+      begin
+         while P /= 0 loop
+            if T.Parts.Data (P).Is_List then
+               if T.Parts.Data (P).Role in No_Role | Statements then
+                  Declare_Statements (T.Parts.Data (P).First, Inner);
+               end if;
+               Inner := Into;
+            elsif T.Parts.Data (P).Is_Arm then
+               K := T.Parts.Data (P).Line.First;
+               if Kind (K + 1) = Identifier and then V (K + 2) = Colon then
+                  --  up to the line behind the statements of this arm
+                  Inner :=
+                    New_Scope (None, Into, K, T.Parts.Data (T.Parts.Data (T.Parts.Data (P).Next).Next).Line.First);
+                  Ignored :=
+                    New_Symbol
+                      ((Kind => Object, Is_Constant => True, Is_Loop => True, Is_Handler => True, others => <>),
+                       K + 1,
+                       Inner);
+               end if;
+            end if;
+            P := T.Parts.Data (P).Next;
+         end loop;
+      end Declare_Statement_Parts;
 
       function Scope_Around (From, To : Integer) return Integer is  --  the latest one that holds From .. To - 1
          R : Integer := 0;
@@ -605,46 +664,56 @@ package body Model is
          end loop;
       end Declare_Callbacks;
 
-      --  `when E : others =>` declares E for its handler.
+      --  `when E : others =>` where the text around it cannot be parsed yet
       procedure Declare_Handlers is
-         Outer, Mine : Integer;
-         Ignored     : Integer;
+         Outer   : Integer;
+         Ignored : Integer;
       begin
          for K in 1 .. Size - 1 loop
-            if V (K) = K_When and then Kind (K + 1) = Identifier and then V (K + 2) = Colon then
+            if V (K) = K_When
+                 and then Kind (K + 1) = Identifier
+                 and then V (K + 2) = Colon
+                 and then (for all I in 0 .. U.Symbols.Count - 1 => U.Symbols.Data (I).Tok /= K + 1)
+            then
                Outer := Scope_Around (K, K + 1);
-               Mine := New_Scope (None, Outer, K, U.Scopes.Data (Outer).B);
-               for I in 0 .. U.Scopes.Count - 1 loop
-                  if I /= Mine and then U.Scopes.Data (I).Parent = Outer and then U.Scopes.Data (I).A > K then
-                     U.Scopes.Data (I).Parent := Mine;
-                  end if;
-               end loop;
                Ignored :=
                  New_Symbol
                    ((Kind => Object, Is_Constant => True, Is_Loop => True, Is_Handler => True, others => <>),
                     K + 1,
-                    Mine);
+                    New_Scope (None, Outer, K, U.Scopes.Data (Outer).B));
             end if;
          end loop;
       end Declare_Handlers;
 
       --  Quantified expressions and iterated associations introduce a name inside their
-      --  parentheses.
-      procedure Declare_Iterators is
+      --  parentheses or brackets, declare expressions any number of them.
+      procedure Declare_In_Expressions is
          N, E, D : Integer;
          Ignored : Integer;
       begin
          for K in 1 .. Size - 1 loop
-            if V (K) = K_For and then V (K - 1) in Open_Paren | Comma then
+            if V (K) = K_Declare and then V (K - 1) = Open_Paren then
+               D := New_Scope (None, Scope_Around (K, Close (K - 1)), K, Close (K - 1));
+               N := K + 1;
+               loop
+                  E := Find (N, Close (K - 1), Semicolon);
+                  exit when E < 0;
+                  Ignored := Declare_Objects (N, E, D, (Kind => Object, Is_Loop => True, others => <>));
+                  N := E + 1;
+               end loop;
+            elsif V (K) = K_For
+                    and then V (K - 1) in Open_Paren | Open_Bracket | Comma
+                    and then V (K - 3) /= K_Entry  --  the index of an entry body is declared with that
+            then
                N := (if V (K + 1) in K_All | K_Some then K + 2 else K + 1);
                if Kind (N) = Identifier then
                   E := K;
                   D := 0;
                   while E < Size loop
                      case V (E) is
-                        when Open_Paren =>
+                        when Open_Paren | Open_Bracket =>
                            D := D + 1;
-                        when Close_Paren =>
+                        when Close_Paren | Close_Bracket =>
                            D := D - 1;
                            exit when D < 0;
                         when Semicolon =>
@@ -662,7 +731,7 @@ package body Model is
                end if;
             end if;
          end loop;
-      end Declare_Iterators;
+      end Declare_In_Expressions;
 
       --  The innermost scope of each token: outer ones first, each paints over those
       --  around it.
@@ -706,7 +775,7 @@ package body Model is
       Declare_Units;
       Declare_Callbacks;
       Declare_Handlers;
-      Declare_Iterators;
+      Declare_In_Expressions;
       Paint_Scopes;
    end Declare_All;
 

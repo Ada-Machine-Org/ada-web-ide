@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The Ada version of the parser, the formatter and the symbol model against the JavaScript one it replaced (test/reference/).
+// The Ada version of the parser, the formatter and the symbol model against the JavaScript one it replaced (test/reference/).  Where the two may differ: reference/differences.mjs.
 // CORPUS=folder:folder adds Ada files, ROUNDS=20 makes the random part 20 times as long, SEED=7 makes it another one.
 import test from 'node:test'
 import v8 from 'node:v8'
@@ -8,11 +8,12 @@ import assert from 'node:assert/strict'
 import * as OldSyntax from './reference/syntax.js'
 import * as OldFormat from './reference/format.js'
 import * as OldModel from './reference/model.js'
-import { flat } from './reference/flat.mjs'
+import { declarations } from './reference/differences.mjs'
 import * as Syntax from '../src/ada/syntax.js'
 import * as Format from '../src/ada/format.js'
 import * as Model from '../src/ada/model.js'
 import { compareWorlds } from './reference/worlds.mjs'
+import { programs } from './reference/programs.mjs'
 import { library, project, samples, corpus, damage, rubble, vary, swap, words, random } from './reference/corpus.mjs'
 
 const files = [...samples(), ...corpus()], small = files.filter(([, s]) => s.length < 20000), WIDTHS = [24, 30, 41, 48, 57, 79, 88, 100, 120, 200]
@@ -24,7 +25,7 @@ const sorted = o => Array.isArray(o) ? o.map(sorted) : o && typeof o === 'object
 function compare(name, src, widths, keep = -1) {
   const { tailBlank, ...lexed } = OldSyntax.lex(src); same(Syntax.lex(src), lexed, `lex ${name}`, src)
   same(sorted(Syntax.parse(src)), sorted(OldSyntax.parse(src)), `parse ${name}`, src)
-  same(flat(Model.declare(src, {})), flat(OldModel.declare(src, {})), `declarations of ${name}`, src)
+  const d = declarations(OldModel.declare(src, {}), Model.declare(src, {})); if (d) assert.fail(`declarations of ${name}\n${JSON.stringify(src.slice(0, 2000))}\n${d}`)
   for (const w of widths) same(Format.formatEdits(src, w, keep), OldFormat.formatEdits(src, w, keep), `format ${name} for ${w}, keeping ${keep}`, src)
 }
 
@@ -67,12 +68,14 @@ test('parentheses that overlap are an error, since no layout can be right', () =
 const part = f => f.endsWith('b') ? 'body' : 'spec', twice = l => [OldModel, Model].map(M => l.map(([src, meta]) => M.declare(src, meta)))
 const crates = twice(library.crates.flatMap(c => Object.entries(c.specs).map(([file, src]) => [src, { crate: c.name, file, part: 'spec', origin: 'crate' }])))
 const projects = [...library.projects.map(p => ({ ...p.src, ...Object.values(p.boards)[0] })), project].map(p => Object.entries(p).map(([f, src]) => [src, { doc: f, part: part(f), origin: 'project' }]))
+const count = { texts: 0, unlike: 0 }
 function meanings(name, docs, opt) {
   const [a, b] = twice(docs), r = compareWorlds(OldModel, Model, [...a, ...crates[0]], [...b, ...crates[1]], { next, ...opt })
+  count.texts += r.texts; count.unlike += r.unlike
   assert.equal(r.error, null, `${name}\n${r.error}\n${r.error && docs.map(d => d[0]).join('\n')}`)
 }
 test('samples and a project full of overloads, generics and views: same meaning of every name, same problems', () => {
-  for (const [i, docs] of projects.entries()) meanings(`project ${i}`, docs, { queries: 300, all: true })
+  for (const [i, docs] of projects.entries()) meanings(`project ${i}`, docs, { queries: 300, all: true, exact: docs !== projects.at(-1) })
   const l = files.filter(([, s]) => s.length < 60000).slice(94); for (let i = 0; i < l.length; i += 250) meanings(`corpus from ${i}`, l.slice(i, i + 250).map(([f, src]) => [src, { doc: f, part: part(f), origin: 'project' }]), { queries: 300, all: true })
   const w = new Model.World(projects.at(-1).map(([src, meta]) => Model.declare(src, meta)), null), codes = new Set(w.units.flatMap(u => w.resolve(u).problems.map(p => p.code)))
   assert.deepEqual([...codes].sort(), ['missing-with', 'no-member', 'no-param', 'no-unit', 'range', 'undefined'], 'the project reaches every kind of problem'); assert.ok(w.unsure.size && w.completion.size > 20)
@@ -83,7 +86,41 @@ test('projects with damaged texts and swapped names: same meaning, same problems
     for (let n = 1 + next(4); n > 0; n--) { const k = next(docs.length), [src, meta] = docs[k]; docs[k] = [(how > 1 ? swap(src, all, next) : how ? damage(src, next) : vary(src, next)).toWellFormed(), meta] }
     meanings(`round ${i} of seed ${SEED}`, docs, { queries: 20, resolve: docs.length }); if (i % 20 === 19) await new Promise(r => setImmediate(r))
   }
+  assert.ok(count.unlike < count.texts / 25, `${count.unlike} of ${count.texts} texts differ`)
 })
+const partOf = s => /^(with [^;]*; *|use [^;]*; *|pragma [^;]*; *)*(package body|procedure|function)/.test(s) ? 'body' : 'spec'
+/** The units in one world, and all problems of theirs. */
+function world(units) {
+  const us = units.map((s, i) => Model.declare(s, { doc: `unit ${i}`, part: partOf(s), origin: 'project' })), w = new Model.World(us, null)
+  return { us, w, problems: us.flatMap(u => [...u.tree.errors.map(e => e.msg), ...w.resolve(u).problems.map(p => p.msg)]) }
+}
+test('correct programs of many constructs have no errors', () => {
+  const bad = Object.entries(programs).map(([n, units]) => [n, world(units).problems]).filter(([, l]) => l.length); assert.deepEqual(bad, [])
+})
+test('mistakes next to these constructs are still found', () => {
+  const wrong = (src, ...msgs) => assert.deepEqual(world([src]).problems, msgs, src)
+  wrong('procedure M is begin goto K; <<L>> null; end M;', '"K" is undefined')
+  wrong('procedure M is task T is entry S (A : Integer); end T; task body T is begin accept S (A : Integer) do if A = B then null; end if; end S; A := 1; end T; begin T.S (C => 1); end M;', '"B" is undefined', '"A" is undefined', '"S" has no parameter "C"')
+  wrong('procedure M is begin null; exception when E : others => declare X : Integer := 1; begin X := Y; end; X := 2; when others => E := 1; end M;', '"Y" is undefined', '"X" is undefined', '"E" is undefined')
+  wrong('procedure M is E : exception; begin raise E with Nam & "x"; end M;', '"Nam" is undefined')
+  wrong('procedure M is type A is tagged record X : Integer; end record; type B is new A with record Y : Integer; end record; V : A; W : B := (V with Y => Z); begin null; end M;', '"Z" is undefined')
+  wrong('procedure M is type A is record X : Integer; end record; type B is new A; V : B; begin V.Y := 1; end M;', '"Y" is not declared in "V"')
+  wrong('procedure M is type T is private with Convention => C, Foo => Bar; begin null; end M;')
+  wrong('procedure M is type Low is range 0 .. 9; procedure P (A : Low) is null; begin P (10); end M;', '10 is not in Low (0 .. 9)')
+  wrong('procedure M is package A renames B; package B renames C; package C renames B; begin A.X := 1; end M;', '"X" is not declared in "A"')
+  wrong('procedure M is package P is package Q is X : Integer; end Q; end P; use Q; use P; begin null; end M;', '"Q" is undefined')
+})
+test('a handler keeps its name while the text around it is not complete', () => assert.deepEqual(world(['procedure M is begin if exception when E : others => Put (E); end M;']).problems.filter(m => /"E"/.test(m)), []))
+test('a call means the overload with fitting types, even if there are only bodies', () => {
+  const { us: [u], w } = world(['procedure M is procedure P (X : Boolean) is begin null; end P; procedure P (X : Integer) is begin null; end P; begin P (1); P (True); end M;'])
+  const T = u.tree.toks, refs = w.resolve(u).refs, l = [...T.keys()].filter(k => T[k].v === 'p').map(k => refs.get(k).tok), [first, second] = [l[0], l[2]]
+  assert.deepEqual(l.slice(-2), [second, first]); assert.equal(w.unsure.size, 0)
+})
+test('a unit is meant although a package that is used declares the same name', () => {
+  const { us, w } = world(programs.hides_package), T = us[1].tree.toks, refs = w.resolve(us[1]).refs
+  assert.deepEqual([...T.keys()].filter(k => T[k].v === 'stack').map(k => refs.get(k).kind), ['package', 'package', 'package', 'type', 'package'])
+})
+test('a world that is not there is named in the error', () => { for (const n of [0, 60000]) assert.throws(() => Syntax.ask('withed', '', [n, 0]), new RegExp(`no world ${n}`)) })
 test('texts and worlds nobody refers to any more leave the module', async () => {
   v8.setFlagsFromString('--expose-gc'); const gc = vm.runInNewContext('gc')
   const size = () => Syntax.language.x.memory.buffer.byteLength, src = project['kinds.adb'], turn = async n => { for (let i = 0; i < n; i++) { new Model.World([Model.declare(src + '--' + i, { part: 'body' })], null); if (i % 50 === 49) { gc(); await new Promise(r => setImmediate(r)) } } }

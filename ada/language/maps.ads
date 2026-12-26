@@ -13,7 +13,7 @@ package Maps is
    Absent : constant := Integer'First;
 
    function Get (M : Map; K : Key) return Integer;  --  or Absent
-   procedure Set (M : in out Map; K : Key; Value : Integer);
+   procedure Set (M : in out Map; K : Key; Value : Integer) with Pre => Interfaces."/=" (K, 0);
    procedure Clear (M : in out Map);  --  gives its memory back
 
    function Pair (A, B : Natural) return Key is (Interfaces."+" (Interfaces.Shift_Left (Key (A), 32), Key (B)));

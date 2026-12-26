@@ -32,6 +32,7 @@ package body Worlds is
      (if K in 0 .. Size (U) - 1 then U.D.Scope_At.Data (K) else 0);
 
    Standard_Set, Predefined_Set : Maps.Map;
+   Inherited_Set                : Maps.Map;  --  what types of the predefined packages are likely to hand down
    Type_Classes                 : Maps.Map;  --  of the types of package Standard
 
    type Classes is (No_Class, Truth, Whole, Real, Letters, Letter, Enumeration, Structure);
@@ -69,6 +70,7 @@ package body Worlds is
       Maps.Clear (W.Declared_At);
       Maps.Clear (W.Completed_At);
       Maps.Clear (W.Cache);
+      Maps.Clear (W.Cache_In_Uses);
       Meaning_Lists.Free (W.Meanings);
       Maps.Clear (W.Withed);
       Segment_Lists.Free (W.Segments);
@@ -286,6 +288,8 @@ package body Worlds is
             else
                Pair_Scopes (W, null, None, Body_Unit, Sym (C).Inside);
             end if;
+         elsif Sym (C).Kind = Package_Symbol then  --  expression functions behind private
+            Pair_Scopes (W, null, None, Body_Unit, Members_Of (C));
          end if;
          Next (C);
       end loop;
@@ -299,6 +303,38 @@ package body Worlds is
             Maps.Set (M, Maps.Key (U.Name), L.Count - 1);
          end if;
       end Add;
+
+      --  Parameters of an accept statement stand for those of the entry.
+      procedure Link_Accept (U : Unit_Access; Scope : Integer) is
+         S       : Integer := U.D.Scopes.Data (Scope).Parent;
+         A, E, P : Ref;
+      begin
+         while S /= None and then U.D.Scopes.Data (S).Owner = None loop
+            S := U.D.Scopes.Data (S).Parent;
+         end loop;
+         if S = None or else not Is_Kind ((U, U.D.Scopes.Data (S).Owner), Task_Symbol) then
+            return;
+         end if;
+         A := Canonical (W, (U, U.D.Scopes.Data (S).Owner));
+         E := (A.U, First_Of (A.U, Members_Of (A), Value (U, U.D.Scopes.Data (Scope).A + 1)));
+         while E.S /= None loop
+            P := (U, First_In (U, Scope));
+            for I in 0 .. Sym (E).Parameters - 1 loop
+               exit when P.S = None or else Sym (P).Lower /= Sym (Parameter_Of (E, I)).Lower;
+               Next (P);
+            end loop;
+            if Is_Kind (E, Subprogram_Symbol) and then (P.S = None or else Sym (P).Kind /= Parameter) then
+               P := (U, First_In (U, Scope));
+               for I in 0 .. Sym (E).Parameters - 1 loop
+                  exit when P.S = None;
+                  Add_Link (W, Parameter_Of (E, I), P);
+                  Next (P);
+               end loop;
+               return;
+            end if;
+            E.S := Sym (E).Next_Same;
+         end loop;
+      end Link_Accept;
 
       U, S : Unit_Access;
    begin
@@ -316,7 +352,13 @@ package body Worlds is
       end loop;
       for I in 0 .. W.Specs.Count + W.Bodies.Count - 1 loop
          U := (if I < W.Specs.Count then W.Specs.Data (I) else W.Bodies.Data (I - W.Specs.Count));
-         Pair_Views (W, U, Members_Of (Main (U)));
+         for Scope in 1 .. U.D.Scopes.Count - 1 loop  --  those of packages inside others come with these
+            if U.D.Scopes.Data (Scope).Owner in None | U.D.Main
+                 or else Sym ((U, U.D.Scopes.Data (Scope).Owner)).Kind /= Package_Symbol
+            then
+               Pair_Views (W, U, Scope);
+            end if;
+         end loop;
       end loop;
       for I in 0 .. W.Bodies.Count - 1 loop
          U := W.Bodies.Data (I);
@@ -335,6 +377,20 @@ package body Worlds is
          else
             Pair_Scopes (W, null, None, U, Members_Of (Main (U)));
          end if;
+      end loop;
+      for Is_Accept in Boolean loop  --  first what blocks declare
+         for I in 0 .. W.Specs.Count + W.Bodies.Count - 1 loop
+            U := (if I < W.Specs.Count then W.Specs.Data (I) else W.Bodies.Data (I - W.Specs.Count));
+            for Scope in 1 .. U.D.Scopes.Count - 1 loop
+               if U.D.Scopes.Data (Scope).Owner /= None then
+                  null;
+               elsif Is_Accept and then V (U, U.D.Scopes.Data (Scope).A) = K_Accept then
+                  Link_Accept (U, Scope);
+               elsif not Is_Accept then
+                  Pair_Scopes (W, null, None, U, Scope);
+               end if;
+            end loop;
+         end loop;
       end loop;
    end Pair;
 
@@ -416,7 +472,13 @@ package body Worlds is
    -------------
 
    function Base_Type (W : in out World; R : Ref; Depth : Natural := 0) return Ref;
-   function Member (W : in out World; R : Ref; N : Name) return Meanings;
+   function Member (W : in out World; R : Ref; N : Name; With_Inherited : Boolean := True) return Meanings;
+   function Derived_At (T : Ref) return Integer;
+   function Parent_Type (W : in out World; T : Ref) return Ref;
+   function Is_From_Compiler (T : Ref) return Boolean;
+
+   Lineage : Ref_Lists.List;  --  of types; used like a stack
+   procedure Append_Lineage (W : in out World; R : Ref);
 
    Undeclared : constant Meanings := (Nothing, False);
    function One (R : Ref) return Meanings is ((R, False));
@@ -428,11 +490,18 @@ package body Worlds is
 
    Packages : Ref_Lists.List;  --  used like a stack
 
-   --  The packages that use clauses open up in Scope
-   procedure Append_Used (W : in out World; Scope : Scope_Ref; U : Unit_Access) is
+   --  Does the clause at token K of its unit count for a name of U? A name in a use
+   --  clause sees only the clauses ahead of that, so that none waits for itself.
+   function Is_Ahead (Uses_Unit : Unit_Access; K : Integer; U : Unit_Access; Use_At : Integer) return Boolean is
+     (Use_At = None or else Uses_Unit /= U or else K < Use_At);
+
+   --  The packages that use clauses open up in Scope, or the types of `use all type`
+   procedure Append_Used
+     (W : in out World; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer := None; Of_Types : Boolean := False)
+   is
       Start : constant Natural := Chains.Count;
 
-      procedure Take (Uses_Unit : Unit_Access; Uses_Scope : Integer; From : Scope_Ref) is
+      procedure Take (Uses_Unit : Unit_Access; Uses_Scope : Integer) is
          I : Integer := Uses_Unit.D.Scopes.Data (Uses_Scope).First_Use;
          C : Token_Range;
          R : Ref;
@@ -440,13 +509,17 @@ package body Worlds is
          while I /= None loop
             C := Uses_Unit.D.Uses.Data (I).Tokens;
             I := Uses_Unit.D.Uses.Data (I).Next;
-            if V (Uses_Unit, C.First + 1) not in K_Type | K_All and then not Uses_Unit.Flag.Data (C.First).Is_Busy then
+            if V (Uses_Unit, C.First + 1) /= K_Type
+                 and then (V (Uses_Unit, C.First + 1) = K_All) = Of_Types
+                 and then Is_Ahead (Uses_Unit, C.First, U, Use_At)
+                 and then not Uses_Unit.Flag.Data (C.First).Is_Busy
+            then
                Uses_Unit.Flag.Data (C.First).Is_Busy := True;
                        --  names in use clauses must not resolve through themselves
                for K in C.First + 1 .. C.Last - 1 loop
                   if Kind (Uses_Unit, K) = Identifier and then V (Uses_Unit, K - 1) /= Dot then
-                     R := Name_At (W, Uses_Unit, K, From.S, From.U).Last;
-                     if Is_Kind (R, Package_Symbol) then
+                     R := Name_At (W, Uses_Unit, K).Last;
+                     if Is_Kind (R, (if Of_Types then Type_Symbol else Package_Symbol)) then
                         Ref_Lists.Append (Packages, R);
                      end if;
                   end if;
@@ -461,18 +534,19 @@ package body Worlds is
       Append_Chain (W, Scope);
       for I in Start .. Chains.Count - 1 loop
          S := Chains.Data (I);
-         Take (S.U, S.S, S);
+         Take (S.U, S.S);
          if Scope_Of (S).Owner /= None and then S.S = S.U.D.Root then
-            Take (S.U, 0, S);
+            Take (S.U, 0);
          end if;
       end loop;
-      Take (U, 0, Scope);
+      Take (U, 0);
       Chains.Count := Start;
    end Append_Used;
 
    --  Does a use clause name a package whose spec is not here?
-   function Uses_Opaque (W : in out World; Scope : Scope_Ref; U : Unit_Access) return Boolean is
+   function Uses_Opaque (W : in out World; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer) return Boolean is
       Start : constant Natural := Chains.Count;
+      Of_U  : Unit_Access renames U;
 
       function Has (U : Unit_Access; Scope : Integer) return Boolean is
          I : Integer := U.D.Scopes.Data (Scope).First_Use;
@@ -482,7 +556,7 @@ package body Worlds is
          while I /= None loop
             C := U.D.Uses.Data (I).Tokens;
             I := U.D.Uses.Data (I).Next;
-            if V (U, C.First + 1) not in K_Type | K_All then
+            if V (U, C.First + 1) /= K_Type and then Is_Ahead (U, C.First, Of_U, Use_At) then
                for K in C.First + 1 .. C.Last - 1 loop
                   if Kind (U, K) = Identifier and then V (U, K - 1) /= Dot and then not U.Flag.Data (K).Is_Busy then
                      U.Flag.Data (K).Is_Busy := True;
@@ -563,12 +637,91 @@ package body Worlds is
            W.Withed_Names.Data (I) = N or else Is_Below (W.Withed_Names.Data (I), N));
    end Is_Withed;
 
-   function Look_Up_New (W : in out World; N : Name; Scope : Scope_Ref; U : Unit_Access) return Meanings is
+   --  What the type T has from the types it is derived from: literals and subprograms.
+   --  They are not declared again where T is.
+   function Inherited (W : in out World; T : Ref; N : Name; With_Own : Boolean := False) return Meanings is
+      First : constant Natural := Lineage.Count;
+      R     : Meanings := Undeclared;
+      A     : Ref;
+   begin
+      Append_Lineage (W, T);
+      for I in First + (if With_Own then 0 else 1) .. Lineage.Count - 1 loop
+         A := Lineage.Data (I);
+         R := Declared_In (A.U, Sym (A).Scope, N);
+         exit when Is_Declared (R) and then Sym (R.First).Kind in Literal | Subprogram_Symbol;
+         R := Undeclared;
+      end loop;
+      if not Is_Declared (R) and then Lineage.Count > First then
+         A := Parent_Type (W, Lineage.Data (Lineage.Count - 1));
+         if Is_Opaque (A)
+              and then A /= Opaque_Standard
+              and then (Is_In (Inherited_Set, N) or else not Is_From_Compiler (Lineage.Data (Lineage.Count - 1)))
+         then
+            R := One (Opaque_Guessed);
+         end if;
+      end if;
+      Lineage.Count := First;
+      return R;
+   end Inherited;
+
+   function Inherited_In (W : in out World; U : Unit_Access; Scope : Integer; N : Name) return Meanings is
+      T : Ref := (U, First_In (U, Scope));
+      R : Meanings;
+   begin
+      while T.S /= None loop
+         if Is_Kind (T, Type_Symbol) and then not Sym (T).Is_Subtype and then Derived_At (T) /= None then
+            R := Inherited (W, T, N);
+            if Is_Declared (R) then
+               return R;
+            end if;
+         end if;
+         Next (T);
+      end loop;
+      return Undeclared;
+   end Inherited_In;
+
+   --  The same for a name that nothing declares outright
+   function Look_Up_Inherited
+     (W : in out World; N : Name; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer) return Meanings
+   is
+      Start : constant Natural := Chains.Count;
+      First : constant Natural := Packages.Count;
+      R     : Meanings := Undeclared;
+      P     : Ref;
+   begin
+      Append_Chain (W, Scope);
+      for I in Start .. Chains.Count - 1 loop
+         R := Inherited_In (W, Chains.Data (I).U, Chains.Data (I).S, N);
+         exit when Is_Declared (R);
+      end loop;
+      Chains.Count := Start;
+      if not Is_Declared (R) then
+         Append_Used (W, Scope, U, Use_At, Of_Types => True);
+         Append_Used (W, Scope, U, Use_At);
+         for I in First .. Packages.Count - 1 loop
+            P := Packages.Data (I);
+            if Is_Kind (P, Type_Symbol) then
+               R := Inherited (W, P, N, With_Own => True);
+            else
+               P := Follow (W, P);
+               R := (if Is_Kind (P, Package_Symbol) then Inherited_In (W, P.U, Members_Of (P), N) else Undeclared);
+            end if;
+            exit when Is_Declared (R);
+         end loop;
+         Packages.Count := First;
+      end if;
+      return R;
+   end Look_Up_Inherited;
+
+   function Look_Up_New
+     (W : in out World; N : Name; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer) return Meanings
+   is
       Start : constant Natural := Chains.Count;
       First : constant Natural := Packages.Count;
       S     : Scope_Ref;
       R     : Meanings := Undeclared;
       P     : Unit_Access;
+      Above : Name;
    begin
       Append_Chain (W, Scope);
       for I in Start .. Chains.Count - 1 loop
@@ -586,38 +739,63 @@ package body Worlds is
       if Is_Declared (R) then
          return R;
       end if;
-      Append_Used (W, Scope, U);
+      --  Units are visible outright and hide what a use clause opens up.
+      P := Spec (W, N);
+      if Is_Withed (W, U, N) then
+         return One (if P = null then Opaque else Main (P));
+      elsif P /= null and then (U.Name = N or else Is_Below (U.Name, N)) then
+         return One (Main (P));
+      end if;
+      --  `with A.D` makes D visible in A and below it.
+      Above := U.Name;
+      while Above /= Nameless loop
+         if Is_Withed (W, U, Child (Above, N)) then
+            P := Spec (W, Child (Above, N));
+            return One (if P = null then Opaque else Main (P));
+         end if;
+         Above := Parent (Above);
+      end loop;
+      Append_Used (W, Scope, U, Use_At);
       for I in First .. Packages.Count - 1 loop
-         R := Member (W, Packages.Data (I), N);
+         R := Member (W, Packages.Data (I), N, With_Inherited => False);
          exit when Is_Declared (R);
       end loop;
       Packages.Count := First;
       if Is_Declared (R) then
          return R;
       end if;
-      P := Spec (W, N);
-      if Is_Withed (W, U, N) then
-         return One (if P = null then Opaque else Main (P));
-      elsif P /= null and then (U.Name = N or else Is_Below (U.Name, N)) then
-         return One (Main (P));
-      elsif Is_In (Standard_Set, N) then
+      if Is_In (Standard_Set, N) then
          return One (Opaque_Standard);
       end if;
+      R := Look_Up_Inherited (W, N, Scope, U, Use_At);
+      if Is_Declared (R) then
+         return R;
+      end if;
       --  Names from a used package whose spec is not here cannot be called undefined.
-      return (if Uses_Opaque (W, Scope, U) then One (Opaque_Guessed) else Undeclared);
+      return (if Uses_Opaque (W, Scope, U, Use_At) then One (Opaque_Guessed) else Undeclared);
    end Look_Up_New;
 
-   function Look_Up (W : in out World; N : Name; Scope : Integer; Scope_Unit, U : Unit_Access) return Meanings is
-      Key   : constant Maps.Key := Maps.Key (Scope_Unit.Slot) * 2**48 + Maps.Key (Scope) * 2**24 + Maps.Key (N);
-      Known : constant Integer := Maps.Get (W.Cache, Key);
+   function Look_Up
+     (W : in out World; N : Name; Scope : Integer; Scope_Unit, U : Unit_Access; Use_At : Integer := Model.None)
+      return Meanings
+   is
+      Key   : constant Maps.Key :=
+        Maps.Key (Scope_Unit.Slot) * 2**48
+          + Maps.Key (if Use_At = None then Scope else Use_At) * 2**24
+          + Maps.Key (N);
+      Known : constant Integer := Maps.Get ((if Use_At = None then W.Cache else W.Cache_In_Uses), Key);
       R     : Meanings;
    begin
       if Known /= Maps.Absent then
          return W.Meanings.Data (Known);
       end if;
-      R := Look_Up_New (W, N, (Scope_Unit, Scope), U);
+      R := Look_Up_New (W, N, (Scope_Unit, Scope), U, Use_At);
       Meaning_Lists.Append (W.Meanings, R);
-      Maps.Set (W.Cache, Key, W.Meanings.Count - 1);
+      if Use_At = None then
+         Maps.Set (W.Cache, Key, W.Meanings.Count - 1);
+      else
+         Maps.Set (W.Cache_In_Uses, Key, W.Meanings.Count - 1);
+      end if;
       return R;
    end Look_Up;
 
@@ -625,17 +803,24 @@ package body Worlds is
    --  Types, members --
    ---------------------
 
+   Renamings : Ref_Lists.List;  --  used like a stack
+
    --  What a renaming, instance or formal package stands for
-   function Follow (W : in out World; R : Ref; Depth : Natural := 0) return Ref is
-      T : Ref;
+   function Follow (W : in out World; R : Ref) return Ref is
+      T     : Ref := R;
+      First : constant Natural := Renamings.Count;
    begin
-      if not Is_Symbol (R) or else Depth > 8 or else Sym (R).Target = None or else Sym (R).Is_Followed then
-         return R;
-      end if;
-      Sym (R).Is_Followed := True;
-      T := Name_At (W, R.U, Sym (R).Target, Scope_At (R.U, Item_Of (R).A), R.U, Is_Plain => True).Last;
-      Sym (R).Is_Followed := False;
-      return (if T = Nothing or else T = R then T else Follow (W, T, Depth + 1));
+      --  Marked until the end is found, since names can stand for each other in a circle
+      while Is_Symbol (T) and then Sym (T).Target /= None and then not Sym (T).Is_Followed loop
+         Sym (T).Is_Followed := True;
+         Ref_Lists.Append (Renamings, T);
+         T := Name_At (W, T.U, Sym (T).Target, Scope_At (T.U, Item_Of (T).A), T.U, Is_Plain => True).Last;
+      end loop;
+      for I in First .. Renamings.Count - 1 loop
+         Sym (Renamings.Data (I)).Is_Followed := False;
+      end loop;
+      Renamings.Count := First;
+      return T;
    end Follow;
 
    --  The type that a subtype mark denotes
@@ -688,13 +873,73 @@ package body Worlds is
    function Is_Written_As_Private (T : Ref) return Boolean is
      (Is_Set (Sym (T).Definition) and then V (T.U, Sym (T).Definition.First) = K_Private);
 
+   --  `new` in `type T is abstract new ...`
+   function Derived_At (T : Ref) return Integer is
+      D : constant Token_Range := Sym (T).Definition;
+   begin
+      for K in D.First .. D.Last - 1 loop
+         if V (T.U, K) = K_New then
+            return K;
+         end if;
+         exit when V (T.U, K) not in K_Abstract | K_Limited | K_Synchronized;
+      end loop;
+      return None;
+   end Derived_At;
+
+   --  What a subtype or a derived type is made from; it can be opaque.
+   function Parent_Type (W : in out World; T : Ref) return Ref is
+      K : Integer := (if Sym (T).Is_Subtype then Sym (T).Definition.First else Derived_At (T));
+      P : Ref;
+   begin
+      if K < 0 then
+         return Nothing;
+      end if;
+      while K < Sym (T).Definition.Last and then Kind (T.U, K) = Keyword loop
+         K := K + 1;
+      end loop;
+      if Kind (T.U, K) /= Identifier or else T.U.Flag.Data (K).Is_Deep then  --  as in Type_At
+         return Nothing;
+      end if;
+      T.U.Flag.Data (K).Is_Deep := True;
+      P := Name_At (W, T.U, K).Last;
+      T.U.Flag.Data (K).Is_Deep := False;
+      return P;
+   end Parent_Type;
+
+   --  Is it made from a type of a library that comes with the compiler?
+   function Is_From_Compiler (T : Ref) return Boolean is
+     (for some K in Sym (T).Definition.First .. Sym (T).Definition.Last - 1 =>
+        Is_In (Predefined_Set, Value (T.U, K)));
+
+   --  R and the types it is made from, each with its components if there is a full
+   --  declaration
+   procedure Append_Lineage (W : in out World; R : Ref) is
+      First : constant Natural := Lineage.Count;
+      T     : Ref := R;
+   begin
+      while Is_Kind (T, Type_Symbol) loop
+         if Is_Kind (Completion (W, T), Type_Symbol) then
+            T := Completion (W, T);
+         end if;
+         exit when (for some I in First .. Lineage.Count - 1 => Lineage.Data (I) = T);
+         Ref_Lists.Append (Lineage, T);
+         T := Parent_Type (W, T);
+      end loop;
+   end Append_Lineage;
+
+   function Is_Tagged (T : Ref) return Boolean is
+     (for some K in Sym (T).Definition.First .. Sym (T).Definition.Last - 1 =>
+        V (T.U, K) in K_Tagged | K_Interface);
+
    --  Declarations named N selected from R: a package, object, call, protected object,
    --  ...
-   function Member (W : in out World; R : Ref; N : Name) return Meanings is
-      F : constant Ref := (if Is_Symbol (R) then Follow (W, R) else R);
-      T : Ref;
-      M : Meanings;
-      U : Unit_Access;
+   function Member (W : in out World; R : Ref; N : Name; With_Inherited : Boolean := True) return Meanings is
+      F       : constant Ref := (if Is_Symbol (R) then Follow (W, R) else R);
+      T       : Ref;
+      M       : Meanings;
+      U       : Unit_Access;
+      First   : constant Natural := Lineage.Count;
+      Is_Open : Boolean := False;
    begin
       if not Is_Symbol (F) then
          return One (Opaque);
@@ -711,6 +956,9 @@ package body Worlds is
                   M := One (Main (U));
                end if;
             end if;
+            if not Is_Declared (M) and then With_Inherited then
+               M := Inherited_In (W, F.U, Members_Of (F), N);
+            end if;
             return (if Is_Declared (M) or else F.U.Tree.Source.Problems.Count = 0 then M else One (Opaque));
          when Task_Symbol | Protected_Symbol =>
             T := Canonical (W, F);
@@ -723,13 +971,23 @@ package body Worlds is
             then
                return Declared_In (F.U, Sym (F).Inside, N);
             end if;
-            T := Base_Type (W, Type_Of (W, F));
-            if T = Nothing or else First_In (T.U, Members_Of (T)) = None then
+            Append_Lineage (W, Type_Of (W, F));
+            if Lineage.Count = First then
                return One (Opaque);
             end if;
-            M := Declared_In (T.U, Members_Of (T), N);
+            for I in First .. Lineage.Count - 1 loop
+               T := Lineage.Data (I);
+               M := Declared_In (T.U, Members_Of (T), N);
+               exit when Is_Declared (M);
+               Is_Open := Is_Open or else Is_Tagged (T);  --  then Object.Operation is possible
+            end loop;
+            Lineage.Count := First;
             return
-              (if not Is_Declared (M) and then (Sym (T).Is_Private or else Is_Written_As_Private (T))
+              (if not Is_Declared (M)
+                    and then (Is_Open
+                                or else First_In (T.U, Members_Of (T)) = None
+                                or else Sym (T).Is_Private
+                                or else Is_Written_As_Private (T))
                then One (Opaque)
                else M);
       end case;
@@ -839,6 +1097,55 @@ package body Worlds is
       return True;
    end May_Fit;
 
+   --  Entries of a family have their parameters behind the index.
+   function Is_Family (R : Ref) return Boolean is
+     (Is_Kind (R, Subprogram_Symbol)
+        and then Sym (R).Is_Entry
+        and then V (R.U, Sym (R).Tok + 1) = Open_Paren
+        and then V (R.U, Close (R.U, Sym (R).Tok + 1) + 1) = Open_Paren);
+
+   --  Can the name at token K mean a subprogram of a scope further out than Callee, the
+   --  one it was taken for? Overloads do not hide each other.
+   function Has_Other (W : in out World; U : Unit_Access; K : Integer; Callee : Ref) return Boolean is
+      Start : constant Natural := Chains.Count;
+      First : constant Natural := Packages.Count;
+      Here  : constant Scope_Ref := (U, Scope_At (U, K));
+      Found : Boolean := False;
+
+      procedure Consider (M : Meanings) is
+         R : Ref := M.First;
+      begin
+         if not Is_Symbol (R) or else (R.U = Callee.U and then Sym (R).Scope = Sym (Callee).Scope) then
+            return;
+         end if;
+         while R.S /= None loop
+            Found :=
+              Found
+                or else (Sym (R).Kind = Subprogram_Symbol
+                           and then Canonical (W, R) /= Canonical (W, Callee)
+                           and then (Completion (W, R) = Nothing
+                                       or else Sym (Completion (W, R)).Scope /= Sym (Callee).Scope));
+            exit when not M.Is_All;
+            R.S := Sym (R).Next_Same;
+         end loop;
+      end Consider;
+   begin
+      if not Is_Symbol (Callee) or else V (U, K + 1) = Dot then
+         return False;
+      end if;
+      Append_Chain (W, Here);
+      for I in Start .. Chains.Count - 1 loop
+         Consider (Declared_In (Chains.Data (I).U, Chains.Data (I).S, Value (U, K)));
+      end loop;
+      Chains.Count := Start;
+      Append_Used (W, Here, U);
+      for I in First .. Packages.Count - 1 loop
+         Consider (Member (W, Packages.Data (I), Value (U, K), With_Inherited => False));
+      end loop;
+      Packages.Count := First;
+      return Found;
+   end Has_Other;
+
    Choices : Ref_Lists.List;  --  used like a stack
 
    --  Overloads: choose by argument count and names
@@ -851,10 +1158,19 @@ package body Worlds is
       function Following (R : Ref) return Ref is
         (if Sym (R).Next_Same = None then Nothing else (R.U, Sym (R).Next_Same));
 
-      function Fits (R : Ref) return Boolean is
+      function Fits (Choice : Ref) return Boolean is
+         R      : constant Ref :=  --  an instance has the parameters of the generic
+           (if Is_Kind (Choice, Subprogram_Symbol) and then Sym (Choice).Is_Instance
+            then Follow (W, Choice)
+            else Choice);
          Needed : Natural := 0;
       begin
-         if not Is_Kind (R, Subprogram_Symbol) or else not Sym (R).Has_Profile or else Count > Sym (R).Parameters then
+         if Is_Opaque (R) then
+            return True;
+         elsif not Is_Kind (R, Subprogram_Symbol)
+                 or else not Sym (R).Has_Profile
+                 or else Count > Sym (R).Parameters
+         then
             return False;
          end if;
          for I in 0 .. Sym (R).Parameters - 1 loop
@@ -870,6 +1186,9 @@ package body Worlds is
       function Takes_Arguments (R : Ref) return Boolean is
          A : Argument;
       begin
+         if Sym (R).Is_Instance then
+            return True;
+         end if;
          for I in 0 .. Count - 1 loop
             A := Arguments.Data (First_Argument + I);
             if not May_Fit (W, (if A.Name = Nameless then Parameter_Of (R, I) else Parameter_Named (R, A.Name)), U, A)
@@ -880,9 +1199,16 @@ package body Worlds is
          return True;
       end Takes_Arguments;
 
-      R, First_Body, First_Other : Ref := Nothing;
-      From, To                   : Natural;  --  the segment of Choices that counts
-      Result                     : Ref;
+      --  Is R the body of something that is among the meanings too?
+      function Is_Declared_Before (R : Ref) return Boolean is
+         D : constant Ref := (if Sym (R).Side = In_Body then Canonical (W, R) else R);
+      begin
+         return D /= R and then D.U = R.U and then Sym (D).Scope = Sym (R).Scope;
+      end Is_Declared_Before;
+
+      R, First_Other : Ref := Nothing;
+      From, To       : Natural;  --  the segment of Choices that counts
+      Result         : Ref;
    begin
       if not M.Is_All or else Sym (M.First).Next_Same = None then
          return M.First;
@@ -902,15 +1228,11 @@ package body Worlds is
       Count := Arguments.Count - First_Argument;
       R := M.First;
       while R /= Nothing loop
-         if Sym (R).Side = In_Body then
-            if First_Body = Nothing and then Fits (R) then
-               First_Body := R;
-            end if;
-         else
-            First_Other := (if First_Other = Nothing then R else First_Other);
-            if Fits (R) then
-               Ref_Lists.Append (Choices, R);
-            end if;
+         if First_Other = Nothing and then Sym (R).Side /= In_Body then
+            First_Other := R;
+         end if;
+         if Fits (R) and then not Is_Declared_Before (R) then
+            Ref_Lists.Append (Choices, R);
          end if;
          R := Following (R);
       end loop;
@@ -927,15 +1249,6 @@ package body Worlds is
             From := To;
             To := Choices.Count;
          end if;
-      elsif To = From and then First_Body /= Nothing then  --  only bodies fit
-         R := M.First;
-         while R /= Nothing loop
-            if Fits (R) then
-               Ref_Lists.Append (Choices, R);
-            end if;
-            R := Following (R);
-         end loop;
-         To := Choices.Count;
       end if;
       if (for some I in From + 1 .. To - 1 => Canonical (W, Choices.Data (I)) /= Canonical (W, Choices.Data (From)))
       then
@@ -971,7 +1284,8 @@ package body Worlds is
            (if Kind (U, K) in Text | Char then Name_Of (Unicode_Text.Lower (Image (U, K))) else Value (U, K)),
            Scope,
            Scope_Unit,
-           U);
+           U,
+           U.Flag.Data (K).Use_At);
       Sym := (if Is_Declared (M) then Pick (W, M, U, K) else Nothing);
       Part_Lists.Append (Parts, (K, M, Sym, Nothing, False));
       while V (U, At_Token + 1) = Dot
@@ -1030,9 +1344,10 @@ package body Worlds is
    -----------------
 
    procedure Append_Members (W : in out World; R : Ref; Into : in out Ref_Lists.List) is
-      F : constant Ref := Follow (W, R);
-      M : Ref;
-      T : Ref;
+      F     : constant Ref := Follow (W, R);
+      First : constant Natural := Lineage.Count;
+      M     : Ref;
+      T     : Ref;
    begin
       if not Is_Symbol (F) then
          return;
@@ -1053,14 +1368,16 @@ package body Worlds is
             end loop;
          end if;
       else
-         T := Base_Type (W, Type_Of (W, F));
-         if T /= Nothing then
+         Append_Lineage (W, Type_Of (W, F));
+         for I in First .. Lineage.Count - 1 loop
+            T := Lineage.Data (I);
             M := (T.U, First_In (T.U, Members_Of (T)));
             while M.S /= None loop
                Ref_Lists.Append (Into, M);
                Next (M);
             end loop;
-         end if;
+         end loop;
+         Lineage.Count := First;
       end if;
    end Append_Members;
 
@@ -1227,6 +1544,37 @@ package body Worlds is
          Is_With  : Boolean;
          Depth    : Integer;
          Is_Start : Boolean;
+
+         --  raise E with ..., (Parent with ...), but not (X : T with Aspect)
+         function Is_In_Expression (With_At : Integer) return Boolean is
+            K : Integer := With_At - 1;
+            D : Natural := 0;
+         begin
+            while Kind (U, K) = Identifier or else V (U, K) = Dot loop
+               K := K - 1;
+            end loop;
+            if V (U, K) = K_Raise then
+               return True;
+            end if;
+            K := With_At - 1;
+            while K >= 0 loop
+               case V (U, K) is
+                  when Close_Paren =>
+                     D := D + 1;
+                  when Open_Paren =>
+                     if D = 0 then
+                        return True;
+                     end if;
+                     D := D - 1;
+                  when Colon | Semicolon =>
+                     exit when D = 0;
+                  when others =>
+                     null;
+               end case;
+               K := K - 1;
+            end loop;
+            return False;
+         end Is_In_Expression;
       begin
          for K in 0 .. Count - 1 loop
             if V (U, K) = K_Pragma then
@@ -1239,10 +1587,12 @@ package body Worlds is
             Is_With :=
               Is_Keyword (U.Tree.Source, K, K_With)
                 and then K > 0
-                and then V (U, K - 1) not in Semicolon | K_Generic | K_Limited | K_Private
+                and then V (U, K - 1) not in Semicolon | K_Generic
                 and then V (U, K + 1) not in K_Package | K_Procedure | K_Function | K_Private | K_Record
                 and then (for all I in 0 .. U.D.Withs.Count - 1 =>
-                            U.Tree.Items.Data (U.D.Withs.Data (I).Of_What).A /= K);
+                            K not in U.Tree.Items.Data (U.D.Withs.Data (I).Of_What).A
+                              .. U.D.Withs.Data (I).Tokens.Last)
+                and then not Is_In_Expression (K);
             if Is_With then
                Depth := 0;
                Is_Start := True;
@@ -1347,15 +1697,23 @@ package body Worlds is
          end if;
       end Read_Declarations;
 
+      type Callees is record  --  what an open parenthesis belongs to
+         Sym    : Ref;
+         Tok    : Integer := None;  --  its name
+         Is_New : Boolean := False;  --  that is being instantiated
+         Open   : Integer := None;  --  the parenthesis, if there is an index ahead of it
+      end record;
       type Frame is record  --  an open parenthesis
          Callee   : Ref;
+         Name     : Callees;
          Of_Type  : Ref;
          Argument : Natural := 0;
       end record;
       package Frame_Lists is new Growing (Frame);
       Frames   : Frame_Lists.List;
       Bottom   : Natural := 0;  --  frames below are those of an outer walk
-      Pending  : Ref;  --  what the next open parenthesis belongs to
+      Pending  : Callees;  --  what the next open parenthesis belongs to
+      Family   : Callees;  --  the same for the parenthesis at Family.Open
       Expected : Ref;  --  type expected by an aggregate that starts here
 
       function Argument_Type (F : Frame; K : Integer) return Ref is
@@ -1388,8 +1746,51 @@ package body Worlds is
          return False;
       end Is_In_When;
 
-      --  What the names in `(Name => ...)` can be: formals of a generic, parameters or
-      --  components
+      --  A component of T or of the types it is made from
+      function Component_Of (T : Ref; N : Name) return Ref is
+         First : constant Natural := Lineage.Count;
+         R     : Ref;
+      begin
+         Append_Lineage (W, T);
+         for I in First .. Lineage.Count - 1 loop
+            R := Lineage.Data (I);
+            R.S := First_Of (R.U, Members_Of (R), N);
+            exit when R.S /= None;
+         end loop;
+         Lineage.Count := First;
+         return (if R.S = None then Nothing else R);
+      end Component_Of;
+
+      --  for T use record A at 0 range 0 .. 7; ...
+      procedure Read_Layouts is
+         P, C    : Natural;
+         A, T, R : Ref;
+      begin
+         for I in 1 .. U.Tree.Items.Count - 1 loop
+            P := (if U.Tree.Items.Data (I).Kind = Rep then U.Tree.Items.Data (I).Parts else 0);
+            while P /= 0 loop
+               C := (if U.Tree.Parts.Data (P).Is_List then U.Tree.Parts.Data (P).First else 0);
+               if C /= 0 then
+                  A := Name_At (W, U, U.Tree.Items.Data (I).A + 1).Last;
+                  T := (if Is_Kind (A, Type_Symbol) then A else Nothing);
+               end if;
+               while C /= 0 loop
+                  if U.Tree.Items.Data (C).Kind = Plain then
+                     R := Component_Of (T, Value (U, U.Tree.Items.Data (C).A));
+                     if R /= Nothing then
+                        Set (U.Tree.Items.Data (C).A, R);
+                     else
+                        Skip (U.Tree.Items.Data (C).A);
+                     end if;
+                  end if;
+                  C := U.Tree.Items.Data (C).Next;
+               end loop;
+               P := U.Tree.Parts.Data (P).Next;
+            end loop;
+         end loop;
+      end Read_Layouts;
+
+      --  What the names in `(Name => ...)` can be: formals of a generic or parameters
       type Choice_Set is record
          U             : Unit_Access;  --  null: it is not known
          Scope         : Integer := None;  --  its symbols, or
@@ -1399,19 +1800,14 @@ package body Worlds is
       function Names_In (F : Frame) return Choice_Set is
          R : Ref;
       begin
-         if F.Callee = Nothing then
-            R := Base_Type (W, F.Of_Type);
-            return
-              (if R = Nothing or else Members_Of (R) = None then (others => <>) else (R.U, Members_Of (R), Nothing));
-         elsif Is_Opaque (F.Callee) then
+         if not Is_Symbol (F.Callee) then
             return (others => <>);
          end if;
          R := Follow (W, F.Callee);
-         if Is_Symbol (R)
-              and then Sym (R).Formals /= None
-              and then (Sym (F.Callee).Is_Instance or else Sym (F.Callee).Is_Generic)
-         then
+         if Is_Symbol (R) and then Sym (R).Formals /= None and then F.Name.Is_New then
             return (R.U, Sym (R).Formals, Nothing);
+         elsif Is_Symbol (R) and then Sym (F.Callee).Is_Instance and then Sym (R).Has_Profile then
+            return (R.U, None, R);
          end if;
          return (if Sym (F.Callee).Has_Profile then (F.Callee.U, None, F.Callee) else (others => <>));
       end Names_In;
@@ -1508,18 +1904,23 @@ package body Worlds is
       end Report_Member;
 
       procedure Check_Arguments (K : Integer; Callee : Ref) is
-         Last  : constant Integer := Name_At (W, U, K).Tok;
+         Open  : Integer := Name_At (W, U, K).Tok + 1;
          First : constant Natural := Arguments.Count;
+         Known : constant Natural := Problems.Count;
          A     : Argument;
          P     : Ref;
       begin
+         if Is_Family (Callee) and then V (U, Open) = Open_Paren then
+            Open := Close (U, Open) + 1;
+         end if;
          if not Is_Kind (Callee, Subprogram_Symbol)
               or else not Sym (Callee).Has_Profile
-              or else V (U, Last + 1) /= Open_Paren
+              or else V (U, Open) /= Open_Paren
+              or else V (U, K - 1) = K_New  --  those are for the formals
          then
             return;
          end if;
-         Append_Arguments (U, Last + 1);
+         Append_Arguments (U, Open);
          for I in First .. Arguments.Count - 1 loop
             A := Arguments.Data (I);
             P := (if A.Name = Nameless then Parameter_Of (Callee, I - First) else Parameter_Named (Callee, A.Name));
@@ -1528,6 +1929,10 @@ package body Worlds is
             end if;
          end loop;
          Arguments.Count := First;
+         if Problems.Count > Known and then Has_Other (W, U, K, Callee) then
+            Problems.Count := Known;
+            Token_Lists.Append (Unsure, (U, K));
+         end if;
       end Check_Arguments;
 
       procedure Walk (From, To : Integer);
@@ -1596,12 +2001,12 @@ package body Worlds is
                Was_Top      : constant Natural := Frames.Count;
             begin
                Bottom := Was_Top;
-               Pending := (if Is_Kind (S.Of_What, Subprogram_Symbol) then S.Of_What else Opaque);
+               Pending := (Sym => (if Is_Kind (S.Of_What, Subprogram_Symbol) then S.Of_What else Opaque), others => <>);
                Expected := Nothing;
                Walk (S.Open, S.Close + 1);
                Frames.Count := Was_Top;
                Bottom := Was_Bottom;
-               Pending := Nothing;
+               Pending := (others => <>);
                Expected := Was_Expected;
             end;
          end loop;
@@ -1620,10 +2025,18 @@ package body Worlds is
          end if;
          if V (U, R.Tok + 1) = Open_Paren then
             Pending :=
-              (if Is_Symbol (Last)
-                    and then (Sym (Last).Kind in Subprogram_Symbol | Package_Symbol or else Sym (Last).Is_Generic)
-               then Last
-               else Opaque);
+              (Sym    =>
+                 (if Is_Symbol (Last)
+                       and then (Sym (Last).Kind in Subprogram_Symbol | Package_Symbol or else Sym (Last).Is_Generic)
+                  then Last
+                  else Opaque),
+               Tok    => K,
+               Is_New => V (U, K - 1) = K_New,
+               others => <>);
+            if Is_Family (Last) and then V (U, Close (U, R.Tok + 1) + 1) = Open_Paren then
+               Family := (Pending with delta Open => Close (U, R.Tok + 1) + 1);
+               Pending := (Sym => Opaque, others => <>);
+            end if;
          end if;
          if V (U, R.Tok + 1) = Assign then
             Expected := (if Is_Kind (Last, Type_Symbol) then Last else Type_Of (W, Last));
@@ -1637,7 +2050,8 @@ package body Worlds is
       --  `(Name => ...` and `| Name`: a parameter, a formal or a component
       procedure Read_Choice (F : Frame; K : Integer) is
          C : constant Choice_Set := Names_In (F);
-         P : constant Ref := Find (C, Value (U, K));
+         P : constant Ref :=
+           (if F.Callee = Nothing then Component_Of (F.Of_Type, Value (U, K)) else Find (C, Value (U, K)));
          M : Meanings;
          L : Segment;
       begin
@@ -1648,7 +2062,9 @@ package body Worlds is
          end if;
          if F.Callee /= Nothing then
             L := Listed (C);
-            if L.First < L.Last and then not Mark.Data (K).Is_Silent and then not Is_Opaque (F.Callee) then
+            if L.First < L.Last and then F.Name.Tok /= None and then Has_Other (W, U, F.Name.Tok, F.Callee) then
+               Token_Lists.Append (Unsure, (U, F.Name.Tok));
+            elsif L.First < L.Last and then not Mark.Data (K).Is_Silent and then not Is_Opaque (F.Callee) then
                Report
                  (U,
                   K,
@@ -1672,7 +2088,10 @@ package body Worlds is
       procedure Open_Frame (K : Integer) is
          S : Integer;
       begin
-         if Pending = Nothing and then V (U, K - 1) in K_Return | K_Is then
+         if K = Family.Open then
+            Pending := Family;
+         end if;
+         if Pending.Sym = Nothing and then V (U, K - 1) in K_Return | K_Is then
             S := Scope_At (U, K);
             while S /= None and then not Is_Kind (Owner_Of ((U, S)), Subprogram_Symbol) loop
                S := U.D.Scopes.Data (S).Parent;
@@ -1681,8 +2100,9 @@ package body Worlds is
                Expected := Type_Of (W, Owner_Of ((U, S)));
             end if;
          end if;
-         Frame_Lists.Append (Frames, (Pending, (if Pending = Nothing then Expected else Nothing), 0));
-         Pending := Nothing;
+         Frame_Lists.Append
+           (Frames, (Pending.Sym, Pending, (if Pending.Sym = Nothing then Expected else Nothing), 0));
+         Pending := (others => <>);
          Expected := Argument_Type (Frames.Data (Frames.Count - 1), K + 1);
       end Open_Frame;
 
@@ -1704,7 +2124,7 @@ package body Worlds is
                   Expected := Nothing;
                when Semicolon =>
                   Frames.Count := Bottom;
-                  Pending := Nothing;
+                  Pending := (others => <>);
                   Expected := Nothing;
                when others =>
                   if V (U, K) = Comma and then Frames.Count > Bottom then
@@ -1728,7 +2148,7 @@ package body Worlds is
                         end if;
                      end if;
                      if Frames.Count > Bottom
-                          and then (Is_Delta or else V (U, K - 1) in Open_Paren | Comma | Bar)
+                          and then (Is_Delta or else V (U, K - 1) in Open_Paren | Comma | Bar | K_With)
                           and then V (U, K + 1) in Arrow | Bar
                           and then not (V (U, K - 1) = Bar and then Is_In_When (K))
                      then
@@ -1754,6 +2174,7 @@ package body Worlds is
       Mark_Tokens;
       Read_Withs;
       Read_Declarations;
+      Read_Layouts;
       Walk (0, Count);
       for S in 0 .. U.D.Symbols.Count - 1 loop
          if Is_Set (U.D.Symbols.Data (S).Init) and then Is_Set (U.D.Symbols.Data (S).Subtype_Mark) then
@@ -1782,6 +2203,8 @@ package body Worlds is
       Scope_Lists.Clear (Chains);
       Ref_Lists.Clear (Packages);
       Ref_Lists.Clear (Choices);
+      Ref_Lists.Clear (Lineage);
+      Ref_Lists.Clear (Renamings);
       Argument_Lists.Clear (Arguments);
    end Reset;
 
@@ -1812,6 +2235,9 @@ package body Worlds is
 begin
    Add_Words (Standard_Set, Standard_Names);
    Add_Words (Predefined_Set, Predefined_Names);
+   Add_Words
+     (Inherited_Set,
+      "shift_left shift_right shift_right_arithmetic rotate_left rotate_right initialize adjust finalize");
    Add_Words (Type_Classes, "boolean", Classes'Pos (Truth));
    Add_Words (Type_Classes, "integer natural positive long_integer short_integer", Classes'Pos (Whole));
    Add_Words (Type_Classes, "float long_float duration", Classes'Pos (Real));

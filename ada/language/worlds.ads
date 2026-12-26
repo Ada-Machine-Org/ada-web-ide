@@ -61,6 +61,7 @@ package Worlds is
       Links                     : Link_Lists.List;
       Declared_At, Completed_At : Maps.Map;  --  symbol to link
       Cache                     : Maps.Map;  --  unit, scope and name to a meaning
+      Cache_In_Uses             : Maps.Map;  --  unit, use clause and name to a meaning
       Meanings                  : Meaning_Lists.List;
       Withed                    : Maps.Map;  --  unit to the names its with clauses reach
       Segments                  : Segment_Lists.List;
@@ -75,8 +76,10 @@ package Worlds is
 
    function Canonical (W : World; R : Ref) return Ref;
    function Completion (W : World; R : Ref) return Ref;
-   function Look_Up (W : in out World; N : Name; Scope : Integer; Scope_Unit, U : Unit_Access) return Meanings;
-   function Follow (W : in out World; R : Ref; Depth : Natural := 0) return Ref;
+   function Look_Up  --  Use_At: where the use clause of U begins that the name is in
+     (W : in out World; N : Name; Scope : Integer; Scope_Unit, U : Unit_Access; Use_At : Integer := Model.None)
+      return Meanings;
+   function Follow (W : in out World; R : Ref) return Ref;
    function Type_Of (W : in out World; R : Ref) return Ref;
    function Withed (W : in out World; U : Unit_Access) return Segment;  --  of Withed_Names
 
