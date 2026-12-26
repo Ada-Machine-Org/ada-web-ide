@@ -26,7 +26,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Runtimes explained on request | Each runtime in the menu keeps its one line; a detailed description opens when asked for ([plan](#descriptions-of-the-runtimes)) | Planned; today only the one line |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
-| Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico and the Uno; the stack was compared with emulators, not with a board |
+| Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico, the Uno and the ESP32-C3, and compares tasks on the Pico with their stacks; compared with emulators, not with a board |
 | Code in the mouse-over looks as in the editor | Same colours, ligatures and layout as the source view, laid out for the width of the pop-up ([plan](#code-in-the-mouse-over)) | Planned; today plain text in the code font |
 | Disassembly view | The machine instructions of a subprogram, next to its source, for each target ([plan](#disassembly-view)) | Planned |
 | Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([details](#shared-sessions-stretch-goal)) | **Works within one network**, with a link and a reply code; tried only with several browser windows on one computer. Different networks need a relay |
@@ -84,7 +84,7 @@ data/          package specs from ada-machine, sample projects
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime for a small one, 226 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime for a small one, 255 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
@@ -197,12 +197,13 @@ Crates from the index are planned once for the project: `ada-machine.lock` holds
 Pointing at a procedure or function also shows what it costs on each selected target, as of the last build. Ctrl+I shows the same at the cursor, and the command Costs lists all subprograms of the project by deepest stack.
 
 - **Source of the figures:** the Ada module `costs` reads the linked ELF file. It decodes the instructions of each subprogram and follows the stack pointer along every path. On AVR the return address is included.
-- **Boards:** the module reads Cortex-M0+ and AVR. It does not read RISC-V yet, so there are no costs for the ESP32-C3; the hover and the list say so.
+- **Boards:** the module reads Cortex-M0+, AVR and RISC-V as the ESP32-C3 has it (RV32IMC). An instruction it does not know, or a jump it cannot follow, gives "at least" with the reason.
+- **Tasks:** on the Pico the hover and the list show what each task needs of its Storage_Size, and warn when it is too small; Check warns too. The size is read from the debug information of the program: 4,096 bytes if nothing is given, 512 at least. The needs include the runtime's part around the task body and 36 bytes that an interrupt or a change of tasks saves on the task's stack. Interrupt handlers have a stack of their own, 1,024 bytes, which is not compared. The runtime does not notice an overflow; the task overwrites other variables.
 - **Limits:** recursion has no upper limit. Calls through access values, dispatching and frames whose size depends on data give a lower bound, shown as "at least". Interrupts come on top. A failing check is shown separately. The number of instructions says nothing about loops, so it is not a running time.
 - **Names:** the project's units are compiled with `-g`, so that the ELF file says which subprogram comes from which line. The image stays the same.
 - **Inlining:** link-time optimisation merges many small subprograms into their callers. The hover then says "inlined into" and the caller; unused ones are "not in the program".
-- **Check:** `test/costs/check.mjs` compares the figures with objdump, LLVM's notes and the stack measured in rp2040js and simavr.
-- **Open:** comparing each task with its own stack size; measurements on real boards.
+- **Check:** `test/costs/check.mjs` compares the figures with objdump, LLVM's notes and the stack measured in rp2040js, simavr and Espressif's QEMU. In no program was the measured stack deeper than a figure without "at least". `test/costs/build.mjs` builds the programs for the ESP32-C3 and with tasks; there the stack of each task is measured in rp2040js.
+- **Open:** measurements on real boards. The size of a stack that is only known at run time, such as one that depends on a discriminant, is "not known". Tasks in crates are not listed, because crates are compiled without `-g`. The stack for interrupts is not checked.
 
 ## Shared sessions (stretch goal)
 
@@ -315,7 +316,7 @@ The page becomes a web app that can be installed and works without a network. A 
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates. **Done**, except for a try against the live GitHub API. Crates on gitlab.com work: two were loaded from the real host with Node, and one of them by the page in Chromium. Open: codeberg.org and other origins |
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the proposal](#parser) is accepted, else the symbol model |
-| 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
+| 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for all three boards**, with the stack of each task on the Pico |
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([plan](#offline-web-app)) |
 | 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([plan](#descriptions-of-the-runtimes)) |
 | 11. Code in the mouse-over | A declaration in the pop-up has the same colours, fonts and layout as in an editor of that width ([plan](#code-in-the-mouse-over)) |

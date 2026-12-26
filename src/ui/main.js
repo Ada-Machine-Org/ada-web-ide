@@ -174,8 +174,8 @@ async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll(); if (!complete(app, () => make(send))) return
   waiting = boards.waiting = null
-  const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map(); costs.begin(app, kitOf)
-  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => { const prog = program(stored, id, library); return [id, { kit: kitOf(id, prog), prog }] }))
+  const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map()
+  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => { const prog = program(stored, id, library); return [id, { kit: kitOf(id, prog), prog }] })); costs.begin(app, id => !jobs.has(id) || jobs.get(id).kit)
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
   panel.show('build')
   const flash = async id => {

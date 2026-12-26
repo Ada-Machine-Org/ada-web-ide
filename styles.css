@@ -126,7 +126,7 @@ dialog { color: var(--ink); background: var(--raise); border: 1px solid var(--li
 a { color: inherit; text-underline-offset: 2px; }
 a:hover { text-decoration-thickness: 2px; }
 .costs { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); font-size: 13px } .hover .costs p { margin-top: 2px } .costs.old { color: var(--dim) } .about-name { width: auto; max-width: min(520px, calc(100vw - 16px)); padding: 3px 4px }
-.cost { border-collapse: collapse; font-variant-numeric: tabular-nums } .cost th { text-align: left; font-weight: 500; font-size: 13px; color: var(--dim); white-space: nowrap } .cost td, .cost th { padding: 2px 18px 2px 2px; vertical-align: baseline } .cost .n { text-align: right; white-space: nowrap } .cost td .link { font: 13.5px/1.5 var(--code); text-align: left }
+.cost { border-collapse: collapse; font-variant-numeric: tabular-nums } .cost th { text-align: left; font-weight: 500; font-size: 13px; color: var(--dim); white-space: nowrap } .cost td, .cost th { padding: 2px 18px 2px 2px; vertical-align: baseline } .cost .n { text-align: right; white-space: nowrap } .cost caption { text-align: left; font-weight: 600; font-size: 13px; padding: 2px 0 } .cost .short { color: var(--warn); font-weight: 600 } #stacks { margin-bottom: 4px } #stacks td { white-space: nowrap } #stacks td:last-child { white-space: normal; min-width: 240px } #stacks ~ #costs { margin-top: 10px } .cost td .link { font: 13.5px/1.5 var(--code); text-align: left }
 
 /* Shared sessions: one colour per person, always together with the name or its first letter */
 :root { --p0: #9a5b00; --p1: #0b6e99; --p2: #a3307e; --p3: #3a7a2e; --p4: #6a45b8 }

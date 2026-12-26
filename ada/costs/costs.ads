@@ -10,12 +10,14 @@
 --  There is one call (package Bridge):
 --
 --    Name     Arguments       Bytes          Answer
---    analyse  { declared }    the ELF file   { subprograms, declared }
+--    analyse  { declared,     the ELF file   { subprograms, declared, start }
+--               room }
 --
---  declared, which may be left out: [{ name, places: [{ file, first, last }], instance }], the subprograms of the
+--  declared, which may be left out: [{ name, places: [{ file, first, last }], instance, task }], the subprograms of the
 --  project by expanded Ada name in lower case, with the lines where their declaration and body start, from 1 on. file
 --  is the name the compiler was given. instance: it comes from an instance of a generic and is found by its name alone,
---  because its code stands at the generic's place.
+--  because its code stands at the generic's place. task: it is a task or a task type.
+--  room: the bytes for the stack of the start procedure; may be left out.
 --  In the answer, declared is in the order of the question. Subprograms are referred to by index, from 0.
 --    subprograms: { name, title, address, size, instructions, stack, dynamic, calls, total, atLeast,
 --                   path, why, failing }:
@@ -29,12 +31,23 @@
 --                   failing: { total, atLeast, path, why } if they differ once a check fails and the last chance
 --                   handler runs
 --    what: "recursion", "data" (frame with dynamic parts), "calls" (through access values or dispatching), "stack"
---    (stack replaced)
+--    (stack replaced), "unknown" (instructions that Stack_Flow does not know)
 --    declared: { own: [index], inlined, into: [index] }
 --                   own: its code, more than one for a subprogram of a generic with several instances,
 --                   inlined: there are copies of it inside others, into: those others
+--                   task, for tasks: { total, atLeast, why, failing, saved, stacks: [{ name, count, size, fits, address }] },
+--                   or null if the program has no such task
+--                   total: what the stack has to hold: the body, what the runtime calls around it, and saved bytes for the
+--                   registers that an interrupt or a change of tasks leaves there; the rest as above. With several bodies,
+--                   from instances, that of the deepest.
+--                   stacks: the tasks of this declaration, count more than one for an array; empty if the sizes could not
+--                   be found, because they are only known at run time. size: Storage_Size as the runtime takes it.
+--                   fits: "yes", "no", "failing" (only too small once a check fails), "unknown" (total is a lower bound
+--                   below the size, or without limit)
+--    start, only in programs with tasks and with room: { total, atLeast, why, failing, saved, fits } of the stack the
+--    program starts on, for elaboration and the start procedure
 --  All stack figures are in bytes. With "recursion", path ends where the circle closes.
---  Interrupts are not part of any figure. The source position needs debug information (gnat1 -g), all else does not.
+--  Interrupts are not part of any figure, except those of tasks. The source position needs debug information (gnat1 -g), all else does not.
 --
 --  Errors: Program_Image.Not_Supported with a message for what is no ELF file or for another processor; other
 --  exceptions if the file is damaged. Nothing is kept from one call to the next.
