@@ -5,8 +5,8 @@ with Ada.Strings.Unbounded;
 with Bridge;
 with Interfaces;
 
---  The ELF file of a program for Thumb (ARMv6-M), AVR or RISC-V with 32 bits: its code, its symbols, and what in the code is data.
---  Costs loads it; Stack_Flow and Debug_Lines read from it. There is one file at a time.
+--  The ELF file of a program for Thumb (ARMv6-M), AVR or RISC-V with 32 bits: its code, its symbols, and what in the
+--  code is data. Costs loads it; Stack_Flow and Debug_Lines read from it. There is one file at a time.
 --
 --  An address is one of the program's memory, a position one in the file, from 0 on. Addresses of code count bytes, on
 --  AVR too, where the processor counts words of two bytes; on Thumb they are without the lowest bit, which only says

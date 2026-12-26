@@ -47,7 +47,8 @@
 --    start, only in programs with tasks and with room: { total, atLeast, why, failing, saved, fits } of the stack the
 --    program starts on, for elaboration and the start procedure
 --  All stack figures are in bytes. With "recursion", path ends where the circle closes.
---  Interrupts are not part of any figure, except those of tasks. The source position needs debug information (gnat1 -g), all else does not.
+--  Interrupts are not part of any figure, except those of tasks. The source position needs debug information (gnat1
+--  -g), all else does not.
 --
 --  Errors: Program_Image.Not_Supported with a message for what is no ELF file or for another processor; other
 --  exceptions if the file is damaged. Nothing is kept from one call to the next.

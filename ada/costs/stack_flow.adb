@@ -272,8 +272,8 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Switch;
 
-      --  If the last instruction of a subprogram is a call, it does not return. This also holds in those that Self jumps
-      --  to. Subprograms without a size may run into the next one.
+      --  If the last instruction of a subprogram is a call, it does not return. This also holds in those that Self
+      --  jumps to. Subprograms without a size may run into the next one.
       procedure After_Call (Address, Next : Word; S : State) is
          H : constant Integer := (if Inside (Address) then None else Holder (Address));
          Last : constant Boolean := (if Inside (Address) then Self.Sized and then not Inside (Next)
@@ -865,8 +865,8 @@ package body Stack_Flow with SPARK_Mode => Off is
             end return;
          end Added_Registers;
 
-         --  A place in the stack, rounded down to a multiple of To. On entry the stack pointer is a multiple of 16. How it
-         --  stands to larger powers of two depends on the callers; the deepest of these places counts.
+         --  A place in the stack, rounded down to a multiple of To. On entry the stack pointer is a multiple of 16. How
+         --  it stands to larger powers of two depends on the callers; the deepest of these places counts.
          function Aligned (V : Value; To : Positive) return Value is
            (if V.Amount not in -Most .. Most then (others => <>)
             elsif To <= 16 then (Stack, V.Amount - V.Amount mod To, 0)
@@ -950,9 +950,10 @@ package body Stack_Flow with SPARK_Mode => Off is
             end if;
          end Give_Up;
 
-         --  A jump through a table: its words from Base on plus Distance, as far as that gives places in this subprogram.
-         --  LLVM's tables hold addresses. There, too many of them do no harm: they are targets of the subprogram's next
-         --  table. GCC's hold distances from the table, so the next table, with other distances, has to be the end.
+         --  A jump through a table: its words from Base on plus Distance, as far as that gives places in this
+         --  subprogram. LLVM's tables hold addresses. There, too many of them do no harm: they are targets of the
+         --  subprogram's next table. GCC's hold distances from the table, so the next table, with other distances, has
+         --  to be the end.
          procedure Through_Table (Base, Distance : Word) is
             At_Entry : Word := Base;
             Target   : Word;
@@ -973,8 +974,8 @@ package body Stack_Flow with SPARK_Mode => Off is
             end if;
          end Through_Table;
 
-         --  A jump to To that leaves the address of the next instruction in register Link. x0 as Link: nothing comes back.
-         --  t0 is used for helpers that make or remove the caller's frame, so these are followed like jumps.
+         --  A jump to To that leaves the address of the next instruction in register Link. x0 as Link: nothing comes
+         --  back. t0 is used for helpers that make or remove the caller's frame, so these are followed like jumps.
          procedure Leave (Link : Natural; To : Value) is
             Target : constant Word := (if To.Kind = Fixed then To_Word (To.Amount) and not 1 else 0);
          begin
@@ -1011,8 +1012,8 @@ package body Stack_Flow with SPARK_Mode => Off is
 
          function Bit (N : Natural) return Natural is (Bits (I, N, 1));
 
-         --  Instructions of two bytes: the last two bits and the first three say which. Short is one of the registers x8 to
-         --  x15, for which there are three bits.
+         --  Instructions of two bytes: the last two bits and the first three say which. Short is one of the registers
+         --  x8 to x15, for which there are three bits.
          procedure Compressed is
             function Short (First : Natural) return Natural is (8 + Bits (I, First, 3));
             Rd    : constant Natural := Bits (I, 7, 5);

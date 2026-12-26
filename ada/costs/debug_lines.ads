@@ -5,9 +5,9 @@ with Ada.Strings.Unbounded;
 with Program_Image;
 
 --  What the debug information (DWARF 2 to 4, as GNAT-LLVM writes it) says about subprograms: where each is in the
---  source, and which ones were merged into others; and about tasks: how large their stacks are. Units in another version are passed over.
---  Costs uses it to find the declarations of the project in the program. The format is described in "DWARF Debugging
---  Information Format", version 4 (dwarfstd.org).
+--  source, and which ones were merged into others; and about tasks: how large their stacks are. Units in another
+--  version are passed over. Costs uses it to find the declarations of the project in the program. The format is
+--  described in "DWARF Debugging Information Format", version 4 (dwarfstd.org).
 package Debug_Lines with SPARK_Mode => Off is
 
    use Ada.Strings.Unbounded;
@@ -31,8 +31,8 @@ package Debug_Lines with SPARK_Mode => Off is
    package Copy_Vectors is new Ada.Containers.Vectors (Positive, Copy);
 
    --  A variable that is a task or holds some. A task without a type is such a variable too. The runtimes with tasks of
-   --  this IDE keep the stack in the task's own record, where GNAT has made it as large as the runtime will take it to be:
-   --  the Storage_Size, at least the runtime's minimum, or its default if none is given.
+   --  this IDE keep the stack in the task's own record, where GNAT has made it as large as the runtime will take it to
+   --  be: the Storage_Size, at least the runtime's minimum, or its default if none is given.
    type Task_Stack is record
       Name  : Unbounded_String;                             --  as in the symbol table; ".x" for a component x
       File  : Unbounded_String;                             --  where the task or its type is declared
@@ -45,9 +45,10 @@ package Debug_Lines with SPARK_Mode => Off is
 
    Entities : Entity_Vectors.Vector;
    Copies   : Copy_Vectors.Vector;
-   Stacks   : Stack_Vectors.Vector;
+
    --  Without tasks whose size is only known at run time, because it depends on a discriminant; GNAT describes those
    --  in no way that could be read here.
+   Stacks   : Stack_Vectors.Vector;
 
    --  Fills Entities, Copies and Stacks from the file in Program_Image. All stay empty if there is no debug information
    --  or if it has a form of data that is not known here.

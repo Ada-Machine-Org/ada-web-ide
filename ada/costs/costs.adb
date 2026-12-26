@@ -97,8 +97,8 @@ package body Costs is
       (+"Oadd", +"+"), (+"Osubtract", +"-"), (+"Oconcat", +"&"), (+"Omultiply", +"*"), (+"Odivide", +"/"),
       (+"Oexpon", +"**")];
 
-   --  Bodies of tasks end in TKB, those of task types in TB; protected operations in P with the lock and N without it; entry bodies in _E and a
-   --  number and s
+   --  Bodies of tasks end in TKB, those of task types in TB; protected operations in P with the lock and N without it;
+   --  entry bodies in _E and a number and s
    function Without_Ending (Name : String) return String is
       At_Entry : constant Natural := Index (Name, "_E", Ada.Strings.Backward);
    begin
@@ -314,8 +314,8 @@ package body Costs is
       Unknown : Natural := 0;
    begin
       return Whole : Bounds do
-         --  The wrapper finds the body by its address. If the program sets a handler for tasks that end, there is a second
-         --  call like this, and nothing is known about that one.
+         --  The wrapper finds the body by its address. If the program sets a handler for tasks that end, there is a
+         --  second call like this, and nothing is known about that one.
          Gather (Wrapper, F, Whole, For_Unknown => Task_Body);
          for C of F.Calls loop
             Unknown := Unknown + Boolean'Pos (not C.Known);
@@ -329,7 +329,8 @@ package body Costs is
       end return;
    end Needs;
 
-   --  Whether a stack of Size bytes is enough, also when a check fails. "no" also holds for a lower bound that is beyond it.
+   --  Whether a stack of Size bytes is enough, also when a check fails. "no" also holds for a lower bound that is
+   --  beyond it.
    function Fits (Whole : Bounds; Size : Natural) return String is
      (if Whole (Usual).Total > Size then "no"
       elsif Whole (Failing).Total > Size then "failing"

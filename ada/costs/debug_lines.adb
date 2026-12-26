@@ -46,8 +46,8 @@ package body Debug_Lines with SPARK_Mode => Off is
    --  By offset
    package Item_Maps is new Ada.Containers.Ordered_Maps (Natural, Item);
 
-   --  A variable, a type, or a part of one: component or range. Those are found through their Parent. All offsets are in
-   --  .debug_info, 0 if there is none.
+   --  A variable, a type, or a part of one: component or range. Those are found through their Parent. All offsets are
+   --  in .debug_info, 0 if there is none.
    type Shape is record
       Tag, Parent, Of_Type : Natural := 0;
       Name, File           : Unbounded_String;
