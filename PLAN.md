@@ -25,7 +25,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
-| Costs of each subprogram on hover | Stack use and, if possible, a measure of complexity such as the number of instructions ([plan](#costs-of-each-subprogram)) | Planned only |
+| Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico and the Uno; the stack was compared with emulators, not with a board |
 | Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([plan](#shared-sessions-stretch-goal)) | Planned only |
 
 Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
@@ -79,7 +79,7 @@ data/          package specs from ada-machine, sample projects
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on; an Ada exception becomes a JavaScript error.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime for a small one, 226 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on; an Ada exception becomes a JavaScript error.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
@@ -157,13 +157,14 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 
 ## Costs of each subprogram
 
-Goal: pointing at a procedure or function also shows what it costs on each selected target, as of the last build.
+Pointing at a procedure or function also shows what it costs on each selected target, as of the last build. Ctrl+I shows the same at the cursor, and the command Costs lists all subprograms of the project by deepest stack.
 
-- **Stack use:** the image already contains the fixed stack frame of each subprogram (`stackFrames` in `src/compiler/image.js`), which the build uses to refuse programs that cannot fit. Not included: frames whose size depends on data. The figure of most use is the frame plus the deepest path of calls. That needs the call graph, and has no upper limit for recursion, calls through access values and dispatching calls.
-- **Complexity:** the number of machine instructions, or the size in bytes, can be taken from the image. It says nothing about loops, so it is not a running time. Cyclomatic complexity would come from the source and be the same on every target.
-- **Inlining:** link-time optimisation merges many small subprograms into their callers. These have no figures of their own; the hover says "inlined" instead of 0.
-- **Generics and overloading:** an instance has figures of its own. Names in the image have to be matched to declarations in the source, including overloaded ones.
-- **Age:** after an edit the figures are marked as out of date until the next build.
+- **Source of the figures:** the Ada module `costs` reads the linked ELF file. It decodes the instructions of each subprogram and follows the stack pointer along every path. On AVR the return address is included.
+- **Limits:** recursion has no upper limit. Calls through access values, dispatching and frames whose size depends on data give a lower bound, shown as "at least". Interrupts come on top. A failing check is shown separately. The number of instructions says nothing about loops, so it is not a running time.
+- **Names:** the project's units are compiled with `-g`, so that the ELF file says which subprogram comes from which line. The image stays the same.
+- **Inlining:** link-time optimisation merges many small subprograms into their callers. The hover then says "inlined into" and the caller; unused ones are "not in the program".
+- **Check:** `test/costs/check.mjs` compares the figures with objdump, LLVM's notes and the stack measured in rp2040js and simavr.
+- **Open:** comparing each task with its own stack size; measurements on real boards.
 
 ## Shared sessions (stretch goal)
 
@@ -221,7 +222,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the experiment](#parser) succeeds, else the symbol model |
-| 8. Costs on hover | Pointing at a subprogram shows its stack use and instruction count for each target, from the last build |
+| 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it |
 
 ## Licences

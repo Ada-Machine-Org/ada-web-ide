@@ -28,8 +28,9 @@ The first Check or Upload loads the compiler, about 14 MB for one board. Drafts 
 3. Open Targets, add ESP32-C3 and remove Uno. Runtime now offers light-tasking. Choose it, add Uno again, and the runtime drops back to light.
 4. In `Main`, change `Healthy : Boolean;` to `Healthy : Boolean := 3;` and press Check. The compiler's message appears at its place.
 5. Undo it, press Check and save the UF2 file for the Pico.
-6. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
-7. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
+6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes for each target. The command Costs lists them all.
+7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
+8. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
 
 ## Upload to the Pico
 
@@ -64,6 +65,7 @@ npm test
 [experiments/native-compiler](experiments/native-compiler/README.md): real Ada Machine programs, built with GNAT-LLVM and run in emulators.
 [experiments/browser-compiler](experiments/browser-compiler/README.md): how the compiler in `compiler/` is built and checked.
 [experiments/serial](experiments/serial/README.md): upload to the Uno with its real bootloaders, and the monitor, in emulators.
+`WORK=... node test/costs/check.mjs` compares the costs with objdump and with the stack measured in the emulators. It needs the folder made by `experiments/native-compiler/setup.sh`, after `experiments/browser-compiler/check.mjs`.
 
 ## Privacy
 
