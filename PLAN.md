@@ -87,7 +87,7 @@ data/          package specs from ada-machine, sample projects, facts about the 
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs` and 316 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error. A module can contain units of another one, which its file `uses` lists: `ada/build/` has the lexer of `ada/language/`.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs` and 321 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error. A module can contain units of another one, which its file `uses` lists: `ada/build/` has the lexer of `ada/language/`.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
@@ -118,7 +118,7 @@ Compiler and analysis then run in workers, so that the source view never waits.
 - **Corrected** on the way, each with a test: names in comments end where a word ends, in any script, and new names may have letters beyond ASCII, except for packages, because files are named after them. Statements can be extracted where `begin` is not alone on its line. Comments between with clauses and arguments stay. Lines that end with CR LF are removed as a whole. "Create body" leaves out imported subprograms. Where the JavaScript stopped with an exception, there is a plan or a reason.
 - **Speed**, measured in Node: after a typed letter, analysis of the project, the meaning of the names in the text and the declarations that the package list shows, median of three runs each in turn: 1.3 ms for the largest sample project (JavaScript: 1.7 ms), 15 ms in a text of 3,009 lines (18 ms), 5 ms in a small text next to it (8 ms). Garbage collection comes on top; with it, both versions need about the same processor time in the long text. Finding all places of a name takes about 1 ms there (JavaScript: 0.5 ms).
 - **Size of a text:** a change of a text with 1.7 MB works. A single string or name longer than about 1 MB does not fit on the stack of the module and stops it, as before.
-- **Cost:** `language.wasm` has 316 KB compressed instead of 173 KB. While somebody types, its memory grows until the browser collects what is no longer used: in Node to 54 to 87 MB with a text of 3,000 lines (JavaScript: 39 to 54 MB) and to 22 to 33 MB with the largest sample project (14 to 15 MB); it did not grow further.
+- **Cost:** `language.wasm` has 321 KB compressed instead of 173 KB. While somebody types, its memory grows until the browser collects what is no longer used: in Node to 54 to 87 MB with a text of 3,000 lines (JavaScript: 39 to 54 MB) and to 22 to 33 MB with the largest sample project (14 to 15 MB); it did not grow further.
 - **Not proved:** these packages keep their run-time checks. No proved unit was changed.
 
 ### Proof with GNATprove
@@ -191,7 +191,7 @@ Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of
 - **Steps:** `start` gets the project's texts and the names of the library's files, and answers with jobs. JavaScript runs them side by side in its workers and passes each result to `next`, which names further jobs, until the answer is an image, a list of errors or a sentence why the program does not fit. The Ada module never waits and holds no files of the library.
 - **Still JavaScript:** workers, the files kept in memory (WASI), loading, the times, and results of library units kept for the next build. The image for the ESP32-C3 comes from `ada/esp/`.
 - **Compared** with the former JavaScript, kept in `test/reference/`, by `test/build.test.mjs`: the same calls of the tools with the same files, and byte for byte the same images, for the samples with each of the four runtimes; the same messages and places for broken programs, for crates with errors and for thousands of changed or random outputs. One difference: if library units are kept from an earlier build, the progress names units in another order.
-- **Time:** the plan takes 2 to 13 ms of a build of 0.5 to 1 s, measured in Node; before it was 0.3 to 1.6 ms. Loading the module (245 KB compressed) takes 8 ms there.
+- **Time:** the plan takes 2 to 13 ms of a build of 0.5 to 1 s, measured in Node; before it was 0.3 to 1.6 ms. Loading the module (247 KB compressed) takes 8 ms there.
 
 ## Alire and several targets
 
