@@ -50,6 +50,12 @@ test('nothing is written to a chip that is another one, locked, or silent', asyn
   assert.ok(untouched(await fails('chip', /not an ESP32-C3/, /ESP32-S3.*Nothing was written/))); assert.ok(untouched(await fails('locked', /locked/, /Nothing was written/)))
   assert.ok(untouched(await fails('silent', /does not answer/, /Hold BOOT/))); assert.ok(untouched(await fails('busy', /No access/, /Another program/)))
 })
+test('a board that keeps its program is started again, and the reason stays readable if its port is gone', async () => {
+  for (const usb of [true, false]) for (const [trouble, why] of [['chip', /ESP32-S3.*Press RESET/], ['locked', /locked.*Press RESET/]]) { const b = new FakeEsp(trouble, { usb }); await assert.rejects(write(b, bytes(9000)), e => e instanceof UploadError && why.test(`${e.title}: ${e.message}`)); assert.equal(b.mode, 'program', `${trouble}, ${usb}`); assert.deepEqual(b.lines.at(-1), [false, false]); assert.equal(b.opened, 0) }
+  const b = new FakeEsp('chip'), answer = b.answer.bind(b); b.answer = (op, ...x) => { answer(op, ...x); if (op === 0x14) b.connected = false }; await assert.rejects(write(b, bytes(9000)), e => e instanceof UploadError && /not an ESP32-C3/.test(e.title))
+  const mute = new FakeEsp(), say = mute.answer.bind(mute); mute.answer = (op, ...x) => { if (op !== 0x0b) say(op, ...x) }; await assert.rejects(write(mute, bytes(9000)), e => /stopped/.test(e.title) && /Press RESET/.test(e.message)); assert.equal(mute.mode, 'program'); assert.ok(untouched(mute))
+  assert.equal((await fails('damaged', /not arrive intact/, /worn out\.$/)).mode, 'loader', 'nothing is left to start')
+})
 test('a broken upload leaves no program that could start half', async () => {
   let b = await fails('unplugged', /stopped/, /does not answer any more/); assert.ok(b.flash.slice(0, 4096).every(x => x === 255))
   b = await fails('damaged', /not arrive intact/, /Try again/); assert.ok(b.flash.slice(0, 4096).every(x => x === 255))

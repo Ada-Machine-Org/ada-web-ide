@@ -104,11 +104,23 @@ package body Esp_Loader is
       To.Get ("lines").Append (Line);
    end Lines;
 
+   --  Resets the chip so that it runs the program in its flash memory
+   procedure Add_Restart (To : JSON.Value) is
+   begin
+      Lines (To, DTR => False, RTS => True,  Ms => (if Is_Usb then 200 else 100));
+      Lines (To, DTR => False, RTS => False, Ms => 0);
+   end Add_Restart;
+
+   --  Until something is erased, a board in its loader still has its program. So it is started again.
    function Failure (Title, Text : String) return JSON.Value is
+      Restarts : constant Boolean := Phase in Identify .. Describe_Flash;
    begin
       return R : constant JSON.Value := Step ("failed") do
          R.Set ("title", Title);
-         R.Set ("text", Text);
+         R.Set ("text", Text & (if Restarts then " Press RESET if the program on the board does not run." else ""));
+         if Restarts then
+            Add_Restart (R);
+         end if;
          Phase := Idle;
       end return;
    end Failure;
@@ -218,8 +230,7 @@ package body Esp_Loader is
       Said := 0;
       Left := 1_500;
       return R : constant JSON.Value := Step (Wait => Left) do
-         Lines (R, DTR => False, RTS => True,  Ms => (if Is_Usb then 200 else 100));
-         Lines (R, DTR => False, RTS => False, Ms => 0);
+         Add_Restart (R);
       end return;
    end Begin_Restart;
 

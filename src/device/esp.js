@@ -41,18 +41,19 @@ export async function write(port, image, progress = () => {}) {
   const esp = await load('esp'); let line, r = esp.exchange('start', { usb: isOwn(port) }, image)
   progress('Connect', 0)
   try { await port.open({ baudRate: 115200, bufferSize: 16384 }) } catch (e) { throw access(e) }
+  const signal = async lines => { for (const l of lines) { await port.setSignals({ dataTerminalReady: l.dtr, requestToSend: l.rts }); await sleep(l.ms) } }
   try {
     line = new Line(port)
     while (r.value.state === 'go') {
       const s = r.value; progress(s.step, s.at); let ms = 0, got = new Uint8Array(0)
       try {
-        if (s.lines) { for (const l of s.lines) { await port.setSignals({ dataTerminalReady: l.dtr, requestToSend: l.rts }); await sleep(l.ms) } if (s.step !== 'Start') await line.read(0) }
+        if (s.lines) { await signal(s.lines); if (s.step !== 'Start') await line.read(0) }
         if (r.data.length) { let t; const late = new Promise((_, no) => { t = setTimeout(() => no(new Error('the port takes no data')), 10000) }); await Promise.race([line.writer.write(r.data), late]).finally(() => clearTimeout(t)) }
         const t = performance.now(); got = await line.read(s.wait); ms = Math.ceil(performance.now() - t)
       } catch (e) { console.info('The port:', e.message); line.gone = true }
       r = esp.exchange('next', { ms, gone: line.gone && !got.length }, got)
     }
-    if (r.value.state === 'failed') throw new UploadError(r.value.title, r.value.text)
+    if (r.value.state === 'failed') { try { await signal(r.value.lines ?? []) } catch (e) { console.info('The port:', e.message) } throw new UploadError(r.value.title, r.value.text) }
     progress('Start', 1); return { started: r.value.started, text: r.value.text ?? null }
   } finally { await Promise.race([(async () => line ? line.close() : port.close())().catch(() => {}), sleep(1000)]) }
 }
