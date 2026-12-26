@@ -77,6 +77,7 @@ npm test
 [experiments/native-compiler](experiments/native-compiler/README.md): real Ada Machine programs, built with GNAT-LLVM and run in emulators.
 [experiments/browser-compiler](experiments/browser-compiler/README.md): how the compiler in `compiler/` is built and checked.
 [experiments/serial](experiments/serial/README.md): upload to the Uno with its real bootloaders, and the monitor, in emulators.
+[experiments/libadalang](experiments/libadalang/README.md): Libadalang as WebAssembly, measured for name resolution and refactoring; not used by the page yet.
 `WORK=... node test/costs/check.mjs` compares the costs with objdump and with the stack measured in the emulators. It needs the folder made by `experiments/native-compiler/setup.sh`, after `experiments/browser-compiler/check.mjs`.
 
 ## Privacy

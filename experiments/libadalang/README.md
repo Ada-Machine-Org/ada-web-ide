@@ -1,4 +1,4 @@
-# Experiment 3: Libadalang in the browser
+# Experiment 5: Libadalang in the browser
 
 Question from [PLAN.md](../../PLAN.md): can Libadalang run as WebAssembly and take over name resolution and refactoring?
 
