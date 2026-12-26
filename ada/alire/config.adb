@@ -17,9 +17,43 @@ package body Config is
          raise Error with "expected a whole number"
       elsif abs V.Num >= 9.0e15 then raise Error with "one of its settings has a number too large to be kept exactly"
       else Trim (Long_Long_Integer'Image (Long_Long_Integer (V.Num))));
+
+   --  A number as a real literal of Ada that reads back to the same value. JSON.Image gives the digits, as many as that
+   --  takes; here they get a point and lose what says nothing: zeros at the end, and exponents of numbers that are
+   --  easily read without one.
    function Real (V : JSON.Value) return String is
-     (if V.Kind = JSON.Number_Kind then Trim (Long_Float'Image (Long_Float (V.Num))) else raise Error
-       with "expected a number");
+      S         : constant String := (if V.Kind = JSON.Number_Kind then JSON.Image (V) else raise Error
+        with "expected a number");
+      Sign      : constant String := (if Starts (S, "-") then "-" else "");
+      Digit     : Unbounded_String;                             --  without the point
+      Exponent  : Integer := -1;                                --  of the first digit
+      Has_Point : Boolean := False;
+   begin
+      for I in S'First + Sign'Length .. S'Last loop
+         if S (I) = 'E' then
+            Exponent := Exponent + Integer'Value (S (I + 1 .. S'Last));
+            exit;
+         elsif S (I) = '.' then
+            Has_Point := True;
+         else
+            Append (Digit, S (I));
+            Exponent := Exponent + (if Has_Point then 0 else 1);
+         end if;
+      end loop;
+      while Length (Digit) > 1 and then Element (Digit, Length (Digit)) = '0' loop
+         Head (Digit, Length (Digit) - 1);
+      end loop;
+      if Exponent in -4 .. -1 then
+         return Sign & "0." & [1 .. -1 - Exponent => '0'] & To_String (Digit);
+      elsif Exponent in 0 .. 15 then
+         if Length (Digit) < Exponent + 2 then
+            Head (Digit, Exponent + 2, '0');
+         end if;
+         return Sign & Slice (Digit, 1, Exponent + 1) & "." & Slice (Digit, Exponent + 2, Length (Digit));
+      end if;
+      return Sign & Element (Digit, 1) & "." & (if Length (Digit) = 1 then "0" else Slice (Digit, 2, Length (Digit)))
+        & "E" & (if Exponent < 0 then "-" else "+") & Trim (Integer'Image (abs Exponent));
+   end Real;
 
    type Forms is (As_Ada, As_Project);
 

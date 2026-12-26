@@ -117,6 +117,11 @@ test('project files: folders, scenario variables, names and settings', () => {
   const p = plan({ 'x.gpr': 'with "config/x_config.gpr";\nproject X is\n for Source_Dirs use ("src", "config");\nend X;', 'src/x.ads': x }, '[configuration.variables]\nSize = {type = "Integer", first = 1, last = 9, default = 4}\nMode = {type = "Enum", values = ["fast", "small"], default = "small"}\n[configuration.values]\nx.Size = 7\n')
   assert.deepEqual(names(p), ['x.ads']); assert.match(p.generated['x_config.ads'], /Size : constant := 7;/); assert.match(p.generated['x_config.ads'], /type Mode_Kind is \(fast, small\);\s+Mode : constant Mode_Kind := small;/i)
 })
+test('settings with fractions keep their value and are real literals of Ada', () => {
+  const x = 'package X is\nend X;\n', literal = (value, more = '') => /^ {3}R : constant := (.*);$/m.exec(plan({ 'x.gpr': 'project X is\nend X;', 'x.ads': x }, `[configuration.variables]\nR = {type = "Real", default = ${value}${more}}\n`).generated['x_config.ads'])[1]
+  for (const [v, want] of [['0.30000000000000004', '0.30000000000000004'], ['0.1', '0.1'], ['-2.5', '-2.5'], ['5.0', '5.0'], ['-7', '-7.0'], ['0.0', '0.0'], ['1234.5678', '1234.5678'], ['0.001', '0.001'], ['1e100', '1.0E+100'], ['6.02214076e23', '6.02214076E+23'], ['1.7976931348623157e308', '1.7976931348623157E+308'], ['1.5e-9', '1.5E-9'], ['9007199254740993.0', '9007199254740992.0'], ['123456789012345678.0', '1.2345678901234568E+17']]) { assert.equal(literal(v), want, v); assert.equal(+want, +v) }
+  assert.equal(literal('1.5', ', first = 0.30000000000000004'), '1.5')
+})
 test('project files: names without dots, folders left out, folders of other projects and separators', () => {
   const x = 'package X is\nend X;\n', g = b => `project X is\n${b}\nend X;`, src = { 'src/x.ads': x, 'src/a/y.ads': x, 'src/a/b/z.ads': x }
   assert.deepEqual(names(plan({ 'x.gpr': g('package Naming is\n for Dot_Replacement use "";\nend Naming;'), 'x.ads': x })), ['x.ads'])
