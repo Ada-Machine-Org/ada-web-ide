@@ -16,7 +16,7 @@ fetch alr e3b32cb0afe981b23d1a68da77452cf81ee1d82de8ebaf01c5e233be8b463fbe $gh/a
 fetch "" 53b2723b590207c678c5a52c095e9150d2afa60e7f66a1c26d188ff59d29c778 $gh/raspberrypi/pico-bootrom-rp2040/releases/download/b1/b1.elf & e=$!
 for p in $a $b $c $d $e; do wait $p; done
 cd "$work"
-[ -d ada-machine ] || { git clone -q $gh/Ada-Machine-Org/ada-machine ada-machine; git -C ada-machine checkout -q b2f28cf; git -C ada-machine apply "$here/rp2040-gpio-reset.patch"; }      # without it no LED blinks on a real Pico
+[ -d ada-machine ] || { git clone -q $gh/Ada-Machine-Org/ada-machine ada-machine; git -C ada-machine checkout -q b2f28cf; git -C ada-machine apply "$here/rp2040-gpio-reset.patch" "$here/atmega328p-delays.patch"; }      # without them no LED blinks on a real Pico, and delays on the Uno take 4.75 times as long
 [ -d simavr ] || git clone -q -c advice.detachedHead=false --depth 1 -b v1.7 $gh/buserror/simavr simavr
 make -C simavr/simavr install RELEASE=1 DESTDIR="$work/sim" PREFIX="$work/sim" AVR_ROOT="$work/tc/avr/avr" > simavr.log 2>&1
 mkdir -p rp && cd rp && { [ -f package.json ] || npm init -y > /dev/null; } && npm install --silent --save-exact rp2040js@1.4.4

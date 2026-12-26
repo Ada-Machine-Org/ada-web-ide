@@ -32,6 +32,7 @@ for (const kit of ['pico', 'pico-tasking', 'uno']) {
     let ok = true, say
     if (prog === 'spike') { say = 'test program: ' + [['0x60', 'PASS'], ['0x58', 'FAIL INIT-WRONG_CHIP_ID']].map(([id, want]) => { const c = sh('python3', S + '/sim/rp2040/check_capture.py', serial(id, 10).f, want); if (c.rc) ok = false; return `chip ${id} ${c.rc ? 'WRONG' : 'as expected'}` }).join(', ') }
     else if (['blink', 'two_tasks', 'basics'].includes(prog)) { const x = board === 'pico' ? serial('0x60', 5).log : sh(W + '/uno-led', o + '/main.elf', '5').out, c = +(/(\d+) LED/.exec(x)?.[1] || 0); ok = c >= 3; say = `LED changed ${c} times in 5 s`
+      if (n === 'blink-uno') { const on = +(/on for ([\d.]+) ms/.exec(x)?.[1] || 0); ok &&= Math.abs(on - 500) < 5; say += `, on for ${on} ms` }
       if (prog === 'two_tasks') {                     // the counting task advances once a second, which the blinking task shows
         const at = /LED at (.*)/.exec(x)[1].split(' ').slice(-4), gaps = at.slice(1).map((t, i) => t - at[i]); ok = gaps.length === 3 && gaps.every(g => Math.abs(g - 1) < 0.05); say = `LED changes ${gaps.map(g => g.toFixed(2)).join(', ')} s apart` } }
     else { const a = readFileSync(serial('0x60', 5).f), b = readFileSync(`${W}/out/${n}-gcc-gcc/serial.bin`), k = Math.min(a.length, b.length); ok = k >= 14 && a.subarray(0, k).equals(b.subarray(0, k)); say = `first ${k} bytes sent ${ok ? 'the same as' : 'DIFFER from'} the GCC build` }

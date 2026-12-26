@@ -17,7 +17,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
 | Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks, so far only in an emulator); its messages appear among the problems. ESP32-C3 with tasks and embedded are simulated |
 | Git or disk | Git over the REST APIs of github.com and gitlab.com, without a proxy; folders over the File System Access API | **Works.** Committing has only been tried against imitations of both hosts |
-| WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **Uno and ESP32-C3** (Web Serial) and the monitor work in emulators, not yet tried on boards |
+| WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **Uno** (Web Serial): upload works on a real board. ESP32-C3 and the monitor work in emulators, not yet tried on boards |
 | Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
 | One procedure outside packages | Exactly one library-level procedure, called `Main` or like the project. A second one is refused in the package dialog and reported if typed or pasted | Works |
 | Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
@@ -140,7 +140,7 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 | Target | Path | State |
 |---|---|---|
 | Pico | WebUSB, PICOBOOT (`2e8a:0003`). **Implemented** in `ada/devices/` (protocol) and `src/device/pico.js` (transfers), after pico-sdk's `picoboot.h` and the source of the boot ROM | Windows needs a WinUSB driver installed by hand, Linux a udev rule. Fallback: save a UF2 file to the Pico's drive |
-| Uno | Web Serial, STK500v1. **Implemented** in `ada/devices/` and `src/device/uno.js`, at 115200 baud and at 57600 for the older bootloader | Tested against optiboot and ATmegaBOOT in simavr ([experiment 3](experiments/serial/README.md)), not on a board yet. The dialog shows all ports, because clones use other USB ids |
+| Uno | Web Serial, STK500v1. **Implemented** in `ada/devices/` and `src/device/uno.js`, at 115200 baud and at 57600 for the older bootloader | Tested against optiboot and ATmegaBOOT in simavr ([experiment 3](experiments/serial/README.md)). Blink was uploaded to a real Uno. The dialog shows all ports, because clones use other USB ids |
 | ESP32-C3 | Web Serial, our own implementation of the ROM loader's protocol in Ada (`ada/esp/`) | Written from Espressif's documentation, checked against the ROM loader in QEMU, not on a board yet |
 
 - **Permission:** Chrome asks once per device, not once per kind of board. It recognises a device again only if that reports a USB serial number; others have to be picked again after they are plugged in.
@@ -220,8 +220,8 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | Step | Result that ends it |
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators; these native images were not tried on boards** ([results](experiments/native-compiler/README.md)) |
-| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: the Uno, UART and I2C on real boards, moving the build logic from JavaScript to Ada |
-| 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators. Open: the Uno, the monitor, and Chrome's USB and serial access with real boards** |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, Blink on a real Uno, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: UART and I2C on real boards, moving the build logic from JavaScript to Ada |
+| 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators, and the upload also with a real Uno. Open: the older Uno bootloader and the monitor with real boards, and the other operating systems** |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts. **Works; reading was checked against the real hosts, committing only against imitations. Next: a commit to a real test repository, and a real folder on Windows, macOS and Linux** |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |

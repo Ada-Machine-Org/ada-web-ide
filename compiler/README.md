@@ -47,6 +47,8 @@ This is where the source of these files is, as the GPL asks for:
 
 The Pico packs contain Ada Machine's `rp2040-gpio.ads` and `.adb` with [one correction](../experiments/native-compiler/rp2040-gpio-reset.patch) (December 2026): `Configure` releases the pins from reset.
 
+The Uno pack contains Ada Machine's `atmega328p-delays.adb` with [one correction](../experiments/native-compiler/atmega328p-delays.patch) from its own main branch (December 2026): delays have the length they are asked for.
+
 The ESP32-C3 pack contains Ada Machine's `esp32c3-uart0.adb` and `esp32c3_pac-uart0.ads` with [corrections](../experiments/esp32c3/esp32c3-uart.patch) (December 2026), and a clock from [data/crates](../data/crates/esp32c3_hal) that the crate lacks.
 
 `setup.sh` fetches these versions, applies the patches, builds the compiler and compiles the runtimes. Only libgcc, the C libraries and the start code come ready-made from the toolchains of the native experiment. `pack.mjs` changes `s-bbcppr.adb`, `s-bcpcst.adb`, `s-bbbosu.adb` and `s-memory.adb` of `light_tasking_rp2040` and `s-secsta.ads`, `s-secsta.adb` and `s-memory.adb` of `avrada_rts` (December 2026); each says so at its top.

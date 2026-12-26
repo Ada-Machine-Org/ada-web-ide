@@ -65,6 +65,12 @@ test('interrupt handlers on the Uno: registers saved, also callable through an a
   }
   const odd = await compiled('procedure H (X : Integer)', 'signal'); assert.match(odd.out, /handlers\.ads.*must be a procedure without parameters/); assert.doesNotMatch(odd.handler, /\breti\b/)
 })
+test('delays on the Uno: a loop of 4 cycles, 4,000 times for a millisecond', async () => {      // a loop in Ada took 19 cycles, and Blink blinked 4.75 times too slowly
+  const { image } = (await compile(project('blink', ['uno']), 'uno')).r, b = image.data ?? image, w = Array.from({ length: b.length >> 1 }, (_, i) => b[2 * i] | b[2 * i + 1] << 8)
+  const loops = w.flatMap((x, i) => (x & 0xffcf) === 0x9701 && w[i + 1] === 0xf7f1 ? [i] : [])      // sbiw r, 1; brne back to it
+  assert.equal(loops.length, 2, 'one for each Delay_Ms of Blink'); const ldi = x => (x >> 12) === 0xe ? (x >> 4 & 0xf0) | (x & 0xf) : -1
+  assert.ok(w.some(x => ldi(x) === (4000 & 0xff)) && w.some(x => ldi(x) === 4000 >> 8), 'the count is 4,000')
+})
 const main = (decl, code, withs = '') => `with Board;\n${withs}\nprocedure Main is\n${decl}\nbegin\n   Board.Setup;\n${code}\nend Main;\n`
 const blink = (docs, tid = 'uno') => { const p = project('blink', [tid]); Object.assign(p.docs, docs); return p }
 test('what programs use of the language links on every kit', async () => {

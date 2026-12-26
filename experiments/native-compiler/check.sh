@@ -14,6 +14,7 @@ one() { # program target compiler mode
   elif [ "$1" = blink ]; then
     if [ "$2" = pico ]; then node run-pico.mjs "$o/main.elf" "$o/serial" 0x60 5 2> "$o/led"; else "$WORK/uno-led" "$o/main.elf" 5 > "$o/led" 2>&1; fi
     c=$(grep -oE '[0-9]+ LED' "$o/led" | cut -d' ' -f1); [ "${c:-0}" -ge 3 ] || r=" LED changed ${c:-0} times"; r2=", $c LED changes in 5 s"
+    if [ "$1$2" = blinkuno ]; then grep -qE "^on for (49|50)[0-9]\." "$o/led" || r=" $(grep "^on for" "$o/led"), not 500 ms"; fi
   else serial "${2/%uno/uno-i2c}" "$o/main.elf" "$o/serial.bin" 0x60 5; r2=", $(stat -c %s "$o/serial.bin") bytes sent"; fi
   grep -qs "used while held in reset" "$o"/*.log "$o/led" && r="$r, a peripheral was used while held in reset"
   [ -z "$r" ] && echo "ok    $n: $(size "$WORK/$n.txt")$r2" || echo "FAIL  $n:$r"; }

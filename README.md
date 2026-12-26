@@ -4,8 +4,8 @@
 
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
 
-**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico; everything else has only been run in emulators so far.
-**Upload** goes to the Pico over WebUSB and to the Uno and the ESP32-C3 over Web Serial, and the **serial monitor** shows what they report, in Chrome and Edge. Uno, ESP32-C3 and the monitor have been tested with the real bootloaders in emulators, not with boards.
+**Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico, Blink also on a real Uno; everything else has only been run in emulators so far.
+**Upload** goes to the Pico over WebUSB and to the Uno and the ESP32-C3 over Web Serial, and the **serial monitor** shows what they report, in Chrome and Edge. The upload to a real Uno works. Otherwise Uno, ESP32-C3 and the monitor have been tested with the real bootloaders in emulators, not with boards.
 **Storage:** folders on this computer (Chrome and Edge) and repositories on github.com and gitlab.com. Committing has only been tried against imitations of these hosts.
 **Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them.
 

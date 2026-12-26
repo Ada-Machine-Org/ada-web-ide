@@ -1,0 +1,117 @@
+diff --git a/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.adb b/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.adb
+index 7b31ecb..5ea03af 100644
+--- a/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.adb
++++ b/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.adb
+@@ -8,44 +8,69 @@ package body ATmega328P.Delays
+ is
+ 
+    --  No timer used (§10.1: AVR ZFP owns no tick -- a tick would
+-   --  confiscate one of the application's few timers). A NOP-count busy
+-   --  loop, calibrated by F_CPU, mirrors avr-libc's util/delay.h -- an
+-   --  approximation (4 cycles/iteration is typical for a decrement-and-
+-   --  branch loop on classic AVR at -O1+), not a cycle-exact clock.
++   --  confiscate one of the application's few timers). A busy loop
++   --  calibrated by F_CPU, like avr-libc's util/delay.h.
++   --
++   --  The loop is inline assembler, so its length does not depend on the
++   --  compiler or the optimisation level: SBIW (2 cycles) plus a taken
++   --  BRNE (2 cycles) is exactly 4 cycles per pass. (A Volatile Ada
++   --  counter, as before, took 18-19 cycles per pass instead of the 4
++   --  assumed, so every delay was about 4.5 times too long.)
+    Cycles_Per_Loop : constant := 4;
+ 
++   --  Delay_Us waits in steps of at most 1 ms, so every count fits Spin's
++   --  16-bit counter; computing the whole delay at once overflowed AVR's
++   --  16-bit Integer above 8191 us at 16 MHz and returned almost at once.
++   Cycles_Per_Ms : constant := ATmega328P_HAL_Config.F_CPU / 1_000;
++   Loops_Per_Ms  : constant :=
++     (Cycles_Per_Ms + Cycles_Per_Loop - 1) / Cycles_Per_Loop;
++   pragma Compile_Time_Error
++     (Loops_Per_Ms > 65_535, "F_CPU too high for a 16-bit 1 ms spin count");
++
+    --  Declared separately from its body: Spin is called from Delay_Us,
+    --  which stays in SPARK, and SPARK code may only call a SPARK_Mode
+-   --  Off subprogram if that subprogram has its own SPARK-visible
+-   --  declaration (its body's SPARK_Mode Off is then a body-only
+-   --  matter). Count needs to be Volatile (else an optimizing compiler
+-   --  could prove the countdown's final value is unused and delete the
+-   --  whole loop) -- SPARK requires effectively volatile objects to be
+-   --  at library level, not local to a subprogram, so the body can't
+-   --  stay in SPARK, same as Sleep_Idle below for its own reason.
+-   procedure Spin (Iterations : Natural);
+-
+-   procedure Spin (Iterations : Natural)
++   --  Off subprogram that has its own SPARK-visible declaration. The body
++   --  is inline assembler, outside the SPARK subset.
++   --  Inline_Always (also on Delay_Us/Delay_Ms in the spec): the host
++   --  stand-in build of this crate never calls them, so no out-of-line
++   --  copy is emitted there and the host compiler never sees the AVR-only
++   --  "w" register constraint -- same trick as Sleep_Idle.
++   procedure Spin (Count : Unsigned_16)
++     with Inline_Always, Global => null;
++
++   procedure Spin (Count : Unsigned_16)
+      with SPARK_Mode => Off
+    is
+-      Count : Natural := Iterations with Volatile;
++      C : Unsigned_16 := Count;
+    begin
+-      while Count > 0 loop
+-         Count := Count - 1;
+-      end loop;
++      if C /= 0 then                --  a count of 0 would run 65_536 passes
++         Asm ("1: sbiw %0, 1" & ASCII.LF & ASCII.HT & "brne 1b",
++              Outputs  => Unsigned_16'Asm_Output ("=w", C),
++              Inputs   => Unsigned_16'Asm_Input ("0", C),
++              Volatile => True);
++      end if;
+    end Spin;
+ 
+    procedure Delay_Us (Us : Natural) is
+-      Cycles : constant Long_Long_Integer :=
+-        Long_Long_Integer (Us) * ATmega328P_HAL_Config.F_CPU / 1_000_000;
++      Whole_Ms : Natural := Us / 1_000;
++      Rest_Us  : constant Natural := Us mod 1_000;       --  0 .. 999
++      --  Rounded up, so the wait is never shorter than asked for; at most
++      --  999 * Cycles_Per_Ms, which fits 32 bits up to about 4 GHz.
++      Rest_Cycles : constant Unsigned_32 :=
++        (Unsigned_32 (Rest_Us) * Cycles_Per_Ms + 999) / 1_000;
+    begin
+-      Spin (Natural (Cycles / Cycles_Per_Loop));
++      while Whole_Ms > 0 loop
++         Spin (Loops_Per_Ms);
++         Whole_Ms := Whole_Ms - 1;
++      end loop;
++      Spin (Unsigned_16 ((Rest_Cycles + Cycles_Per_Loop - 1)
++                         / Cycles_Per_Loop));
+    end Delay_Us;
+ 
+    procedure Delay_Ms (Ms : Natural) is
+    begin
+       for I in 1 .. Ms loop
+-         Delay_Us (1_000);
++         Spin (Loops_Per_Ms);
+       end loop;
+    end Delay_Ms;
+ 
+diff --git a/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.ads b/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.ads
+index be10f8f..46dd241 100644
+--- a/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.ads
++++ b/ada-machine-spikes/atmega328p_hal/src/atmega328p-delays.ads
+@@ -6,10 +6,14 @@ with ATmega328P_PAC.Sleep;
+ package ATmega328P.Delays
+   with Preelaborate, SPARK_Mode
+ is
++   --  Inline_Always: see Spin in the body (keeps the AVR-only inline
++   --  assembler out of the host stand-in build, which never calls these).
+    procedure Delay_Us (Us : Natural)
+-     with Global => null;      --  a pure busy-loop on a local counter
++     with Inline_Always,
++          Global => null;      --  a pure busy-loop on a register counter
+    procedure Delay_Ms (Ms : Natural)
+-     with Global => null;
++     with Inline_Always,
++          Global => null;
+    procedure Sleep_Idle
+      with Inline_Always,       --  SLEEP (idle); wakes on any IRQ
+           Global => (In_Out => ATmega328P_PAC.Sleep.SMCR);

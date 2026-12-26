@@ -61,7 +61,7 @@ The tasking runtime for the Pico needed three changes in its inline assembler, w
 
 ## Not covered
 
-- **Real boards**, except Blink and Two Tasks on the Pico: the Uno, and UART and I2C on the Pico. Browsers other than Chromium.
+- **Real boards**, except Blink and Two Tasks on the Pico and Blink on the Uno: other programs on the Uno, and UART and I2C on the Pico. On the Uno Blink ran at first 4.75 times too slowly, see [the correction](../native-compiler/README.md#not-covered); the corrected one was measured in simavr only. Browsers other than Chromium.
 - Interface types on the Uno: the compiler stops on them.
 - Stack use is checked for each subprogram on its own, not for calls together, nor for variables whose size depends on data. The stack of a task is not compared with what the task needs.
 - The embedded runtime, and other crates than the ones used here. The ESP32-C3 has [its own experiment](../esp32c3/README.md).

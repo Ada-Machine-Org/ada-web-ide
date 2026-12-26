@@ -50,6 +50,7 @@ Found along the way, independent of the compiler: `Delay_Ms` on the Uno takes ab
 ## Not covered
 
 - **Real boards.** The first try on a Raspberry Pi Pico, with Blink from the browser compiler, failed: the LED stayed dark. `RP2040.GPIO.Configure` did not release the pins from reset, which rp2040js does not notice. [rp2040-gpio-reset.patch](rp2040-gpio-reset.patch) corrects it, and with it Blink runs on that board. `run-pico.mjs` now holds peripherals in reset as the chip does. The emulators still do not check the Pico's boot ROM, clock start-up, flash timing or electrical behaviour. `build.py` verifies the boot2 checksum that the boot ROM tests.
+- **Durations on the Uno** were not measured at first: the check only counted LED changes. On a real Uno Blink ran 4.75 times too slowly, with GCC as well: `ATmega328P.Delays` counted 4 cycles for a loop that takes 19, and `Delay_Us` returned at once above 8,191 µs. ada-machine has corrected both since ([501bd48](https://github.com/Ada-Machine-Org/ada-machine/commit/501bd48)); [atmega328p-delays.patch](atmega328p-delays.patch) is that change, for the older version used here. `check.sh` now measures how long the LED is on.
 - Tasking runtimes, exceptions that propagate, floating point beyond what these programs use, and the ESP32-C3.
 - The repairs work on text and only know the forms that occurred. `build.py` stops when it meets an array of another form. They are a stopgap until the compiler is fixed.
 
