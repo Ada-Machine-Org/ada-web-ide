@@ -13,7 +13,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages, upload, Ada modules (59 tests)
+npm test                  # formatter, analysis, refactorings, compiler messages, upload, Ada modules
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```

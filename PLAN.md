@@ -120,7 +120,7 @@ Compiler and analysis then run in workers, so that the source view never waits.
 | GCC's `gnat1` as WebAssembly | Same compiler as today's native builds | Three compilers to port and load |
 | Build on a server | Works today | Breaks the requirement and sends source code away. Possible only as an explicit fallback |
 
-**State:** it works in Chrome for the Pico and the Uno ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size.
+**State:** it works in Chrome for the Pico and the Uno ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size. A third error concerns every board: GNAT-LLVM numbers its alias tags anew in each unit, so linking units together could lose stores. The link step switches that analysis off (`-enable-tbaa=false`). Not reported upstream yet; images saved before this change should be built again.
 
 Measured download: 12.3 MB compressed for compiler, binder and linker, plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 43 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
 
