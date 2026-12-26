@@ -1,6 +1,9 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
+pragma Warnings (Off);                          --  internal to GNAT, but 'Image has only 15 digits
+with System.Img_LFlt;
+pragma Warnings (On);
 
 package body JSON with SPARK_Mode => Off is
 
@@ -67,7 +70,7 @@ package body JSON with SPARK_Mode => Off is
    function Int (V : Value) return Integer is
       N : constant Number := V.Num;
    begin
-      if N /= Number'Truncation (N) or else abs N > 2_147_483_647.0 then
+      if N /= Number'Truncation (N) or else N not in -2_147_483_648.0 .. 2_147_483_647.0 then
          raise Format_Error with "expected an integer";
       end if;
       return Integer (N);
@@ -203,9 +206,15 @@ package body JSON with SPARK_Mode => Off is
          end;
       end if;
       declare
-         S : constant String := N'Image;
+         S    : String (1 .. 24);                                   --  a sign, 17 digits, the point and the exponent
+         Last : Natural;
       begin
-         return (if S (S'First) = ' ' then S (S'First + 1 .. S'Last) else S);
+         for After_Point in 14 .. 16 loop                           --  as many digits as it takes to read the same number back
+            Last := 0;
+            System.Img_LFlt.Set_Image_Long_Float (Long_Float (N), S, Last, Fore => 1, Aft => After_Point, Exp => 3);
+            exit when Number'Value (S (1 .. Last)) = N;
+         end loop;
+         return S (1 .. Last);
       end;
    end Image;
 
@@ -320,16 +329,20 @@ package body JSON with SPARK_Mode => Off is
                   when 'u' =>
                      C := Hex_4;
                      if C in 16#D800# .. 16#DBFF# and then P + 5 <= Text'Last and then Text (P .. P + 1) = "\u" then
-                        P := P + 2;
                         declare
-                           Low : constant Natural := Hex_4;
+                           Next : constant Positive := P;
+                           Low  : Natural;
                         begin
-                           if Low not in 16#DC00# .. 16#DFFF# then
-                              Fail ("wrong \u");
+                           P := P + 2;
+                           Low := Hex_4;
+                           if Low in 16#DC00# .. 16#DFFF# then
+                              C := 16#1_0000# + (C - 16#D800#) * 1024 + Low - 16#DC00#;
+                           else
+                              P := Next;                            --  not the other half: read on its own
                            end if;
-                           C := 16#1_0000# + (C - 16#D800#) * 1024 + Low - 16#DC00#;
                         end;
-                     elsif C in 16#D800# .. 16#DFFF# then
+                     end if;
+                     if C in 16#D800# .. 16#DFFF# then
                         C := 16#FFFD#;                              --  half a character
                      end if;
                      Append (R, UTF_8 (C));

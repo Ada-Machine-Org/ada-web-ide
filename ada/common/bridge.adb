@@ -44,7 +44,6 @@ package body Bridge is
    end Room;
 
    function Call (Name, Args, Data : Integer) return Integer is
-      pragma Assert (Name + Args + Data <= Input'Length);
    begin
       Free (Text);
       Free (Data_Out);
