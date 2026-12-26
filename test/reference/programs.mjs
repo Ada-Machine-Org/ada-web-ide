@@ -7,6 +7,10 @@ export const programs = {
     `package P is type C is (Red, Green); type T is tagged record X : Integer; end record; type U is private; procedure Go (V : T; N : Integer := 1); procedure Do_It (V : in out U); function Make return U; private type U is new Integer; end P;`,
     `with P; package R is type D is new P.C; type E is new P.T with null record; type F is new P.U; A : D := Red; end R;`,
     `with R; with P; procedure M is use type R.D; X : R.D := R.Green; Y : R.E; Z : R.F := R.Make; type Mine is new P.C; W : Mine := Green; use all type R.D; type Bits is new Integer; begin R.Go (Y); R.Go (V => Y, N => 2); Y.Go; R.Do_It (Z); if X = R.Red or W = Red then X := Green; end if; end M;`],
+  derived_subtypes: [
+    `procedure M is package P is type T is range 0 .. 9; subtype U is T range 1 .. 3; type V is private; function F return U is (1); function G (X : access U) return Integer is (1); function H return V; private type V is new Integer; function H return V is (1); end P; type D is new P.T; type E is new P.V; subtype S is D; type Z is new S; A : D := F; B : E := H; C : Z := F; X : aliased D := 1; N : Integer := G (X'Access); begin null; end M;`],
+  declare_renames: [
+    `procedure M is A : Integer := (declare X : constant Integer := 2; Z renames X; Y : Integer renames X; begin X + Z + Y); begin null; end M;`],
   shifts: [
     `with Interfaces; procedure M is type Reg is new Interfaces.Unsigned_32; X : Reg := 1; begin X := Shift_Left (X, 2) or Rotate_Right (X, Amount => 3); end M;`],
   overloads_far: [

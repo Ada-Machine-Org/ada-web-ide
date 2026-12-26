@@ -71,6 +71,8 @@ package body Worlds is
       Maps.Clear (W.Completed_At);
       Maps.Clear (W.Cache);
       Maps.Clear (W.Cache_In_Uses);
+      Maps.Clear (W.Origins_Of);
+      Ref_Lists.Free (W.Origins);
       Meaning_Lists.Free (W.Meanings);
       Maps.Clear (W.Withed);
       Segment_Lists.Free (W.Segments);
@@ -637,48 +639,125 @@ package body Worlds is
            W.Withed_Names.Data (I) = N or else Is_Below (W.Withed_Names.Data (I), N));
    end Is_Withed;
 
-   --  What the type T has from the types it is derived from: literals and subprograms.
-   --  They are not declared again where T is.
-   function Inherited (W : in out World; T : Ref; N : Name; With_Own : Boolean := False) return Meanings is
-      First : constant Natural := Lineage.Count;
-      R     : Meanings := Undeclared;
-      A     : Ref;
-   begin
-      Append_Lineage (W, T);
-      for I in First + (if With_Own then 0 else 1) .. Lineage.Count - 1 loop
-         A := Lineage.Data (I);
-         R := Declared_In (A.U, Sym (A).Scope, N);
-         exit when Is_Declared (R) and then Sym (R.First).Kind in Literal | Subprogram_Symbol;
-         R := Undeclared;
-      end loop;
-      if not Is_Declared (R) and then Lineage.Count > First then
-         A := Parent_Type (W, Lineage.Data (Lineage.Count - 1));
-         if Is_Opaque (A)
-              and then A /= Opaque_Standard
-              and then (Is_In (Inherited_Set, N) or else not Is_From_Compiler (Lineage.Data (Lineage.Count - 1)))
-         then
-            R := One (Opaque_Guessed);
-         end if;
-      end if;
-      Lineage.Count := First;
-      return R;
-   end Inherited;
+   Is_Collecting : Boolean := False;  --  origins; a name of a type is never inherited, so none is asked for meanwhile
 
-   function Inherited_In (W : in out World; U : Unit_Access; Scope : Integer; N : Name) return Meanings is
-      T : Ref := (U, First_In (U, Scope));
-      R : Meanings;
+   --  The types that hand something down to those derived in scope S, or to type S. An
+   --  opaque one stands for a type whose operations are not known; it comes last.
+   function Origins (W : in out World; U : Unit_Access; S : Integer; Is_Type : Boolean) return Segment is
+      Key                 : constant Maps.Key :=
+        Maps.Key (U.Slot) * 2**48 + Maps.Key (S + 1) * 2 + Maps.Key (Boolean'Pos (Is_Type));
+      Known               : constant Integer := Maps.Get (W.Origins_Of, Key);
+      First               : constant Natural := Lineage.Count;
+      Start               : constant Natural := W.Origins.Count;
+      Is_Open, Is_Library : Boolean := False;
+      T                   : Ref;
+
+      procedure Collect (Of_Type : Ref) is
+         A : Ref := Of_Type;
+         P : Ref;
+      begin
+         loop
+            if Is_Kind (Completion (W, A), Type_Symbol) then
+               A := Completion (W, A);
+            end if;
+            exit when (for some I in First .. Lineage.Count - 1 => Lineage.Data (I) = A);
+            Ref_Lists.Append (Lineage, A);
+            P := Parent_Type (W, A);
+            if Is_Opaque (P) and then P /= Opaque_Standard then
+               Is_Library := Is_Library or else Is_From_Compiler (A);
+               Is_Open := Is_Open or else not Is_From_Compiler (A);
+            end if;
+            exit when not Is_Kind (P, Type_Symbol);
+            A := P;
+         end loop;
+      end Collect;
    begin
-      while T.S /= None loop
-         if Is_Kind (T, Type_Symbol) and then not Sym (T).Is_Subtype and then Derived_At (T) /= None then
-            R := Inherited (W, T, N);
-            if Is_Declared (R) then
+      if Known /= Maps.Absent then
+         return W.Segments.Data (Known);
+      elsif S = None or else Is_Collecting then
+         return (0, 0);
+      end if;
+      Is_Collecting := True;
+      if Is_Type then
+         Collect ((U, S));
+      else
+         T := (U, First_In (U, S));
+         while T.S /= None loop
+            if Is_Kind (T, Type_Symbol) and then not Sym (T).Is_Subtype and then Derived_At (T) /= None then
+               Collect (T);
+            end if;
+            Next (T);
+         end loop;
+      end if;
+      Is_Collecting := False;
+      for I in First .. Lineage.Count - 1 loop
+         Ref_Lists.Append (W.Origins, Lineage.Data (I));
+      end loop;
+      Lineage.Count := First;
+      if Is_Open or else Is_Library then
+         Ref_Lists.Append (W.Origins, (if Is_Open then Opaque_Guessed else Opaque));
+      end if;
+      Segment_Lists.Append (W.Segments, (Start, W.Origins.Count));
+      Maps.Set (W.Origins_Of, Key, W.Segments.Count - 1);
+      return (Start, W.Origins.Count);
+   end Origins;
+
+   --  Is one of the meanings a literal of T or a subprogram with a parameter or a
+   --  result of T? Others are not handed down.
+   function Belongs (W : in out World; M : Meanings; T : Ref) return Boolean is
+      R : Ref := M.First;
+
+      function Is_Of_T (X : Ref) return Boolean is  --  or of a subtype of T
+         First : constant Natural := Lineage.Count;
+         Found : Boolean := False;
+      begin
+         Append_Lineage (W, Type_Of (W, X));
+         for I in First .. Lineage.Count - 1 loop
+            Found := Lineage.Data (I) = T;
+            exit when Found or else not Sym (Lineage.Data (I)).Is_Subtype;
+         end loop;
+         Lineage.Count := First;
+         return Found;
+      end Is_Of_T;
+   begin
+      while R.S /= None loop
+         if (Sym (R).Kind = Literal and then Sym (R).Of_Type = T.S)
+              or else (Sym (R).Kind = Subprogram_Symbol
+                         and then (not Sym (R).Has_Profile
+                                     or else Is_Of_T (R)
+                                     or else (for some I in 0 .. Sym (R).Parameters - 1 =>
+                                                Is_Of_T (Parameter_Of (R, I)))))
+         then
+            return True;
+         end if;
+         R.S := Sym (R).Next_Same;
+      end loop;
+      return False;
+   end Belongs;
+
+   --  What types have from those they are derived from: literals and subprograms. They
+   --  are not declared again where the derived type is. S is a scope or a type, as for
+   --  Origins.
+   function Inherited
+     (W : in out World; U : Unit_Access; S : Integer; N : Name; Is_Type : Boolean := False) return Meanings
+   is
+      From : constant Segment := Origins (W, U, S, Is_Type);
+      A    : Ref;
+      R    : Meanings;
+   begin
+      for I in From.First .. From.Last - 1 loop
+         A := W.Origins.Data (I);
+         if Is_Symbol (A) then
+            R := Declared_In (A.U, Sym (A).Scope, N);
+            if Is_Declared (R) and then Belongs (W, R, A) then
                return R;
             end if;
+         elsif A = Opaque_Guessed or else Is_In (Inherited_Set, N) then
+            return One (Opaque_Guessed);
          end if;
-         Next (T);
       end loop;
       return Undeclared;
-   end Inherited_In;
+   end Inherited;
 
    --  The same for a name that nothing declares outright
    function Look_Up_Inherited
@@ -691,7 +770,7 @@ package body Worlds is
    begin
       Append_Chain (W, Scope);
       for I in Start .. Chains.Count - 1 loop
-         R := Inherited_In (W, Chains.Data (I).U, Chains.Data (I).S, N);
+         R := Inherited (W, Chains.Data (I).U, Chains.Data (I).S, N);
          exit when Is_Declared (R);
       end loop;
       Chains.Count := Start;
@@ -701,10 +780,10 @@ package body Worlds is
          for I in First .. Packages.Count - 1 loop
             P := Packages.Data (I);
             if Is_Kind (P, Type_Symbol) then
-               R := Inherited (W, P, N, With_Own => True);
+               R := Inherited (W, P.U, P.S, N, Is_Type => True);
             else
                P := Follow (W, P);
-               R := (if Is_Kind (P, Package_Symbol) then Inherited_In (W, P.U, Members_Of (P), N) else Undeclared);
+               R := (if Is_Kind (P, Package_Symbol) then Inherited (W, P.U, Members_Of (P), N) else Undeclared);
             end if;
             exit when Is_Declared (R);
          end loop;
@@ -784,12 +863,21 @@ package body Worlds is
           + Maps.Key (if Use_At = None then Scope else Use_At) * 2**24
           + Maps.Key (N);
       Known : constant Integer := Maps.Get ((if Use_At = None then W.Cache else W.Cache_In_Uses), Key);
+      Again : Integer;
       R     : Meanings;
    begin
       if Known /= Maps.Absent then
          return W.Meanings.Data (Known);
       end if;
       R := Look_Up_New (W, N, (Scope_Unit, Scope), U, Use_At);
+      --  `package P renames N; use P;` asks for N again and then hides that N is undeclared.
+      Again := Maps.Get ((if Use_At = None then W.Cache else W.Cache_In_Uses), Key);
+      if (R.First = Opaque or else R.First = Opaque_Guessed)
+           and then Again /= Maps.Absent
+           and then not Is_Declared (W.Meanings.Data (Again))
+      then
+         return Undeclared;
+      end if;
       Meaning_Lists.Append (W.Meanings, R);
       if Use_At = None then
          Maps.Set (W.Cache, Key, W.Meanings.Count - 1);
@@ -957,7 +1045,7 @@ package body Worlds is
                end if;
             end if;
             if not Is_Declared (M) and then With_Inherited then
-               M := Inherited_In (W, F.U, Members_Of (F), N);
+               M := Inherited (W, F.U, Members_Of (F), N);
             end if;
             return (if Is_Declared (M) or else F.U.Tree.Source.Problems.Count = 0 then M else One (Opaque));
          when Task_Symbol | Protected_Symbol =>
@@ -1761,35 +1849,6 @@ package body Worlds is
          return (if R.S = None then Nothing else R);
       end Component_Of;
 
-      --  for T use record A at 0 range 0 .. 7; ...
-      procedure Read_Layouts is
-         P, C    : Natural;
-         A, T, R : Ref;
-      begin
-         for I in 1 .. U.Tree.Items.Count - 1 loop
-            P := (if U.Tree.Items.Data (I).Kind = Rep then U.Tree.Items.Data (I).Parts else 0);
-            while P /= 0 loop
-               C := (if U.Tree.Parts.Data (P).Is_List then U.Tree.Parts.Data (P).First else 0);
-               if C /= 0 then
-                  A := Name_At (W, U, U.Tree.Items.Data (I).A + 1).Last;
-                  T := (if Is_Kind (A, Type_Symbol) then A else Nothing);
-               end if;
-               while C /= 0 loop
-                  if U.Tree.Items.Data (C).Kind = Plain then
-                     R := Component_Of (T, Value (U, U.Tree.Items.Data (C).A));
-                     if R /= Nothing then
-                        Set (U.Tree.Items.Data (C).A, R);
-                     else
-                        Skip (U.Tree.Items.Data (C).A);
-                     end if;
-                  end if;
-                  C := U.Tree.Items.Data (C).Next;
-               end loop;
-               P := U.Tree.Parts.Data (P).Next;
-            end loop;
-         end loop;
-      end Read_Layouts;
-
       --  What the names in `(Name => ...)` can be: formals of a generic or parameters
       type Choice_Set is record
          U             : Unit_Access;  --  null: it is not known
@@ -1902,6 +1961,46 @@ package body Worlds is
             Owner => P.From,
             Near => (Start, Found.Count));
       end Report_Member;
+
+      --  for T use record A at 0 range 0 .. 7; ...
+      procedure Read_Layouts is
+         P, C    : Natural;
+         K       : Integer;
+         A, T, R : Ref;
+
+         function Has_Components (T : Ref) return Boolean is  --  that are known
+            B : constant Ref := Base_Type (W, T);
+         begin
+            return Is_Symbol (B) and then First_In (B.U, Members_Of (B)) /= None;
+         end Has_Components;
+      begin
+         for I in 1 .. U.Tree.Items.Count - 1 loop
+            P := (if U.Tree.Items.Data (I).Kind = Rep then U.Tree.Items.Data (I).Parts else 0);
+            while P /= 0 loop
+               C := (if U.Tree.Parts.Data (P).Is_List then U.Tree.Parts.Data (P).First else 0);
+               if C /= 0 then
+                  A := Name_At (W, U, U.Tree.Items.Data (I).A + 1).Last;
+                  T := (if Is_Kind (A, Type_Symbol) then A else Nothing);
+               end if;
+               while C /= 0 loop
+                  K := U.Tree.Items.Data (C).A;
+                  if U.Tree.Items.Data (C).Kind = Plain and then Kind (U, K) = Identifier then
+                     R := Component_Of (T, Value (U, K));
+                     if R /= Nothing then
+                        Set (K, R);
+                     else
+                        Skip (K);
+                        if Has_Components (T) then
+                           Report_Member ((K, Undeclared, Nothing, T, True));
+                        end if;
+                     end if;
+                  end if;
+                  C := U.Tree.Items.Data (C).Next;
+               end loop;
+               P := U.Tree.Parts.Data (P).Next;
+            end loop;
+         end loop;
+      end Read_Layouts;
 
       procedure Check_Arguments (K : Integer; Callee : Ref) is
          Open  : Integer := Name_At (W, U, K).Tok + 1;
@@ -2204,6 +2303,7 @@ package body Worlds is
       Ref_Lists.Clear (Packages);
       Ref_Lists.Clear (Choices);
       Ref_Lists.Clear (Lineage);
+      Is_Collecting := False;
       Ref_Lists.Clear (Renamings);
       Argument_Lists.Clear (Arguments);
    end Reset;

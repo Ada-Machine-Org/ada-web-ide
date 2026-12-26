@@ -110,6 +110,18 @@ test('mistakes next to these constructs are still found', () => {
   wrong('procedure M is package A renames B; package B renames C; package C renames B; begin A.X := 1; end M;', '"X" is not declared in "A"')
   wrong('procedure M is package P is package Q is X : Integer; end Q; end P; use Q; use P; begin null; end M;', '"Q" is undefined')
 })
+test('only literals and operations of the parent type are handed down, and a use clause hides no undeclared name', () => {
+  const wrong = (src, ...msgs) => assert.deepEqual(world([src]).problems, msgs, src)
+  const p = 'procedure M is package P is type T is range 0 .. 9; type C is (Red, Green); procedure Other (X : Integer) is null; function F return T is (1); end P; type D is new P.T; V : D := F;'
+  wrong(`${p} begin Other (3); V := Red; end M;`, '"Other" is undefined', '"Red" is undefined')
+  for (const l of ['use Q;', 'package R renames Q; use R;', 'use all type Q.T;']) wrong(`procedure M is package Q renames Lost; ${l} begin null; end M;`, '"Lost" is undefined')
+  wrong('procedure M is type R is record A : Integer; end record; for R use record A at 0 range 0 .. 31; B at 4 range 0 .. 31; end record; begin null; end M;', '"B" is not declared in "R"')
+})
+test('thousands of derived types neither overflow the stack nor stall', () => {
+  const list = f => Array.from({ length: 1500 }, (_, i) => f(i)).join(' ')
+  assert.equal(world([`procedure M is ${list(i => `type T${i} is new U${i};`)} begin X := 1; end M;`]).problems.length, 1501)
+  assert.equal(world([`procedure M is type T0 is (A, B); ${list(i => `type T${i + 1} is new T${i};`)} begin ${list(i => `X${i} := 1;`)} end M;`]).problems.length, 1500)
+})
 test('a handler keeps its name while the text around it is not complete', () => assert.deepEqual(world(['procedure M is begin if exception when E : others => Put (E); end M;']).problems.filter(m => /"E"/.test(m)), []))
 test('a call means the overload with fitting types, even if there are only bodies', () => {
   const { us: [u], w } = world(['procedure M is procedure P (X : Boolean) is begin null; end P; procedure P (X : Integer) is begin null; end P; begin P (1); P (True); end M;'])

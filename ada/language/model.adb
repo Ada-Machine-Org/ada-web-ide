@@ -698,7 +698,11 @@ package body Model is
                loop
                   E := Find (N, Close (K - 1), Semicolon);
                   exit when E < 0;
-                  Ignored := Declare_Objects (N, E, D, (Kind => Object, Is_Loop => True, others => <>));
+                  if Kind (N) = Identifier and then V (N + 1) = K_Renames then
+                     Ignored := New_Symbol ((Kind => Object, Is_Loop => True, others => <>), N, D);
+                  else
+                     Ignored := Declare_Objects (N, E, D, (Kind => Object, Is_Loop => True, others => <>));
+                  end if;
                   N := E + 1;
                end loop;
             elsif V (K) = K_For

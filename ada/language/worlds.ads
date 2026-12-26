@@ -63,6 +63,8 @@ package Worlds is
       Cache                     : Maps.Map;  --  unit, scope and name to a meaning
       Cache_In_Uses             : Maps.Map;  --  unit, use clause and name to a meaning
       Meanings                  : Meaning_Lists.List;
+      Origins                   : Ref_Lists.List;  --  types whose literals and operations others inherit
+      Origins_Of                : Maps.Map;  --  scope or type to its segment of them
       Withed                    : Maps.Map;  --  unit to the names its with clauses reach
       Segments                  : Segment_Lists.List;
       Withed_Names              : Name_Lists.List;
