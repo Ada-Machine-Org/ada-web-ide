@@ -125,11 +125,11 @@ Step (1) is the units above. The next steps, in this order: (2) parser and forma
 **CBOR instead of JSON between JavaScript and Ada.** Done. Arguments and answers pass in a binary form of the same values, a part of CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) in which each value has exactly one form. `ada/common/cbor.ads` describes it, `src/core/cbor.js` is the page's half. The type of the values in Ada (`JSON.Value`) is as before.
 
 - **Accepted:** null, false, true, integers up to 2^53 - 1 in the shortest form, all other finite numbers as 64-bit doubles, UTF-8 texts, arrays and maps with their length before them. The names of a map keep their order, where the RFC's deterministic form would sort them. At most 200 levels and 256 MB.
-- **Refused with an error:** everything else, above all lengths left open, tags, byte strings, longer forms than needed, NaN and infinity, invalid UTF-8, a name that comes twice, and data that is cut off or goes on after the value.
+- **Refused with an error:** everything else, above all lengths left open, tags, byte strings, longer forms than needed, NaN and infinity, invalid UTF-8, a name that comes twice, and data that is cut off or goes on after the value. Finding such a name takes 0.1 s among 40,000 names; with JSON it took 19 s, in which a guest of a shared session could have blocked the host's page.
 - **What the page sends:** as with JSON, NaN and infinity become null and half a surrogate pair becomes U+FFFD. A function or BigInt is an error.
 - **Not proved:** `JSON.Wire`, which makes values of the items. The values count their references, which SPARK does not allow, so it keeps its run-time checks.
 - **JSON text** is read and written by `JSON.Files`, for locks, manifests and settings. `delivery` and `storage` contain all of it, `alire` only the writer, and the other modules nothing.
-- **Compared:** during `npm test` each of 362,031 calls went to the old and the new modules. All answers and errors were the same, except for the line numbers in 11 messages about failed range checks.
+- **Compared:** in the tests that use the modules, each of 361,537 calls went to the old and the new modules. All answers and errors were the same, except for the line numbers in 11 messages about failed range checks.
 
 | Measured in Node, best of five runs | JSON | CBOR |
 |---|---|---|
@@ -139,10 +139,10 @@ Step (1) is the units above. The next steps, in this order: (2) parser and forma
 | Storage: plan of a commit, 49 KB | 0.35 ms | 0.13 ms |
 | Storage: reading a project | 0.08 ms | 0.07 ms |
 | Analysis after a keystroke, largest sample | 1.7 ms | 1.8 ms |
-| `language`, `costs`, `devices`, `esp`, `session`, compressed | 848 KB | 813 KB |
-| `alire`, `delivery`, `storage`, compressed | 542 KB | 553 KB |
+| `language`, `costs`, `devices`, `esp`, `session`, compressed | 848 KB | 819 KB |
+| `alire`, `delivery`, `storage`, compressed | 542 KB | 557 KB |
 
-The analysis after a keystroke is the same within the spread of the measurement: its large answers were bytes before. The page's own half, without Ada, takes up to twice as long as `JSON.parse` and `JSON.stringify` for lists of many small objects (81 instead of 35 µs for the costs of a program); the whole call is still faster. The modules that also need JSON text are 3 to 5 KB larger. The computer was busy with other work during the measurement, so differences of a tenth say nothing.
+The analysis after a keystroke is the same within the spread of the measurement: its large answers were bytes before. The page's own half, without Ada, takes up to twice as long as `JSON.parse` and `JSON.stringify` for lists of many small objects (81 instead of 35 µs for the costs of a program); the whole call is still faster. The modules that also need JSON text are 4 to 6 KB larger. The computer was busy with other work during the measurement, so differences of a tenth say nothing.
 
 ### Parser
 

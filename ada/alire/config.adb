@@ -19,9 +19,9 @@ package body Config is
       elsif abs V.Num >= 9.0e15 then raise Error with "one of its settings has a number too large to be kept exactly"
       else Trim (Long_Long_Integer'Image (Long_Long_Integer (V.Num))));
 
-   --  A number as a real literal of Ada that reads back to the same value. JSON.Files.Image gives the digits, as many as that
-   --  takes; here they get a point and lose what says nothing: zeros at the end, and exponents of numbers that are
-   --  easily read without one.
+   --  A number as a real literal of Ada that reads back to the same value. JSON.Files.Image gives the digits, as many
+   --  as that takes; here they get a point and lose what says nothing: zeros at the end, and exponents of numbers that
+   --  are easily read without one.
    function Real (V : JSON.Value) return String is
       S         : constant String := (if V.Kind = JSON.Number_Kind then JSON.Files.Image (V) else raise Error
         with "expected a number");

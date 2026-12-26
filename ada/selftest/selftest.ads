@@ -6,7 +6,7 @@
 --  echo   any value, any bytes   the same value, the bytes in reverse order
 --  sum    [integers]             { sum }                                         JSON.Format_Error: not an integer
 --                                                                                Constraint_Error: overflow
---  read   JSON text              the value it describes, by JSON.Files             JSON.Format_Error: not JSON
+--  read   JSON text              the value it describes, by JSON.Files           JSON.Format_Error: not JSON
 --  write  any value              its JSON text, by JSON.Files
 --  same   [any value, another]   true if JSON.Same says so
 --  nested n                      null in n arrays                                JSON.Format_Error: too deep to send

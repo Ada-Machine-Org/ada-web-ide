@@ -8,7 +8,8 @@ package JSON.Wire with SPARK_Mode => Off is
 
    --  The value that Data holds, and nothing after it. Data'First must be 1.
    --  Format_Error: Data is malformed or longer than CBOR.Max_Size, an object has a name twice, or values are nested
-   --  deeper than Max_Depth. The message ends with the place, in bytes from 0 on.
+   --  deeper than Max_Depth. The message ends with the place, in bytes from 0 on. For a name that comes twice among
+   --  more than 32, that is the place of the object.
    function Read (Data : String) return Value;
 
    --  Adds V to what Into holds. Whole numbers up to CBOR.Max_Integer are sent as integers, others as doubles.

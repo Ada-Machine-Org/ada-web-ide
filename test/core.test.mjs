@@ -59,6 +59,21 @@ test('malformed CBOR is an error on both sides, and the module goes on', async (
   assert.throws(() => m.call('nested', 201), /nested too deeply/); for (const n of [2, -2]) assert.throws(() => m.call('infinite', n), /not finite|invalid data/); assert.equal(m.call('infinite', 1), Number.MAX_VALUE)
   assert.deepEqual(m.call('sum', [1, 2]), { sum: 3 })
 })
+test('objects with many or long names', async () => {
+  const m = await load('selftest'), name = k => encode(String(k)).slice(), map = keys => { const b = [0xb9, keys.length >> 8, keys.length & 255]; for (const k of keys) b.push(...name(k), 0xf6); return keys.length < 24 ? [0xa0 | keys.length, ...b.slice(3)] : keys.length < 256 ? [0xb8, ...b.slice(2)] : b }
+  // a name that comes twice is found wherever the two are, and nothing else is taken for one
+  let seed = 7, twice = 0; const next = n => (seed = Math.imul(seed, 48271) >>> 0) % 65521 % n
+  for (let i = 0; i < 1500; i++) {
+    const keys = Array.from({ length: 28 + next(40) }, () => next(i % 2 ? 600 : 60000)), b = Uint8Array.from(map(keys))
+    if (new Set(keys).size === keys.length) assert.equal(shown(raw(m, b)), shown(b)); else { twice++; assert.throws(() => raw(m, b), /a name for the second time/, String(keys)) }
+  }
+  assert.ok(twice > 300 && twice < 1200, `${twice} with a name twice`)
+  for (const [i, j] of [[0, 1], [0, 299], [298, 299], [150, 151]]) { const keys = Array.from({ length: 300 }, (_, k) => k); keys[j] = keys[i]; assert.throws(() => raw(m, Uint8Array.from([0x81, ...map(keys)])), /a name for the second time in the object at 1$/) }
+  // eight times as many names may take 8 times as long and a little more, not 64 times: such a value can come from another person's browser
+  const time = n => { const o = Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, 0])); return Math.min(...[1, 2, 3].map(() => { const t = performance.now(); m.call('same', [o, null]); return performance.now() - t })) }
+  time(5000); const few = time(5000), many = time(40000); assert.ok(many < 32 * few, `${few} ms for 5,000 names, ${many} ms for 40,000`)
+  const long = 'x'.repeat(3e6); assert.deepEqual(m.call('echo', { [long]: 1 }), { [long]: 1 }); assert.deepEqual(m.call('sum', [1]), { sum: 1 })
+})
 test('JSON text is read and written for files, and values are compared', async () => {
   const m = await load('selftest'), all = [null, true, 0, -1, 1e15, 0.1, -2.5e-7, 1e300, 0.1 + 0.2, -1 / 3, 123456789.12345679, 2 ** 53, 1.7976931348623157e308, 'a"b\\c\n\t\u0001\u007f', 'ä ≤ → 😀', [[], [1, [2]]], { b: 1, a: { 'x y': [null] }, '': 0 }]
   for (const v of [...all, all]) { assert.deepEqual(m.call('read', JSON.stringify(v, null, 2)), v); assert.deepEqual(JSON.parse(m.call('write', v)), v); assert.equal(m.call('same', [v, v]), true) }
