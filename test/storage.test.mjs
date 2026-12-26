@@ -104,6 +104,10 @@ test('an edited manifest gets crates of Ada Machine with version and pin, and lo
   // A pin that somebody wrote is not touched, neither when the crate comes nor when it goes.
   const own = 'bme280 = { path = "../own" }'; f.put('alire.toml', was.replace('[[pins]]\n', `[[pins]]\n${own}\n`)); for (const crates of [['bme280'], []]) { const c = await opened(new Folder(f)); c.p.crates = crates; await c.s.commit(c.p, c.o.base, c.o.settings); assert.deepEqual(f.all()['alire.toml'].match(/^bme280 = \{.*/gm), [own]); assert.equal(/^bme280 = "/m.test(f.all()['alire.toml']), crates.length > 0) }
 })
+test('a manifest without the project’s name counts as derived, also if that comment ended the text', () => {
+  const settings = { targets: ['pico'], runtime: 'light', crates: [] }, r = ada.call('plan', { root: '', sources: 'src', paths: {}, now: {}, base: {}, raw: {}, stored: { 'alire.toml': 'name = "x"\n' }, exists: ['alire.toml'], same: {}, needs: [], needed: [], settings, before: settings, derived: { 'alire.toml': 'new\n' }, was: { 'alire.toml': 'name = "x"\n# project = "X"' } })
+  assert.match(JSON.stringify(r), /"new\\n"/)
+})
 test('derived files follow in a checkout with the line ends of Windows', async () => {
   const p = project('climate_station', ['pico']), ci = await ciFile(p, 'github'), f = new FakeFolder(await stored({ ...p, ci: { [ci.path]: ci.text } })); delete p.docs['board@uno#spec']; for (const [k, t] of Object.entries(f.all())) f.put(k, t.replace(/\n/g, '\r\n'))
   const a = await opened(new Folder(f)); a.p.docs['events#spec'] = a.p.docs['events#spec'].replace('end Events;', '   Zz : Integer;\nend Events;'); assert.deepEqual((await a.s.commit(a.p, a.o.base, a.o.settings)).files.map(x => x.path), ['src/events.ads'], 'line ends alone are no difference')

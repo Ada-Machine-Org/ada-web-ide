@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { project, library } from './helpers.mjs'
 import * as D from '../src/platform/delivery.js'
 import { TARGETS } from '../src/platform/targets.js'
@@ -46,7 +47,21 @@ test('a CI file follows targets and runtime until somebody edits it', async () =
   let d = await D.derive(p); assert.doesNotMatch(d.files[GH], /^  uno:$/m); assert.deepEqual(d.edited, [])
   d = await D.derive({ ...p, profile: 'embedded' }); assert.notEqual(d.files[GH], (await D.derive(p)).files[GH]); assert.deepEqual(d.edited, [])
   d = await D.derive({ ...p, ci: { [GH]: first.replaceAll('\n', '\r\n') } }); assert.deepEqual(d.edited, [], 'line ends of a checkout on Windows are no edit'); assert.doesNotMatch(d.files[GH], /^  uno:/m)
-  for (const mine of [first.replace('  uno:', '  my_uno:'), first + '# more\n', 'on: push\n']) { d = await D.derive({ ...p, ci: { [GH]: mine } }); assert.equal(d.files[GH], mine); assert.deepEqual(d.edited, [GH]) }
+  for (const mine of [first.replace('  uno:', '  my_uno:'), first + '# more\n', first.replace(/^(# Once .*)$/m, '$1 # more'), 'on: push\n']) { d = await D.derive({ ...p, ci: { [GH]: mine } }); assert.equal(d.files[GH], mine); assert.deepEqual(d.edited, [GH]) }
+})
+/** What a YAML reader makes of the values that hold a path. Only the forms that the templates use. */
+const plain = v => { if (v[0] === "'") { assert.match(v, /^'(?:[^']|'')*'$/); return v.slice(1, -1).replaceAll("''", "'") } assert.doesNotMatch(v, / #|: |:$|^[-?:,[\]{}#&*!|>"%@`]/, v); return v }
+test('a folder with any name reaches the shell and the artifacts', async () => {
+  for (const folder of ["it's", 'a #b', '#a', 'my project', 'a: b', "'a' $HOME `x` \"y\"\\", 'grün/a&b;(c)']) for (const { id, path } of await D.hosters()) {
+    const p = { ...project('blink', ['pico']), folder }, { text } = await D.ciFile(p, id), at = `${id}: ${folder}`
+    const runs = [...text.matchAll(/^ *(?:- run|script): (sh .*)$/gm)].map(m => plain(m[1])); assert.equal(runs.length, 2, at)
+    runs.forEach((r, i) => assert.equal(spawnSync('sh', ['-c', `sh() { printf '%s\\n' "$@"; }; ${r}`], { encoding: 'utf8' }).stdout, `${folder}/ada-machine.sh\n${['pico', 'prove'][i]}\n`, at))
+    const paths = [...text.matchAll(/^ *(?:path: |- )(\S.*\/boards\/.*)$/gm)].map(m => plain(m[1])); assert.deepEqual(paths, [...id === 'gitlab' ? [`${folder}/boards/pico/bin/blink.uf2`, `${folder}/boards/pico/bin/blink.elf`] : [], `${folder}/boards/*/obj/gnatprove/gnatprove.out`], at)
+    const again = await D.derive({ ...p, ci: { [path]: text } }), other = await D.derive({ ...p, folder: 'b', ci: { [path]: text } }); assert.deepEqual([again.other, again.edited, other.other], [{}, [], { [path]: folder }], at)
+  }
+})
+test('the folder is found in a CI file of an earlier version, which put it between quotes', async () => {
+  for (const folder of ["it's", 'my project']) { const ci = { [GH]: `      - run: sh '${folder}/ada-machine.sh' pico\n` }, p = { ...project('blink', ['pico']), ci }; assert.deepEqual((await D.derive({ ...p, folder })).other, {}); assert.deepEqual((await D.derive({ ...p, folder: 'b' })).other, { [GH]: folder }) }
 })
 test('without a CI file there is none', async () => { assert.deepEqual(Object.keys(await files(project('blink'))).filter(f => /workflows|gitlab/.test(f)), []) })
 test('sources and derived files make one tree, and it fits into a .zip', async () => {

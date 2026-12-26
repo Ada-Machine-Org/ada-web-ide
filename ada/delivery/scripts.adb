@@ -133,12 +133,32 @@ package body Scripts is
    --  CI files stand at the top of the repository, the project perhaps in a folder of it.
    function Under (P : Project; Path : String) return String is
      (if P.Str ("folder") = "" then Path else P.Str ("folder") & "/" & Path);
+
+   function Is_Plain (C : Character) return Boolean is (C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '/' | '-');
+
+   --  Backslashes serve the shell and YAML at once: no " #" or ": " is left, which would end the text for YAML.
+   --  Bytes of UTF-8 stay as they are.
    function Run (P : Project) return String is
-      Path : constant String := Under (P, "ada-machine.sh");
+      T : Text := To_Unbounded_String ("sh ");
    begin
-      return "sh " & (if (for all C of Path => C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '/' | '-') then Path
-                      else "'" & Path & "'") & " ";
+      for C of Under (P, "ada-machine.sh") loop
+         Append (T, (if Is_Plain (C) or else C > ASCII.DEL then "" else "\") & C);
+      end loop;
+      return To_String (T) & " ";
    end Run;
+
+   --  A path as a value in YAML
+   function Listed (P : Project; Path : String) return String is
+      T : Text;
+   begin
+      if (for all C of P.Str ("folder") => Is_Plain (C)) then
+         return Under (P, Path);
+      end if;
+      for C of Under (P, Path) loop
+         Append (T, (if C = ''' then "''" else [1 => C]));
+      end loop;
+      return "'" & To_String (T) & "'";
+   end Listed;
 
    function Label (P : Project; B : Boards) return String is
      (Fact (P, B, "name") & " (" & Profile (P) & (if Has_Image (P, B) then ")" else ", sources only, no image)"));
@@ -219,7 +239,7 @@ package body Scripts is
       end loop;
       Job ("prove", "GNATprove", "60");
       Keep ("gnatprove", "always()");
-      Line (T, "          path: " & Under (P, "boards/*/obj/gnatprove/gnatprove.out"));
+      Line (T, "          path: " & Listed (P, "boards/*/obj/gnatprove/gnatprove.out"));
       return To_String (T);
    end Actions;
 
@@ -243,8 +263,8 @@ package body Scripts is
                Line (T, "  artifacts:");
                Line (T, "    name: " & Crate (P, B));
                Line (T, "    paths:");
-               Line (T, "      - " & Under (P, "boards/") & Id (B) & "/bin/" & Image_Name (P, B));
-               Line (T, "      - " & Under (P, "boards/") & Id (B) & "/bin/" & Crate (P) & ".elf");
+               Line (T, "      - " & Listed (P, "boards/" & Id (B) & "/bin/" & Image_Name (P, B)));
+               Line (T, "      - " & Listed (P, "boards/" & Id (B) & "/bin/" & Crate (P) & ".elf"));
             end if;
          end if;
       end loop;
@@ -255,7 +275,7 @@ package body Scripts is
       Line (T, "    name: gnatprove");
       Line (T, "    when: always");
       Line (T, "    paths:");
-      Line (T, "      - " & Under (P, "boards/*/obj/gnatprove/gnatprove.out"));
+      Line (T, "      - " & Listed (P, "boards/*/obj/gnatprove/gnatprove.out"));
       return To_String (T);
    end GitLab_CI;
 
@@ -295,6 +315,7 @@ package body Scripts is
    begin
       return At_2 = 0 or else Sum /= At_1 + 1 or else Sum + Mark_2'Length + 15 > At_2
         or else Fixed.Index (File, Mark_1) /= File'First
+        or else File (Sum + Mark_2'Length + 16 .. At_2 - 1) not in "" | [1 => ASCII.CR]
         or else File (Sum + Mark_2'Length .. Sum + Mark_2'Length + 15) /= Checksum (File (At_2 + 1 .. File'Last));
    end Is_Edited;
 
@@ -302,6 +323,23 @@ package body Scripts is
       Script : constant String := "ada-machine.sh";
       Call   : constant String := ": sh ";                  --  see Run
       From   : Natural := Fixed.Index (File, Call);
+
+      --  Earlier versions put the path between ' and changed nothing in it.
+      function Path_In (Word : String) return String is
+         T       : Text;
+         Escaped : Boolean := False;
+      begin
+         if Word (Word'First) = ''' then
+            return Word (Word'First + 1 .. Word'Last);
+         end if;
+         for C of Word loop
+            Escaped := C = '\' and then not Escaped;
+            if not Escaped then
+               Append (T, C);
+            end if;
+         end loop;
+         return To_String (T);
+      end Path_In;
    begin
       Found := False;
       while From > 0 loop
@@ -310,16 +348,19 @@ package body Scripts is
             Stop  : constant Natural := Fixed.Index (File (First .. File'Last), "" & ASCII.LF);
             Line  : constant String := File (First .. (if Stop = 0 then File'Last else Stop - 1));
             Last  : constant Natural := Fixed.Index (Line, Script);
-            Start : constant Positive := (if Line'Length > 0 and then Line (Line'First) = ''' then First + 1 else First);
          begin
-            if Last >= Start and then (Last = Start or else File (Last - 1) = '/') then
-               if File (Start .. Last + Script'Length - 1) = Under (P, Script) then
-                  Found := False;
-                  return;
-               elsif not Found then
-                  Found := True;
-                  Folder := To_Unbounded_String (File (Start .. Integer'Max (Start - 1, Last - 2)));
-               end if;
+            if Last > 0 and then (Last = First or else File (Last - 1) in '/' | ''') then
+               declare
+                  Path : constant String := Path_In (File (First .. Last + Script'Length - 1));
+               begin
+                  if Path = Under (P, Script) then
+                     Found := False;
+                     return;
+                  elsif not Found then
+                     Found := True;
+                     Folder := To_Unbounded_String (Path (Path'First .. Path'Last - Script'Length - (if Path = Script then 0 else 1)));
+                  end if;
+               end;
             end if;
             From := (if First > File'Last then 0 else Fixed.Index (File (First .. File'Last), Call));
          end;

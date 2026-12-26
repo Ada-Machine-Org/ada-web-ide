@@ -105,7 +105,7 @@ package body Storage.Manifests is
    function Without_Title (Text : String) return String is
       Start : constant Natural := Find (Text, "# project = ", Text'First);
    begin
-      return (if Start = 0 then Text else Text (Text'First .. Start - 1) & Text (Find (Text, [1 => LF], Start) + 1 .. Text'Last));
+      return (if Start = 0 then Text else Text (Text'First .. Start - 1) & Text (Find (Text & LF, [1 => LF], Start) + 1 .. Text'Last));
    end Without_Title;
 
    function Targets (Text : String) return String_Vectors.Vector is
