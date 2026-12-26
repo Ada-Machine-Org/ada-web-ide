@@ -36,6 +36,9 @@ package body Alire is
       elsif Name = "known" then                 --  a release that was read earlier
          Catalogue.Add (Args);
          return JSON.Null_Value;
+      elsif Name = "forget" then                --  releases that were known: those of a lock belong to its project only
+         Catalogue.Forget;
+         return JSON.Null_Value;
       elsif Name = "solve" then
          return Solver.Solve (Args.Get ("roots"), Args);
       elsif Name = "plan" then

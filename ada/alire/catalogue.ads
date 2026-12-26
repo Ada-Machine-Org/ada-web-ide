@@ -19,6 +19,7 @@ package Catalogue is
 
    procedure Add (Release : JSON.Value);                                        --  see package Releases
    function Release (Crate, Version : String) return JSON.Value;                --  null if it was not read yet
+   procedure Forget;                                                            --  the releases, not the crates
 
    --  Best first: { found, crates: [{ name, version, description, licenses, tags, why }] }
    function Search (Text : String; Limit : Positive) return JSON.Value;

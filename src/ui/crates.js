@@ -3,7 +3,9 @@
 import { h, keepFocus, plural } from './dom.js'
 import { dialog, toast } from './overlays.js'
 import { INDEX, target } from '../platform/targets.js'
-import { Alire, AlireError, planned, loaded } from '../platform/alire.js'
+import { Alire, AlireError, planned, loaded, isOf, samePlan } from '../platform/alire.js'
+import { clashes, docInfo } from '../platform/project.js'
+import { unitCase } from './app.js'
 
 let service = null, busy = null                  // the crate being loaded, one at a time
 const alire = app => service ||= new Alire({
@@ -22,18 +24,25 @@ function install(app, crates) {
 }
 /** After a project was opened: crates that were loaded earlier are still in this browser. Nothing is fetched. */
 export async function restore(app) {
-  const project = app.project, all = project.lock?.crates || [], l = app.library.crates, fits = l.filter(c => !c.index || all.some(r => r.name === c.name && r.version === c.version))
+  const project = app.project, all = project.lock?.crates || [], l = app.library.crates, fits = l.filter(c => !c.index || all.some(r => isOf(c, r)))
   if (fits.length !== l.length) { l.splice(0, l.length, ...fits); app.dirty = true; if (app.doc) app.refresh() }
   const plan = planned(project); if (!plan.length || loaded(project, app.library).length === plan.length) return
-  try { const crates = await alire(app).sources(plan, reserved(app), { online: false }); if (app.project === project) { install(app, crates); app.refresh() } } catch (e) { if (e.kind !== 'missing') console.warn(e) }
+  try { const crates = await alire(app).sources(plan, reserved(app), { online: false }); if (app.project === project && samePlan(plan, planned(project))) { install(app, crates); app.refresh() } } catch (e) { if (e.kind !== 'missing') console.warn(e) }
 }
-/** Works out the plan for the project's crates, with `name` if given, and loads what is missing. -> whether the project was changed */
-async function bring(app, name, note) {
-  const project = app.project, names = project.crates.filter(n => project.lock?.crates.some(r => r.name === n)); busy = name
+/** A crate comes as a step that Undo takes back together with its versions. */
+const join = (app, name, said, lock) => app.apply({ title: `Add crate ${name}`, said, focus: {}, next: { docs: app.project.docs, crates: [...app.project.crates.filter(n => n !== name), name], lock } })
+/** Works out the plan for the project's crates and `name`, and loads what is missing. said(lock) -> what to tell if the crate is new. -> whether that was done */
+async function bring(app, name, note, said) {
+  const project = app.project, state = () => JSON.stringify([project.crates, project.lock?.crates || []]), was = state(), had = project.crates.includes(name), names = project.crates.filter(n => project.lock?.crates.some(r => r.name === n)); busy = name
   try {
     const { lock, crates } = await alire(app).add(name, names, project.lock, reserved(app), (crate, k, n) => note(`Loading ${crate}, file ${k} of ${n}`))
-    if (app.project !== project) return false
-    install(app, crates); project.lock = lock; app.setCrates([...project.crates.filter(n => n !== name), name]); return true
+    if (app.project !== project || (had && !project.crates.includes(name))) return false      // removed meanwhile: it stays away
+    if (state() !== was) throw new AlireError('moved', `The crates of this project changed while ${name} was loading. Try again.`, name)
+    const twice = had ? null : clashes(project, crates)[0], unit = twice && unitCase(docInfo(twice.doc).name)
+    if (twice) throw new AlireError('refused', `This project has ${twice.fixed ? unit : `a package ${unit}`}, and so has crate ${twice.crate}. ${twice.fixed ? 'The two cannot be used together.' : 'Rename yours first.'}`, name)
+    install(app, crates); const next = { crates: project.crates, lock }; if (!had) return join(app, name, said(lock), lock)
+    if (!samePlan(planned(project), planned(next))) return app.apply({ title: `Load crate ${name}`, focus: {}, next: { ...next, docs: project.docs } })
+    project.lock = lock; app.dirty = app.stale = true; app.refresh(); app.emit('project'); app.save(); return true
   } finally { busy = null }
 }
 /** Loads the sources of crates that are only known by name, after the person asked for it. */
@@ -52,15 +61,16 @@ export function addCrate(app) {
   const notes = new Map(), own = app.library.crates.filter(c => !c.index && !/^machine|_hal$/.test(c.name)), names = new Set(app.library.crates.filter(c => !c.index).map(c => c.name))
   const add = async c => {
     notes.set(c.name, { text: 'Looking for versions that fit' }); draw()
-    try { if (await bring(app, c.name, text => { notes.set(c.name, { text }); draw() })) { notes.delete(c.name); const also = planned(app.project, [c.name]).length - 1; toast(`${c.name} added${also ? `, with ${plural(also, 'crate')} it needs` : ''}. Write "with" and it completes.`) } }
+    const said = lock => { const also = planned({ crates: [...app.project.crates, c.name], lock }, [c.name]).length - 1; return `${c.name} added${also ? `, with ${plural(also, 'crate')} it needs` : ''}. Write "with" and it completes.` }
+    try { if (await bring(app, c.name, text => { notes.set(c.name, { text }); draw() }, said)) notes.delete(c.name) }
     catch (e) { notes.set(c.name, { text: say(e), bad: true, byName: true }) }
     draw()
   }
-  const byName = c => { app.setCrates([...app.project.crates, c.name]); notes.delete(c.name); draw(); toast(`${c.name} added by name only. Its names are accepted unchecked, and programs that use it cannot be built here.`) }
+  const byName = c => { if (join(app, c.name, `${c.name} added by name only. Its names are accepted unchecked, and programs that use it cannot be built here.`)) notes.delete(c.name); draw() }
   const card = c => {
     const has = app.project.crates.includes(c.name), known = INDEX.find(x => x.name === c.name), no = known?.only && app.project.targets.filter(t => !known.only.includes(t)), note = notes.get(c.name) || (c.why && !has ? { text: `Cannot be compiled here: ${c.why}.`, bad: true, byName: true } : null), blocked = has || !!no?.length || !!busy
     return h('div.card.act', h('b', c.name, ' ', h('span.dim', c.version)), h('small', c.description.replace(/\.$/, ''), c.licenses ? `. ${c.licenses}` : '', no?.length ? `. Not for ${no.map(t => target(t).short).join(', ')}: ${known.why}.` : ''),
-      !c.why && h('button', { type: 'button', disabled: blocked, 'aria-label': `${has ? 'Added' : 'Add'} ${c.name}`, onclick: () => c.real ? (app.setCrates([...app.project.crates, c.name]), draw(), toast(`${c.name} added. Write "with" and it completes.`)) : add(c) }, has ? 'Added' : busy === c.name ? 'Loading' : notes.get(c.name)?.bad ? 'Try again' : 'Add'),
+      !c.why && h('button', { type: 'button', disabled: blocked, 'aria-label': `${has ? 'Added' : 'Add'} ${c.name}`, onclick: () => c.real ? (join(app, c.name, `${c.name} added. Write "with" and it completes.`), draw()) : add(c) }, has ? 'Added' : busy === c.name ? 'Loading' : notes.get(c.name)?.bad ? 'Try again' : 'Add'),
       c.why && has && h('button', { type: 'button', disabled: true }, 'Added'),
       note && h('small', { class: note.bad ? 'bad' : '', role: 'status' }, note.text, note.byName && !has && !no?.length && [' ', h('button.link', { type: 'button', disabled: !!busy, 'aria-label': `Add ${c.name} by name only`, onclick: () => byName(c) }, 'Add by name only')]))
   }

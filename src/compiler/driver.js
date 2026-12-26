@@ -71,12 +71,12 @@ export function explain(out, app) {
  * app: { file: text }, library: Files with /lib, /rts and /ld. step(text, done, known) reports progress.
  * Every unit of app is compiled, also those the program does not use; only what it uses is linked.
  * units: a Map kept between builds of the same kit, for crate units, which do not change.
- * crates: [{ name, sum, files: { file: bytes }, switches }] from an index; only the units that are needed get compiled.
+ * crates: [{ name, id, files: { file: bytes }, switches }] from an index; only the units that are needed get compiled.
  */
 export async function build({ kit, app, library, exec, step = () => {}, main = 'main', units = new Map(), crates = [] }) {
   const b = KITS[kit], board = b.board, t0 = performance.now(), objects = new Map(), alis = {}, problems = [], times = {}; let memory = 0
   const inputs = Object.fromEntries(Object.entries(app).map(([f, s]) => [`/app/${f}`, s]))
-  const extra = new Map(crates.flatMap(c => Object.keys(c.files).map(f => [f, c]))), more = extra.size ? ['-I/crates'] : [], plan = crates.map(c => `${c.name}@${c.sum}`).join()
+  const extra = new Map(crates.flatMap(c => Object.keys(c.files).map(f => [f, c]))), more = extra.size ? ['-I/crates'] : [], plan = crates.map(c => `${c.name}@${c.id}`).join()
   for (const [f, c] of extra) inputs['/crates/' + f] = c.files[f]
   const where = f => app[f] !== undefined ? '/app/' + f : extra.has(f) ? '/crates/' + f : library.get('/lib/' + f) ? '/lib/' + f : null
   const tool = async (t, args, ins, outs) => {

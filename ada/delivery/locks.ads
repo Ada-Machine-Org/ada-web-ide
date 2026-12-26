@@ -10,7 +10,7 @@ package Locks is
    --  Releases as in ada/alire. One line for each, so that a version control system shows what changed.
    function Text (Releases : JSON.Value) return String;
    --  The releases in a file that anybody may have written. The page loads sources from the addresses in it, and says that it asks
-   --  GitHub: whatever names another place is left out, and a damaged file holds nothing.
+   --  GitHub: whatever names another place, or several, is left out, and a damaged file holds nothing. One release for each crate.
    function Read (Text : String) return JSON.Value;
 
 end Locks;

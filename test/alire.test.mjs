@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { load } from '../src/core/ada.js'
 import { Alire, AlireError, Store, planned, loaded, compilers } from '../src/platform/alire.js'
-import { analyse } from '../src/platform/project.js'
+import { analyse, clashes } from '../src/platform/project.js'
 import { derivedFiles, readLock } from '../src/platform/delivery.js'
 import { Storage, merge } from '../src/storage/storage.js'
 import { Folder } from '../src/storage/folder.js'
@@ -17,7 +17,7 @@ import { build, CompileError } from '../src/compiler/driver.js'
 import { unpack } from '../src/compiler/tools.js'
 import { pool } from '../experiments/browser-compiler/node-pool.mjs'
 import { library, project } from './helpers.mjs'
-import { answer, catalogue, sha } from './fake-github.mjs'
+import { answer, catalogue, CRATES, sha } from './fake-github.mjs'
 
 const m = await load('alire'), enc = new TextEncoder(), toml = t => m.exchange('toml', null, enc.encode(t)).value
 const read = (name, t) => m.exchange('read', { name }, enc.encode(t)).value
@@ -60,6 +60,18 @@ test('the compiler is given: another version of it is a reason, a prover is not 
   const crate = (name, depends) => m.call('known', { ...read(name, answer(catalogue.indexes[0].raw + 'index/bi/bits/bits-1.0.0.toml').body.replace('name = "bits"', `name = "${name}"`)), depends })
   const solve = set => { m.call('open', { ...catalogue, crates: [{ n: 'one', d: '', v: ['1.0.0'] }] }); crate('one', [{ name: 'gnat', set }, { name: 'gnatprove', set: '^12' }]); return m.call('solve', { roots: [{ name: 'one', set: '*' }], provided: compilers, tools: ['gnatprove'], prefer: {} }) }
   assert.equal(solve('>=14').crates.length, 1); assert.match(solve('^13').why, /gnat \^13.*16\.1\.0/)
+})
+test('a crate in use that provides a name is taken for it, in another version if need be', () => {
+  /** crates: { name: { version: [depends, provides] } }, "name set" and "name=version" */
+  const solve = (crates, ...roots) => {
+    m.call('open', { indexes: [{ raw: '' }], crates: Object.entries(crates).map(([n, v]) => ({ n, d: '', v: Object.keys(v), p: Object.values(v).flatMap(([, p]) => p ? [p.split('=')[0]] : []) })) })
+    for (const [name, v] of Object.entries(crates)) for (const [version, [d, p]] of Object.entries(v)) m.call('known', { name, version, depends: d ? [{ name: d.split(' ')[0], set: d.split(' ')[1] || '*' }] : [], provides: p ? [{ name: p.split('=')[0], version: p.split('=')[1] }] : [], forbids: [], available: true, origin: {} })
+    const r = m.call('solve', { roots: roots.map(name => ({ name, set: '*' })), provided: {}, tools: [], prefer: {} }); return r.why || r.crates.map(c => `${c.name} ${c.version}`).sort().join(', ')
+  }
+  const esp = { '1.0.0': ['', 'clock=1.0.0'] }, arm = { '2.0.0': ['', 'clock=2.0.0'], '1.0.0': ['', 'clock=1.0.0'] }
+  assert.equal(solve({ esp, arm, timer: { '1.0.0': ['clock'] } }, 'arm', 'timer'), 'arm 2.0.0, timer 1.0.0'); assert.equal(solve({ esp, arm, timer: { '1.0.0': ['clock'] } }, 'timer', 'arm'), 'arm 2.0.0, timer 1.0.0')
+  assert.equal(solve({ arm, timer: { '1.0.0': ['clock'] } }, 'arm', 'timer'), 'arm 2.0.0, timer 1.0.0'); assert.equal(solve({ arm, timer: { '1.0.0': ['clock ^1'] } }, 'arm', 'timer'), 'arm 1.0.0, timer 1.0.0')
+  assert.match(solve({ arm, timer: { '1.0.0': ['clock ^3'] } }, 'arm', 'timer'), /^timer 1\.0\.0 needs clock \^3, but no crate that provides it fits\.$/); assert.match(solve({ timer: { '1.0.0': ['clock'] } }, 'timer'), /clock, which is not in the index/)
 })
 
 /** The plan for one crate from its files. */
@@ -104,6 +116,17 @@ test('trouble with GitHub is said in words, and nothing half-loaded is used', as
   await fails(github().a.add('with_c', [], null, {}), 'refused', /with_c 1\.0\.0 cannot be compiled here.*helper\.c/); await fails(github().a.add('bits', [], null, { 'bits.ads': 'machine' }), 'refused', /machine/)
   const { a } = github(), { lock } = await a.add('bits', [], null, {}); lock.crates[0].sum = sha('other'); await fails(a.sources(lock.crates), 'changed', /have changed/)
 })
+/** The same plan as somebody else may have written it: other sources under the same names and versions. */
+const forked = lock => JSON.parse(JSON.stringify({ crates: lock.crates.map(({ sum, ...r }) => r) }).replaceAll('made-up/', 'fork/'))
+test('what the lock of another project says stays with that project', async () => {
+  const { a } = github(), own = await a.add('bits', [], null, {}), lock = forked(own.lock), of = (lock, crates) => loaded({ crates: ['bits'], lock }, { crates }).length
+  assert.equal((await readLock(JSON.stringify(lock))).length, 1); const other = await a.add('bits', ['bits'], lock, {}); assert.match(other.crates[0].specs['bits.ads'], /Forked/); assert.match(other.lock.crates[0].origin.web, /fork/)
+  assert.deepEqual([of(own.lock, own.crates), of(other.lock, other.crates), of(own.lock, other.crates), of(other.lock, own.crates), of(lock, own.crates)], [1, 1, 0, 0, 0]); assert.notEqual(own.crates[0].id, other.crates[0].id)
+  const next = await a.add('bits', [], null, {}); assert.match(next.lock.crates[0].origin.web, /made-up/); assert.doesNotMatch(next.crates[0].specs['bits.ads'], /Forked/)
+  // The same sources with other settings, from the release or from a crate next to it, are not the same crate.
+  const set = structuredClone(own.lock); set.crates[0].ada_version = ['-gnat95']; assert.equal(of(set, own.crates), 0)
+  const near = structuredClone(own.lock); near.crates.push({ ...structuredClone(near.crates[0]), name: 'near', config: { values: { bits: { Size: 7 } } } }); assert.equal(loaded({ crates: ['bits', 'near'], lock: near }, own).length, 0)
+})
 
 const dir = fileURLToPath(new URL('../compiler', import.meta.url)); let kit
 const compiler = () => kit ||= (async () => { const library = unpack(gunzipSync(fs.readFileSync(`${dir}/pico.pack.gz`))); return { library, ...await pool(dir, Object.fromEntries(library.map), 2), units: new Map() } })()
@@ -118,6 +141,7 @@ const compile = async (p, lib) => { const { library, exec, units } = await compi
 
 test('the IDE knows a loaded crate and what it needs, and the manifest names its version', async () => {
   const { p, lib } = await using('littlefs', 'Extra := Littlefs.Blocks (Extra);'); assert.deepEqual(problemsOf(p, lib), []); assert.deepEqual(planned(p).map(r => r.name), ['bits', 'littlefs']); assert.equal(loaded(p, lib).length, 2)
+  const q = { ...p, docs: { ...p.docs, 'bits#spec': 'package Bits is\n   X : constant := 1;\nend Bits;\n' } }; assert.deepEqual(clashes(q, loaded(q, lib)), [{ doc: 'bits#spec', crate: 'bits', fixed: false }]); assert.match(problemsOf(q, lib).join(), /crate bits has a unit with this name too; rename this one with F2/)
   assert.match(problemsOf({ ...p, docs: Object.fromEntries(Object.entries(p.docs).map(([d, t]) => [d, t.replace('Littlefs.Blocks', 'Littlefs.Blokcs')])) }, lib).join(), /Blokcs/i)
   const toml = (await derivedFiles(p))['alire.toml']; assert.match(toml, /littlefs = "=1\.0\.0"/); assert.doesNotMatch(toml, /bits =/)
 })
@@ -127,12 +151,22 @@ test('a crate is compiled with the project; one the runtime cannot carry is repo
   await assert.rejects(compile(s.p, s.lib), e => { assert.ok(e instanceof CompileError, e.stack); const q = place(program(s.p, 'pico', s.lib), e.problems.find(x => x.severity === 'error'), 'pico'); assert.equal(q.crate, 'streamer'); assert.match(q.msg, /^crate streamer: the runtime of this board has no Ada\.Streams/); assert.equal(q.doc, s.id); return true })
   const q = { ...s.p, crates: ['with_c'], lock: null }; await assert.rejects(compile(q, library), e => { assert.match(place(program(q, 'pico', library), e.problems[0], 'pico').msg, /streamer\.ads" not found\. The sources of with_c are not here/); return true })
 })
+test('a crate that provides what another one needs is planned, stored and compiled', async () => {
+  const files = (n, f, t) => ({ [`${n.toLowerCase()}.gpr`]: `project ${n} is\n   for Source_Dirs use ("src");\nend ${n};\n`, [`src/${f}.ads`]: t })
+  CRATES.ticks = { '1.0.0': { more: '[[depends-on]]\nclock = "*"\n', files: files('Ticks', 'ticks', 'with Clock;\npackage Ticks is\n   function Get return Integer is (Clock.Now);\nend Ticks;\n') } }; CRATES.arm_clock = { '1.0.0': { more: 'provides = ["clock=1.0.0"]\n', files: files('Arm_Clock', 'clock', 'package Clock is\n   function Now return Integer is (1);\nend Clock;\n') } }
+  try {
+    const { a } = github(undefined, { catalogue: async () => ({ ...catalogue, crates: [...catalogue.crates, { n: 'arm_clock', d: '', v: ['1.0.0'], p: ['clock'] }, { n: 'ticks', d: '', v: ['1.0.0'] }] }) }), { lock, crates } = await a.add('ticks', [], null, {}), p = { ...project('blink', ['pico']), crates: ['ticks'], lock }, lib = { ...library, crates: [...library.crates, ...crates] }, id = Object.keys(p.docs).find(d => /^(main|blink)#body/.test(d))
+    p.docs[id] = 'with Ticks;\n' + p.docs[id].replace(/\bbegin\b/, 'Extra : Integer := 1 with Volatile;\nbegin\n   Extra := Ticks.Get;\n'); assert.deepEqual(planned(p).map(r => r.name), ['arm_clock', 'ticks']); assert.deepEqual(await readLock((await derivedFiles(p))['ada-machine.lock']), planned(p)); const { r } = await compile(p, lib); assert.deepEqual(r.problems, [])
+    // A crate of the project itself goes before one that is only left over from earlier.
+    const mine = { ...structuredClone(lock.crates.find(r => r.name === 'arm_clock')), name: 'my_clock' }; assert.deepEqual(planned({ crates: ['ticks', 'my_clock'], lock: { crates: [...lock.crates, mine] } }).map(r => r.name), ['ticks', 'my_clock'])
+  } finally { delete CRATES.ticks; delete CRATES.arm_clock }
+})
 
 test('the plan of the crates is stored with the project, and one that leads elsewhere is not trusted', async () => {
   const { p } = await using('littlefs', 'Extra := Littlefs.Blocks (Extra);'), f = new FakeFolder(), s = new Storage(new Folder(f)); await s.commit(p, null, null); const text = f.all()['ada-machine.lock'], o = await s.open()
   assert.deepEqual(o.project.lock, { crates: planned(p) }); assert.deepEqual(o.project.crates, ['littlefs']); assert.equal(await s.moved(o.base, o.settings), null); assert.equal(text.split('\n').length, 6); assert.doesNotMatch(text, /jane/i)
   const others = change => { const l = JSON.parse(text); change(l.crates[0]); return readLock(JSON.stringify(l)) }
-  for (const bad of [r => { r.origin.raw = 'https://example.org/x/' }, r => { r.origin.tree = 'https://api.github.com/user' }, r => { r.origin.repo = '../..' }, r => { r.name = 'a b' }, r => { r.depends = 1 }, r => { delete r.origin }, r => { r.origin.raw = 'https://raw.githubusercontent.com.example.org/' + r.origin.repo + '/' }]) assert.equal((await others(bad)).length, 1, `${bad}`)
+  const to = 'a'.repeat(40); for (const bad of [r => { r.origin.raw = r.origin.raw.replace(r.origin.ref, to) }, r => { r.origin.tree = r.origin.tree.replace(r.origin.ref, to) }, r => { r.origin.web = r.origin.web.replace(r.origin.ref, to) }, r => { r.origin.ref = 'main' }, r => { r.origin.fixed = false }, r => { r.name = 'littlefs' }, r => { r.provides = 'x' }, r => { r.provides = [1] }, r => { r.sum = 1 }, r => { r.origin.raw = 'https://example.org/x/' }, r => { r.origin.tree = 'https://api.github.com/user' }, r => { r.origin.repo = '../..' }, r => { r.name = 'a b' }, r => { r.depends = 1 }, r => { delete r.origin }, r => { r.origin.raw = 'https://raw.githubusercontent.com.example.org/' + r.origin.repo + '/' }]) assert.equal((await others(bad)).length, 1, `${bad}`)
   for (const bad of ['', 'x', '[]', '{"crates": 1}', '{"crates": [1, null, "a"]}']) assert.deepEqual(await readLock(bad), [])
   // Somebody else moves to another version of a crate: that one is taken over.
   const l = JSON.parse(text); l.crates[0].version = '9.9.9'; f.put('ada-machine.lock', JSON.stringify(l)); const theirs = await s.moved(o.base, o.settings); assert.ok(theirs); assert.equal((await merge(o.project, o.base, o.settings, theirs)).project.lock.crates[0].version, '9.9.9')

@@ -49,7 +49,8 @@ export class Alire {
 
   /** names: crates the project itself uses; lock: the plan so far, whose versions stay where they can. -> releases, dependencies first */
   async solve(names, lock = null) {
-    const m = await this.ready(), had = lock?.crates || [], prefer = Object.fromEntries(had.map(r => [r.name, r.version])); for (const r of had) m.call('known', r)
+    const m = await this.ready(), had = lock?.crates || [], prefer = Object.fromEntries(had.map(r => [r.name, r.version]))
+    m.call('forget'); for (const r of had) m.call('known', r)      // what another project's lock says is not known here
     for (;;) {
       const r = m.call('solve', { roots: names.map(name => ({ name, set: '*' })), provided: { ...compilers, ...this.own }, tools: TOOLS, prefer })
       if (r.why) throw new AlireError('conflict', r.why); if (r.crates) return r.crates
@@ -63,12 +64,13 @@ export class Alire {
 
   /**
    * The sources of one release. releases: all of the plan; taken: { file: crate } names that are in use.
-   * -> { name, version, description, licenses, requires, files: { file: bytes }, specs: { file: text }, switches, notes, sum }
+   * -> { name, version, description, licenses, requires, files: { file: bytes }, specs: { file: text }, switches, notes, sum, release, given, id }
+   * sum is that of the files; release and given say what else they were made from; id stands for all of it.
    */
   async source(release, releases, taken = {}, { online = true, step = () => {} } = {}) {
     const m = await this.ready(), { name, version, origin: o } = release, no = why => new AlireError('refused', `${name} ${version} cannot be compiled here: ${why}.`, name)
     if (o.refuse || release.action) throw no(m.call('plan', { release, releases, tree: [], files: {}, taken }).refuse)
-    const tree = await this.kept(`tree:${o.repo}@${o.ref}`, o.tree, `the sources of ${name} ${version}`, name, online, b => {
+    const tree = await this.kept(`tree:${o.tree}`, o.tree, `the sources of ${name} ${version}`, name, online, b => {
       const t = JSON.parse(dec.decode(b)); if (!Array.isArray(t.tree)) throw new AlireError('offline', 'GitHub sent an answer that cannot be read.', name)
       if (t.truncated) throw no('its repository has too many files'); return t.tree.filter(x => x.type !== 'tree').map(({ path, type, sha, size }) => ({ path, type, sha, size }))
     })
@@ -86,7 +88,8 @@ export class Alire {
     for (const f of Object.keys(files).sort()) if (f.endsWith('.ads')) specs[f] = textOf(files[f])
     const sum = m.exchange('blob', null, new TextEncoder().encode(plan.files.map(f => `${f.sha} ${f.file}\n`).sort().join(''))).value
     if (release.sum && release.sum !== sum) throw new AlireError('changed', `The sources of ${name} ${version} on GitHub have changed since this project was planned. They were not used.`, name)
-    return { name, version, description: release.description, licenses: release.licenses, web: o.web, fixed: o.fixed, index: true, requires: closure(name, releases), files, specs, switches: plan.switches, notes: plan.notes, sum }
+    const from = made(release), given = settings(name, releases), id = m.exchange('blob', null, new TextEncoder().encode(sum + from + given)).value
+    return { name, version, release: from, given, id, description: release.description, licenses: release.licenses, web: o.web, fixed: o.fixed, index: true, requires: closure(name, releases), files, specs, switches: plan.switches, notes: plan.notes, sum }
   }
 
   /** The sources of every release of a plan. reserved: { file: crate } of the IDE's own crates. */
@@ -98,13 +101,19 @@ export class Alire {
   /** Add a crate to a project. names: what it uses already. -> { lock, crates }; nothing is changed if that fails. */
   async add(name, names, lock, reserved, step) {
     const releases = await this.solve([...new Set([...names, name])], lock), crates = await this.sources(releases, reserved, { step })
-    // Releases that are not needed at the moment stay in the plan: Undo may bring their crate back.
-    return { lock: { crates: [...releases.map((r, i) => ({ ...r, sum: crates[i].sum })), ...(lock?.crates || []).filter(r => !releases.some(x => x.name === r.name))] }, crates }
+    return { lock: { crates: releases.map((r, i) => ({ ...r, sum: crates[i].sum })) }, crates }
   }
 }
-const closure = (name, releases) => { const out = new Set(), go = n => releases.find(r => r.name === n)?.depends.forEach(d => { if (d.name !== name && !out.has(d.name) && releases.some(r => r.name === d.name)) { out.add(d.name); go(d.name) } }); go(name); return [...out] }
+/** Who stands for a name in a plan: the crate itself, else those that provide it, one for each version; the project's own crates come first. */
+const standing = (name, releases, own) => { const as = r => Array.isArray(r.provides) ? r.provides.find(p => p?.name === name) : null, one = releases.find(r => r.name === name); return one ? [one] : [...new Map(releases.filter(as).sort((a, b) => own.includes(a.name) - own.includes(b.name)).map(r => [as(r).version, r])).values()] }
+const closure = (name, releases, own = []) => { const out = new Set(), go = n => releases.find(r => r.name === n)?.depends.forEach(d => { for (const r of standing(d.name, releases, own)) if (r.name !== name && !out.has(r.name)) { out.add(r.name); go(r.name) } }); go(name); return [...out] }
+const made = ({ sum, ...release }) => JSON.stringify(release), settings = (name, releases) => JSON.stringify([releases.map(r => r.externals), releases.map(r => r.config?.values?.[name])].map(l => l.filter(x => x && Object.keys(x).length)))
+/** Is this what a release names? Two crates may share a name and a version. */
+export const isOf = (crate, release) => crate.name === release.name && crate.release === made(release) && (!release.sum || crate.sum === release.sum)
+/** Do two plans name the same releases? */
+export const samePlan = (a, b) => a.length === b.length && a.every((r, i) => made(r) === made(b[i]))
 
 /** The part of a plan that these crates of a project need, dependencies first. */
-export const planned = (project, names = project.crates) => { const all = project.lock?.crates || [], want = new Set(names.flatMap(n => [n, ...closure(n, all)])); return all.filter(r => want.has(r.name)) }
+export const planned = (project, names = project.crates) => { const all = project.lock?.crates || [], want = new Set(names.flatMap(n => [n, ...closure(n, all, project.crates)])); return all.filter(r => want.has(r.name)) }
 /** What was loaded of it. */
-export const loaded = (project, library, names) => planned(project, names).map(r => library.crates.find(c => c.index && c.name === r.name && c.version === r.version)).filter(Boolean)
+export const loaded = (project, library, names) => { const plan = planned(project); return (names ? planned(project, names) : plan).map(r => library.crates.find(c => c.index && isOf(c, r) && c.given === settings(r.name, plan))).filter(Boolean) }

@@ -3,7 +3,7 @@
 // A project is a set of packages plus at most one library-level procedure.
 // File names, project files and manifests are derived, never edited.
 import { declare, World, PREDEFINED } from '../ada/model.js'
-import { unitOfFile } from './names.js'
+import { unitOfFile, fileName } from './names.js'
 import { loaded } from './alire.js'
 import { TARGETS, INDEX, target, rank, effective, presetCrates } from './targets.js'
 
@@ -19,6 +19,9 @@ export function unitOf(src, meta) {
 export { fileName } from './names.js'
 export const docId = (name, part, board = null) => `${name.toLowerCase()}${board ? '@' + board : ''}#${part}`
 export const docInfo = id => { const m = /^([^@#]+)(?:@(\w+))?#(spec|body)$/.exec(id); return { name: m[1], board: m[2] || null, part: m[3] } }
+
+/** Documents that take the place of a unit of a crate, for the crate itself too: [{ doc, crate, fixed }]; fixed: a name that cannot be changed. */
+export const clashes = (project, crates) => Object.keys(project.docs).flatMap(doc => { const i = docInfo(doc), c = crates.find(c => c.files[fileName(i.name, i.part)]); return c ? [{ doc, crate: c.name, fixed: !!i.board || i.name === 'main' || i.name === project.name.toLowerCase() }] : [] })
 
 /** Library entry -> documents: { id: text }. */
 export function importProject(p) {
@@ -36,7 +39,7 @@ export function importProject(p) {
 const guarded = (f, u) => { try { return f() } catch (e) { if (!u.tree.errors.length) console.warn(`Analysis of ${u.doc} failed`, e); return null } }
 
 export function analyse(project, library) {
-  const wanted = new Set([...presetCrates(project.targets, project.profile), ...project.crates, ...loaded(project, library).map(c => c.name)])
+  const here = loaded(project, library), wanted = new Set([...presetCrates(project.targets, project.profile), ...project.crates, ...here.map(c => c.name)])
   const crateUnits = library.crates.map(c => ({ c, units: Object.entries(c.specs).map(([file, src]) => unitOf(src, { crate: c.name, file, part: 'spec', origin: 'crate' })) }))
   const units = new Map()
   for (const [id, src] of Object.entries(project.docs)) units.set(id, unitOf(src, { doc: id, ...docInfo(id), board: docInfo(id).board, origin: 'project' }))
@@ -63,10 +66,12 @@ export function analyse(project, library) {
     if (extra) add(id, { from: u.tree.toks[extra.a].from, to: u.tree.toks[extra.a].to, code: 'unit', msg: 'one package at a time: add another one in the package list' })
   }
 
-  const available = new Set(library.crates.map(c => c.name))
+  for (const { doc, crate, fixed } of clashes(project, here)) { const s = units.get(doc).main; place(doc, { from: s?.from ?? 0, to: s?.to ?? 0, code: 'crate-name', msg: `crate ${crate} has a unit with this name too; ${fixed ? 'the two cannot be used together' : 'rename this one with F2'}` }) }
+
+  const real = library.crates.filter(c => !c.index || here.includes(c)), available = new Set(real.map(c => c.name))
   for (const tid of project.targets) {
     const t = target(tid), prof = effective(t, project.profile)
-    const inWorld = c => wanted.has(c.name) && (!/_hal$/.test(c.name) || c.index || c.name === t.hal) && !(c.name === 'machine_tasking' && rank(prof) < 1)
+    const inWorld = c => wanted.has(c.name) && real.includes(c) && (!/_hal$/.test(c.name) || c.index || c.name === t.hal) && !(c.name === 'machine_tasking' && rank(prof) < 1)
     const list = [...units.values()].filter(u => !u.board || u.board === tid)
     const w = new World([...list, ...crateUnits.filter(x => inWorld(x.c)).flatMap(x => x.units)], t)
     w.opaqueUnits = new Set(project.crates.filter(c => !available.has(c)).map(c => c.replace(/_/g, '.')).concat(project.crates))

@@ -137,7 +137,7 @@ Alire cannot make a dependency depend on the board, so a project with several ta
 
 ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a similar way. A crate that supports only some targets is refused when it is added, and reported if a target is added later. The Ada module `delivery` writes them, together with `ada-machine.sh`, which builds everything and runs GNATprove. "Derived files" in the project menu shows them, with copy, download and the whole project as .zip; they are stored with the project. The Ada Machine crates are fetched at a fixed commit and pinned by path, because no index offers them in a form that can be built.
 
-Crates from the index are planned once for the project: `ada-machine.lock` holds version, commit and a checksum over the sources of every crate. Versions stay until a crate is added or removed. The manifest names the versions that the plan chose. A crate that a board cannot run is reported by the compiler at its `with` clause.
+Crates from the index are planned once for the project: `ada-machine.lock` holds version, commit and a checksum over the sources of every crate. Versions stay until a crate is added or removed. Undo brings back crates and versions together. A lock counts only for the project it came with: sources in the browser are used if repository, commit, settings and checksum are those of its lock. The manifest names the versions that the plan chose. A crate that a board cannot run is reported by the compiler at its `with` clause.
 
 ## Flashing
 

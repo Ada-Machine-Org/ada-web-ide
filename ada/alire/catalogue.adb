@@ -62,6 +62,11 @@ package body Catalogue is
       Read.Include (Release.Str ("name") & "=" & Release.Str ("version"), Release);
    end Add;
 
+   procedure Forget is
+   begin
+      Read.Clear;
+   end Forget;
+
    function Release (Crate, Version : String) return JSON.Value is
      (if Read.Contains (Crate & "=" & Version) then Read (Crate & "=" & Version) else JSON.Null_Value);
 

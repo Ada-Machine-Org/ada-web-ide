@@ -22,11 +22,12 @@ export const CRATES = {
   old_friend: { '1.0.0': { more: needs('bits = "~2.0"'), files: { 'old_friend.gpr': gpr('Old_Friend'), 'src/old_friend.ads': 'package Old_Friend is\nend Old_Friend;\n' } } },
 }
 export const catalogue = { indexes: [{ name: 'Alire', commit: INDEX.split('/').at(-2), raw: INDEX }], crates: Object.entries(CRATES).map(([n, v]) => ({ n, d: `Made-up crate ${n}`, t: ['embedded'], l: 'MIT', v: Object.keys(v).reverse() })).concat({ n: 'cortex_m', d: 'Made-up drivers', l: 'MIT', v: ['1.0.0'] }).sort((a, b) => a.n < b.n ? -1 : 1) }
-/** What the pretended GitHub sends for an address. -> { status, body, headers } */
+/** What the pretended GitHub sends for an address. The repositories of "fork" have the same crates with one more constant. -> { status, body, headers } */
 export function answer(url) {
   if (url.startsWith(INDEX)) { const m = /^index\/\w\w\/(\w+)\/\1-(.+)\.toml$/.exec(decodeURIComponent(url.slice(INDEX.length))), r = CRATES[m?.[1]]?.[m[2]]; return r ? { status: 200, body: manifest(m[1], m[2], r.more) } : { status: 404, body: '' } }
-  const t = /^https:\/\/api\.github\.com\/repos\/made-up\/(\w+)\/git\/trees\/(\w+)\?recursive=1$/.exec(url), f = !t && /^https:\/\/raw\.githubusercontent\.com\/made-up\/(\w+)\/(\w+)\/(.+)$/.exec(url), [, name, ref, file] = t || f || []
-  const files = Object.entries(CRATES[name] || {}).find(([v]) => commit(name, v) === ref)?.[1].files
+  const t = /^https:\/\/api\.github\.com\/repos\/(made-up|fork)\/(\w+)\/git\/trees\/(\w+)\?recursive=1$/.exec(url), f = !t && /^https:\/\/raw\.githubusercontent\.com\/(made-up|fork)\/(\w+)\/(\w+)\/(.+)$/.exec(url), [, owner, name, ref, file] = t || f || []
+  let files = Object.entries(CRATES[name] || {}).find(([v]) => commit(name, v) === ref)?.[1].files
+  if (files && owner === 'fork') files = Object.fromEntries(Object.entries(files).map(([p, x]) => [p, p.endsWith('.ads') ? x.replace(/^end Bits;/m, '   Forked : constant := 1;\nend Bits;') : x]))
   if (files && t) return { status: 200, body: JSON.stringify({ sha: ref, truncated: false, tree: Object.entries(files).map(([path, x]) => ({ path, type: 'blob', mode: '100644', sha: sha(x), size: x.length })) }) }
   return files?.[file] !== undefined ? { status: 200, body: files[file] } : { status: 404, body: '' }
 }

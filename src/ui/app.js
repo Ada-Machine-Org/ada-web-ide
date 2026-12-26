@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 // Application state and everything a command can do. Views only read from here.
-import { planned } from '../platform/alire.js'
+import { planned, samePlan } from '../platform/alire.js'
 import { lex } from '../ada/syntax.js'
 import { format } from '../ada/format.js'
 import { signature, docOf, whereIs, declare } from '../ada/model.js'
@@ -285,13 +285,13 @@ export class App {
   }
 
   // ---- changing the project as a whole -----------------------------------
-  snapshot() { this.states.set(this.doc, this.editor.view.state); return { docs: { ...this.project.docs }, states: new Map(this.states), doc: this.doc, tok: Math.max(0, this.tokAt(this.editor.pos)), crates: [...this.project.crates] } }
-  /** Apply a refactoring plan as one step that Undo takes back everywhere. */
+  snapshot() { this.states.set(this.doc, this.editor.view.state); return { docs: { ...this.project.docs }, states: new Map(this.states), doc: this.doc, tok: Math.max(0, this.tokAt(this.editor.pos)), crates: [...this.project.crates], lock: this.project.lock || null } }
+  /** Apply a refactoring plan as one step that Undo takes back everywhere. next: { docs, crates, lock }, the last two only if they change; said: what to tell instead of the number of places. */
   apply(plan) {
     if (!plan) return false
     if (plan.error) { this.toast(plan.error, 'error'); return false }
     const before = this.snapshot(), old = this.project.docs, pos = this.place()
-    this.replaceDocs(plan.next.docs, plan.next.crates)
+    this.replaceDocs(plan.next.docs, plan.next.crates, plan.next.lock)
     const id = plan.focus?.doc && this.project.docs[plan.focus.doc] !== undefined ? plan.focus.doc : this.project.docs[before.doc] !== undefined ? before.doc : this.mainDoc()
     if (plan.focus?.find) {
       const T = lex(this.project.docs[id]).toks; let k = T.findIndex((t, i) => t.v === plan.focus.find.toLowerCase() && /^(procedure|function|package|type)$/.test(T[i - 1]?.v)); if (k < 0) k = T.findIndex(t => t.v === plan.focus.find.toLowerCase())
@@ -299,11 +299,11 @@ export class App {
     } else this.open(id, id === (plan.rename?.get(before.doc) || before.doc) ? pos.tok : null, { history: false, length: false })
     const after = this.snapshot(), touched = Object.keys(this.project.docs).filter(d => old[d] !== this.project.docs[d]).length + Object.keys(old).filter(d => this.project.docs[d] === undefined).length
     this.undoStack.push({ title: plan.title, before, after, docs: this.canonicalProject().docs }); this.redoStack = []
-    this.toast(`${plan.title}. ${plan.count ? plural(plan.count, 'place') : 'Changes'} in ${plural(new Set([...Object.keys(this.project.docs), ...Object.keys(old)].filter(d => old[d] !== this.project.docs[d]).map(d => docInfo(d).name)).size || touched, 'package')}.`, 'ok', { label: 'Undo', run: () => this.undoProject() })
-    this.stale = true; this.save(); return true
+    this.toast(plan.said || !touched ? plan.said || `${plan.title}.` : `${plan.title}. ${plan.count ? plural(plan.count, 'place') : 'Changes'} in ${plural(new Set([...Object.keys(this.project.docs), ...Object.keys(old)].filter(d => old[d] !== this.project.docs[d]).map(d => docInfo(d).name)).size || touched, 'package')}.`, 'ok', { label: 'Undo', run: () => this.undoProject() })
+    this.stale = true; this.save(); if (cratesOf(before) !== cratesOf(after)) this.emit('project'); return true
   }
-  replaceDocs(docs, crates) {
-    this.project.docs = { ...docs }; if (crates) this.project.crates = [...crates]
+  replaceDocs(docs, crates, lock) {
+    this.project.docs = { ...docs }; if (crates) this.project.crates = [...crates]; if (lock !== undefined) this.project.lock = lock
     this.states.clear(); this.doc = null; this.editor.doc = null; this.dirty = true
   }
   undo() { if (!this.editor.undo()) this.undoProject() }
@@ -315,10 +315,11 @@ export class App {
     const now = this.canonicalProject().docs, want = side === 'before' ? e.docs : Object.fromEntries(Object.entries(e.before.docs).map(([k, v]) => [k, format(v)]))
     const other = [...new Set([...Object.keys(now), ...Object.keys(want)])].find(d => now[d] !== want[d])
     if (other) return this.toast(`${R.label(other)} was edited after "${e.title}". Undo that edit there first.`, 'error')
-    from.pop(); to.push(e); const s = e[side]
-    this.replaceDocs(s.docs, String(e.before.crates) === String(e.after.crates) ? null : s.crates); this.states = new Map(s.states)
+    from.pop(); to.push(e); const s = e[side], had = this.project.lock?.crates || [], moved = cratesOf(e.before) !== cratesOf(e.after)
+    // Crates come back with the versions they were planned with. A checksum that was learned since then stays.
+    this.replaceDocs(s.docs, moved ? s.crates : null, moved ? s.lock && { crates: s.lock.crates.map(r => (!r.sum && had.find(x => samePlan([x], [r]))) || r) } : undefined); this.states = new Map(s.states)
     const b = docInfoSafe(s.doc)?.board, doc = b && !this.project.targets.includes(b) ? this.mainDoc() : s.doc; this.open(doc, s.tok, { history: false, length: false })
-    this.toast(`${side === 'before' ? 'Undone' : 'Redone'}: ${e.title}.`); this.save()
+    this.toast(`${side === 'before' ? 'Undone' : 'Redone'}: ${e.title}.`); this.stale = true; this.save(); if (moved) this.emit('project')
   }
 
   /** A change that is not a refactoring but undoes like one. */
@@ -363,12 +364,12 @@ export class App {
     this.stale = true; this.refresh(); this.emit('project'); this.save()
   }
   setProfile(p) { this.wanted = p; this.project.profile = clampProfile(p, this.project.targets); this.dirty = true; this.stale = true; this.refresh(); this.emit('project'); this.save() }
-  setCrates(l) { this.project.crates = l; this.dirty = true; this.stale = true; this.refresh(); this.emit('project'); this.save() }
 
   toast(...a) { this.onToast?.(...a) }
   get hasUndo() { return undoDepth(this.editor.view.state) > 0 || this.undoStack.length > 0 }
 }
 
+const cratesOf = s => JSON.stringify([s.crates, s.lock])
 export const crateDoc = u => `crate:${u.crate}/${u.file}`
 export const docInfoSafe = id => !id || id.startsWith('crate:') ? null : docInfo(id)
 export const cap = s => s[0].toUpperCase() + s.slice(1)

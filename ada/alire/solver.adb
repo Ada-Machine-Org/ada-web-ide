@@ -138,6 +138,57 @@ package body Solver is
             Back    : Boolean := False;         --  the reason lies further up
             Missing : Unbounded_String;
 
+            --  Under which version Release counts as Name; "" if it does not
+            function Provided_Version (Release : JSON.Value) return String is
+               P : constant JSON.Value := Release.Get ("provides");
+            begin
+               for I in 1 .. P.Length loop
+                  if P.Item (I).Str ("name") = Name then
+                     return P.Item (I).Str ("version");
+                  end if;
+               end loop;
+               return "";
+            end Provided_Version;
+
+            --  A crate that is in use for another reason provides Name too. It was chosen further up, so if that fails,
+            --  another version of it may be the way out: it stays among those to blame.
+            procedure Reuse (Crate : String) is
+               Here    : constant Choice := Chosen (Crate);
+               R       : constant JSON.Value := Catalogue.Release (Crate, +Here.Version);
+               Counts  : constant String := (if R.Is_Null then +Here.Version else Provided_Version (R));
+               Allowed : Boolean := Counts /= "";
+               Rule    : Natural;
+               Deeper  : Names.Set;
+            begin
+               if Result or else Back then
+                  return;
+               end if;
+               if Allowed and then not R.Is_Null then
+                  Judge (Name, Counts, Allowed, Blame, Rule);
+               end if;
+               if not Allowed then
+                  Blame.Include (Crate);
+                  return;
+               end if;
+               Tries := Tries + 1;
+               if Tries > Max_Tries then
+                  raise Too_Hard;
+               end if;
+               Any := True;
+               Chosen.Include (Name, Choice'(+Crate, +Counts, False));
+               if Search (N + 1, Deeper) then
+                  Result := True;
+                  return;
+               end if;
+               Chosen.Delete (Name);
+               if Deeper.Contains (Crate) then
+                  Blame.Union (Deeper);
+               else
+                  Blame := Deeper;
+                  Back := True;
+               end if;
+            end Reuse;
+
             procedure Try (Crate, Version : String) is
                R       : JSON.Value;
                Allowed : Boolean;
@@ -154,7 +205,7 @@ package body Solver is
                      Refused := (if Refused = 0 then Rule else Refused);
                      return;
                   end if;
-               elsif Chosen.Contains (Crate) then
+               elsif Chosen.Contains (Crate) then               --  see Reuse
                   return;
                end if;
                Tries := Tries + 1;
@@ -176,12 +227,7 @@ package body Solver is
                   return;
                end if;
                if Crate /= Name then
-                  Counts := +"";
-                  for I in 1 .. R.Get ("provides").Length loop
-                     if R.Get ("provides").Item (I).Str ("name") = Name then
-                        Counts := +(R.Get ("provides").Item (I).Str ("version"));
-                     end if;
-                  end loop;
+                  Counts := +Provided_Version (R);
                   if Length (Counts) = 0 then
                      return;
                   end if;
@@ -252,6 +298,11 @@ package body Solver is
                if Preferred /= "" and then L.Contains (Preferred) then
                   Try (Name, Preferred);
                end if;
+               for P of Catalogue.Providers (Name) loop
+                  if Chosen.Contains (P) and then not Chosen (P).Fixed and then +Chosen (P).Crate = P then
+                     Reuse (P);
+                  end if;
+               end loop;
                for V of L loop
                   if V /= Preferred then
                      Try (Name, V);
@@ -267,9 +318,11 @@ package body Solver is
                elsif not Any then
                   Explain
                     (Demand (Rules (N))
-                     & (if not Catalogue.Has (Name) then ", which is not in the index"
+                     & (if Length (Missing) > 0 then ". " & (+Missing)
+                        elsif L.Is_Empty and then not Catalogue.Providers (Name).Is_Empty then
+                          ", but no crate that provides it fits"
+                        elsif not Catalogue.Has (Name) then ", which is not in the index"
                         elsif L.Is_Empty then ", which is a library or program of a computer's operating system"
-                        elsif Length (Missing) > 0 then ". " & (+Missing)
                         elsif Refused > 0 and then Refused /= N then ", but " & Demand (Rules (Refused))
                         else ". The index has " & (if L.Last_Index = 1 then "only " else "") & L.First_Element
                           & (if L.Last_Index > 1 then " and older" else "")));
