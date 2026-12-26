@@ -15,7 +15,7 @@ const alire = app => service ||= new Alire({
 const reserved = app => Object.fromEntries(app.library.crates.filter(c => !c.index).flatMap(c => Object.keys(c.specs).map(f => [f, c.name])))
 const say = e => { if (!(e instanceof AlireError)) console.warn(e); return e.message }
 /** Who will be asked for these crates: GitHub has the manifests and most sources. Where the sources of a crate without a plan are is not known yet. */
-const askedFor = (app, names) => { const plan = planned(app.project, names), known = names.every(n => plan.some(r => r.name === n)), all = !known || plan.some(r => hostOf(r) === 'gitlab.com'); return { from: all ? `GitHub ${known ? 'and' : 'or'} gitlab.com` : 'GitHub', told: `${all ? 'These hosts then see' : 'GitHub then sees'} your IP address and which crates you load.` } }
+const askedFor = (app, names) => { const plan = planned(app.project, names), known = names.every(n => plan.some(r => r.name === n) || app.library.crates.some(c => !c.index && c.name === n)), all = !known || plan.some(r => hostOf(r) === 'gitlab.com'); return { from: all ? `GitHub ${known ? 'and' : 'or'} gitlab.com` : 'GitHub', told: `${all ? 'These hosts then see' : 'GitHub then sees'} your IP address and which crates you load.` } }
 
 /** Crates of the project whose sources are not here. */
 export const missing = app => { const here = loaded(app.project, app.library).map(c => c.name), need = [...new Set([...app.project.crates, ...planned(app.project).map(r => r.name)])]; return need.filter(n => !here.includes(n) && !app.library.crates.some(c => !c.index && c.name === n)) }

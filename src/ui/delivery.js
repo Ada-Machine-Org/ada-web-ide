@@ -5,6 +5,7 @@ import { dialog, toast } from './overlays.js'
 import { cards, picked } from './dialogs.js'
 import { ciFile, derive, hosters, sourceFiles, zip } from '../platform/delivery.js'
 import { target } from '../platform/targets.js'
+import { hostOf, planned } from '../platform/alire.js'
 import { planText } from './crates.js'
 
 const save = (name, data) => { const a = h('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' })), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000) }
@@ -46,7 +47,7 @@ export async function addCI(app) {
     h('p', 'With every push, the hoster of your repository builds the project for each target, keeps the images and runs GNATprove.'),
     cards('hoster', order.map(x => ({ value: x.id, label: x.name, note: note(x) }))),
     h('p.fine', 'CI logs show the names of commit authors, which are personal data, to everyone who can read the repository.'),
-    h('p.dim.fine', 'The jobs may only read this repository and need no access token. They download Alire, compilers and crates from GitHub. The IDE updates the file when targets, runtime or name change, until you edit it by hand. Its build steps were tried on a Linux computer, the templates themselves not yet at a hoster.')],
+    h('p.dim.fine', `The jobs may only read this repository and need no access token. They download Alire, compilers and crates from GitHub${planned(app.project).some(r => hostOf(r) === 'gitlab.com') ? ', and crates from gitlab.com' : ''}. The IDE updates the file when targets, runtime or name change, until you edit it by hand. Its build steps were tried on a Linux computer, the templates themselves not yet at a hoster.`)],
   [{ label: 'Cancel' }, { label: 'Add', primary: true, run: async fail => {
     const x = all.find(y => y.id === picked(dlg, 'hoster')), was = app.project.ci || {}
     try {
