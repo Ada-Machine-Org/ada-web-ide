@@ -68,11 +68,14 @@ package body Numerals with SPARK_Mode is
    function Is_All_Below (S : String; Base : Positive) return Boolean is (for all C of S => Digit (C) < Base);
 
    function Value (Image : String) return Number is
-      S    : String (1 .. Image'Length) := [others => ' '];
+      S    : String (1 .. Integer'Min (Image'Length, Max_Length)) := [others => ' '];
       N    : Natural := 0;
       Mark : Natural := 0;
       Base : Number;
    begin
+      if Image'Length > Max_Length then
+         return Not_A_Number;
+      end if;
       for I in Image'Range loop
          if Image (I) /= '_' then
             N := N + 1;

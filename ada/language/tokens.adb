@@ -341,7 +341,8 @@ package body Tokens with SPARK_Mode is
          end if;
       end Close;
 
-      --  Each kind is paired for itself, so ( [ ) ] needs a look of its own.
+      --  Each kind is paired for itself, so ( [ ) ] needs a look of its own, and so does
+      --  the depth of both kinds together.
       procedure Find_Unpaired
       with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
       is
@@ -352,7 +353,12 @@ package body Tokens with SPARK_Mode is
          for K in 0 .. S.List.Count - 1 loop
             pragma Loop_Invariant (Top <= Max_Depth and then (for all I in 1 .. Top => Opened (I) < K));
             if S.List.Data (K).Word in Open_Paren | Open_Bracket then
-               exit when Top = Max_Depth;
+               if Top = Max_Depth then
+                  if S.Too_Deep < 0 then
+                     S.Too_Deep := K;
+                  end if;
+                  return;
+               end if;
                Top := Top + 1;
                Opened (Top) := K;
             elsif S.List.Data (K).Word in Close_Paren | Close_Bracket then
@@ -566,12 +572,11 @@ package body Tokens with SPARK_Mode is
         Pre  => Is_Between and then I < N and then At_Offset (I) in Digit,
         Post => Is_Between and then I > I'Old
       is
-         Limit : constant Natural := Natural'Min (N, I + 80);
-         E     : Natural := I;
-         F     : Natural;
+         E : Natural := I;
+         F : Natural;
 
          function Is_In (K : Natural; Hex, Low_Line, Point : Boolean) return Boolean is
-           (K < Limit
+           (K < N
               and then (At_Offset (K) in Digit
                           or else (Hex and then At_Offset (K) in 'a' .. 'f' | 'A' .. 'F')
                           or else (Low_Line and then At_Offset (K) = '_')
@@ -581,28 +586,34 @@ package body Tokens with SPARK_Mode is
          with
            Always_Terminates,
            Post =>
-             K in K'Old .. Integer'Max (K'Old, Limit) and then (if Is_In (K'Old, Hex, Low_Line, Point) then K > K'Old)
+             K in K'Old .. Integer'Max (K'Old, N) and then (if Is_In (K'Old, Hex, Low_Line, Point) then K > K'Old)
          is
          begin
             while Is_In (K, Hex, Low_Line, Point) loop
-               pragma Loop_Invariant (K in K'Loop_Entry .. Limit - 1);
+               pragma Loop_Invariant (K in K'Loop_Entry .. N - 1);
                pragma Loop_Variant (Increases => K);
                K := K + 1;
             end loop;
          end Digits_From;
 
          procedure Exponent (K : in out Natural)
-         with Always_Terminates, Pre => K <= Limit, Post => K in K'Old .. Limit
+         with Always_Terminates, Pre => K <= N, Post => K in K'Old .. N
          is
             X : Natural;
          begin
-            if K < Limit and then At_Offset (K) in 'e' | 'E' then
+            if K < N and then At_Offset (K) in 'e' | 'E' then
                X := K + 1;
-               if X < Limit and then At_Offset (X) in '+' | '-' then
+               if X < N and then At_Offset (X) in '+' | '-' then
                   X := X + 1;
                end if;
                if Is_In (X, False, False, False) then
-                  Digits_From (X, False, False, False);
+                  loop
+                     Digits_From (X, False, False, False);
+                     pragma Loop_Invariant (X in X'Loop_Entry + 1 .. N);
+                     pragma Loop_Variant (Increases => X);
+                     exit when At_Offset (X) /= '_' or else not Is_In (X + 1, False, False, False);
+                     X := X + 1;
+                  end loop;
                   K := X;
                end if;
             end if;
@@ -610,12 +621,12 @@ package body Tokens with SPARK_Mode is
       begin
          Digits_From (E, False, True, False);
          F := E + 1;
-         if E < Limit and then At_Offset (E) = '#' then
+         if E < N and then At_Offset (E) = '#' then
             Digits_From (F, True, True, True);
          end if;
-         if F > E + 1 and then F < Limit and then At_Offset (F) = '#' then
+         if F > E + 1 and then F < N and then At_Offset (F) = '#' then
             E := F + 1;
-         elsif E < Limit and then At_Offset (E) = '.' and then Is_In (E + 1, False, False, False) then
+         elsif E < N and then At_Offset (E) = '.' and then Is_In (E + 1, False, False, False) then
             E := E + 1;
             Digits_From (E, False, True, False);
          end if;
@@ -649,8 +660,9 @@ package body Tokens with SPARK_Mode is
       procedure Read_Tick
       with Always_Terminates, Pre => Is_Between and then I < N, Post => Is_Between and then I > I'Old
       is
-         Last : constant Integer := S.List.Count - 1;
-         Size : Natural := 0;  --  bytes of the character between two quotes; only one UTF-16 unit counts
+         Last  : constant Integer := S.List.Count - 1;
+         Start : constant Natural := U;
+         Size  : Natural := 0;  --  bytes of the character between two quotes; only one UTF-16 unit counts
       begin
          if I + 1 < N then
             Size := 1;
@@ -666,7 +678,12 @@ package body Tokens with SPARK_Mode is
               and then Size in 1 .. 3
               and then At_Offset (I + 1 + Size) = '''
          then
-            Push (Char, No_Word, I + 2 + Size, 3);
+            if At_Offset (I + 1) = ASCII.LF then
+               Push (Operator, Tick, I + 1, 1);
+               Report (S.Problems, Start, U, "line break in character literal");
+            else
+               Push (Char, No_Word, I + 2 + Size, 3);
+            end if;
          else
             Push (Operator, Tick, I + 1, 1);
          end if;
@@ -749,9 +766,18 @@ package body Tokens with SPARK_Mode is
                U := U + 1;
                Line_Start := U;
                Line_Has_Code := False;
-            when ' ' | ASCII.HT | ASCII.CR | ASCII.FF =>
+            when ' ' | ASCII.HT | ASCII.VT | ASCII.FF | ASCII.CR =>
                I := I + 1;
                U := U + 1;
+            when Character'Val (16#C2#) =>
+               --  U+0085 and U+00A0 are separators too. Only a line feed counts as a line, as
+               --  in the editor.
+               if At_Offset (I + 1) in Character'Val (16#85#) | Character'Val (16#A0#) then
+                  I := I + 2;
+                  U := U + 1;
+               else
+                  Read_Operator;
+               end if;
             when 'A' .. 'Z' | 'a' .. 'z' | Character'Val (16#C3#) .. Character'Val (16#FF#) =>
                Read_Word;
             when Digit =>
