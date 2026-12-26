@@ -46,7 +46,7 @@ export class Folder {
           }
           done.push(f.path)
         }
-      } catch (e) { if (!done.length) throw e; throw new StoreProblem('other', `Only ${done.join(', ')} could be written, then the folder refused: ${e.message} Press Save again.`, e) }
+      } catch (e) { if (!done.length) throw e; throw new StoreProblem('other', `Only ${done.join(', ')} could be written, then the folder refused: ${e.message} Try again.`, e) }
       return { head: null }
     })
   }

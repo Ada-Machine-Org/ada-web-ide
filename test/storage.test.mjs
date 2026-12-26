@@ -137,7 +137,7 @@ test('a folder in use by another project is not taken over', async () => {
   f.put('alire.toml', null); f.put('src/main.adb', 'x'); await assert.rejects(new Storage(new Folder(f)).commit(project('blink'), null, null), /src\/main\.adb/)
   // A first attempt that failed half way can be repeated: files that hold the same already are not in the way.
   const half = new FakeFolder({ 'src/x': '' }); let n = 0; half.put('src/x', null); half.at.get('src').onWrite = () => { if (++n === 2) throw new Error('disk full') }; const again = () => new Storage(new Folder(half)).commit(project('climate_station'), null, null)
-  await assert.rejects(again(), /Only .* could be written.*Press Save again/); await again(); assert.deepEqual(half.all(), await stored()); assert.deepEqual((await again()).files, [])
+  await assert.rejects(again(), /Only .* could be written.*Try again/); await again(); assert.deepEqual(half.all(), await stored()); assert.deepEqual((await again()).files, [])
   f.put('src/main.adb', null); f.onWrite = null; await new Storage(new Folder(f)).commit(project('blink'), null, null); assert.equal(f.all()['README.md'], 'x')
   const away = new FakeFolder(); away.entries = () => { throw Object.assign(new Error('x'), { name: 'NotAllowedError' }) }; await assert.rejects(new Storage(new Folder(away)).open(), e => e.kind === 'away' && /Reconnect/.test(e.message))
 })
