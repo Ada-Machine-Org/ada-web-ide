@@ -52,7 +52,7 @@ package body Scripts is
       Line (T, "#   sh ada-machine.sh prove      run GNATprove for every target; reports are in boards/<target>/obj/gnatprove");
       Line (T, "#   sh ada-machine.sh crates     only fetch the crates of Ada Machine");
       Line (T, "set -eu");
-      Line (T, "cd ""$(dirname ""$0"")""");
+      Line (T, "cd -- ""$(dirname -- ""$0"")""");
       Line (T);
       Line (T, "# No Alire index has these crates in a form that can be built, so they come from their repository, in a fixed version.");
       Line (T, "commit=" & Commit);
@@ -158,9 +158,9 @@ package body Scripts is
 
    --  The call of the script, to which a target is added. Find_Other reads it back.
    --  Backslashes serve the shell and YAML at once: no " #" or ": " is left, which would end the text for YAML.
-   --  Bytes of UTF-8 stay as they are.
+   --  Bytes of UTF-8 stay as they are. A folder that begins with "-" gets "./" in front, else sh takes it for options.
    function Run (P : Project) return String is
-      T : Text := To_Unbounded_String ("sh ");
+      T : Text := To_Unbounded_String (if Fixed.Index (P.Str ("folder"), "-") = 1 then "sh ./" else "sh ");
    begin
       for C of Under (P, "ada-machine.sh") loop
          Append (T, (if Is_Plain (C) or else C > ASCII.DEL then "" else "\") & C);
@@ -356,7 +356,7 @@ package body Scripts is
       From   : Natural := Fixed.Index (File, Call);
 
       --  The path that Word stands for, where Word goes up to the name of the script. Files of earlier versions have it
-      --  between ', with nothing in it changed, not even a '.
+      --  between ', with nothing in it changed, not even a '. A "./" that Run put in front does not count.
       function Path_In (Word : String) return String is
          T       : Text;
          Escaped : Boolean := False;
@@ -370,7 +370,7 @@ package body Scripts is
                Append (T, C);
             end if;
          end loop;
-         return To_String (T);
+         return (if Fixed.Index (To_String (T), "./-") = 1 then Slice (T, 3, Length (T)) else To_String (T));
       end Path_In;
    begin
       Found := False;
