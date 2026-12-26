@@ -1,79 +1,67 @@
 diff --git a/llvm-interface/gnatllvm-utils.adb b/llvm-interface/gnatllvm-utils.adb
-index d97a883..5912a9f 100644
+index d97a883..421325b 100644
 --- a/llvm-interface/gnatllvm-utils.adb
 +++ b/llvm-interface/gnatllvm-utils.adb
-@@ -651,6 +651,32 @@ package body GNATLLVM.Utils is
+@@ -642,6 +642,8 @@ package body GNATLLVM.Utils is
+    ---------------------
+ 
+    procedure Process_Pragmas (E : Entity_Id; V : GL_Value) is
++      Item : Node_Id;
++
+    begin
+       --  We call Get_Pragma to see if an interesting pragma is present
+       --  instead of walking the loop. This is quadratic, but the number
+@@ -651,6 +653,45 @@ package body GNATLLVM.Utils is
           Set_Linkage (V, External_Weak_Linkage);
        end if;
  
-+      --  The only machine attributes we support are the two that make a
-+      --  procedure an interrupt handler on AVR.
++      --  An entity can have more than one pragma Machine_Attribute, so we
++      --  have to look at all of them. We only support those that make a
++      --  procedure an interrupt handler on AVR. Like Clang, we ignore them
++      --  for subprograms with parameters or a result, which can't be passed
++      --  to or from a handler.
 +
-+      declare
-+         Item : Node_Id := First_Rep_Item (E);
-+         Arg  : Node_Id;
++      if (Normalized_Target_Triple.all = "avr"
++            or else Starts_With (Normalized_Target_Triple.all, "avr-"))
++        and then Is_Subprogram (E)
++      then
++         Item := First_Rep_Item (E);
 +
-+      begin
 +         while Present (Item) loop
 +            if Nkind (Item) = N_Pragma
 +              and then Get_Pragma_Id (Item) = Pragma_Machine_Attribute
 +            then
-+               Arg := Get_Pragma_Arg
-+                 (Next (First (Pragma_Argument_Associations (Item))));
-+               if Nkind (Arg) = N_String_Literal then
-+                  String_To_Name_Buffer (Strval (Arg));
-+                  if Name_Buffer (1 .. Name_Len) in "signal" | "interrupt" then
-+                     Set_Interrupt_Handler
-+                       (Module, +V, Name_Buffer (1 .. Name_Len) = "interrupt");
++               declare
++                  Arg  : constant Node_Id :=
++                    Next (First (Pragma_Argument_Associations (Item)));
++                  Attr : constant String  :=
++                    To_String (Strval (Expr_Value_S (Expression (Arg))));
++
++               begin
++                  if Attr not in "signal" | "interrupt" then
++                     null;
++                  elsif Ekind (E) = E_Procedure and then No (First_Formal (E))
++                  then
++                     Add_Named_Attribute (V, Attr, "");
++                  else
++                     Error_Msg_N
++                       ("??attribute ignored, interrupt handler must be a " &
++                        "procedure without parameters", Item);
 +                  end if;
-+               end if;
++               end;
 +            end if;
 +
 +            Next_Rep_Item (Item);
 +         end loop;
-+      end;
++      end if;
     end Process_Pragmas;
  
     --------------------------------
-diff --git a/llvm-interface/gnatllvm-wrapper.ads b/llvm-interface/gnatllvm-wrapper.ads
-index fcc5531..c456487 100644
---- a/llvm-interface/gnatllvm-wrapper.ads
-+++ b/llvm-interface/gnatllvm-wrapper.ads
-@@ -71,6 +71,13 @@ package GNATLLVM.Wrapper is
-    procedure Add_TBAA_Access (Value : Value_T; TBAA : Metadata_T)
-      with Import, Convention => C, External_Name => "Add_TBAA_Access";
- 
-+   procedure Set_Interrupt_Handler
-+     (Module : Module_T; Func : Value_T; Nested : Boolean)
-+     with Import, Convention => C, External_Name => "Set_Interrupt_Handler";
-+   --  Make Func an interrupt handler if Module's target has a calling
-+   --  convention for those. Func need not be in Module yet. Nested says that
-+   --  interrupts stay enabled in it.
-+
-    procedure Add_Cold_Attribute (Func : Value_T)
-      with Import, Convention => C, External_Name => "Add_Cold_Attribute";
- 
 diff --git a/llvm-interface/llvm_wrapper.cc b/llvm-interface/llvm_wrapper.cc
-index f99366e..522f74a 100644
+index f99366e..7675bea 100644
 --- a/llvm-interface/llvm_wrapper.cc
 +++ b/llvm-interface/llvm_wrapper.cc
-@@ -99,6 +99,15 @@ Create_TBAA_Root (MDBuilder *MDHelper)
-   return MDHelper->createTBAARoot ("Ada Root");
- }
- 
-+extern "C"
-+void
-+Set_Interrupt_Handler (Module *M, Function *fn, bool Nested)
-+{
-+  if (Triple (M->getTargetTriple ()).getArch () == Triple::avr)
-+    fn->setCallingConv (Nested ? llvm::CallingConv::AVR_INTR
-+			: llvm::CallingConv::AVR_SIGNAL);
-+}
-+
- extern "C"
- void
- Add_Cold_Attribute (Function *fn)
-@@ -230,7 +239,7 @@ Add_Non_Null_Attribute (Function *fn, unsigned idx)
+@@ -230,7 +230,7 @@ Add_Non_Null_Attribute (Function *fn, unsigned idx)
  
  extern "C"
  void
@@ -82,7 +70,7 @@ index f99366e..522f74a 100644
  {
    fn->addRetAttr (Attribute::NonNull);
  }
-@@ -1542,6 +1551,15 @@ LLVM_Optimize_Module (Module *M, TargetMachine *TM, int CodeOptLevel,
+@@ -1542,6 +1542,15 @@ LLVM_Optimize_Module (Module *M, TargetMachine *TM, int CodeOptLevel,
                        bool EnableAddressSanitizer, const char *SanCovAllowList,
                        const char *SanCovIgnoreList,
                        const char **PassPluginNames, char **ErrorMessage) {

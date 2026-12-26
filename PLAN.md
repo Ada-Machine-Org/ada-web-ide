@@ -123,7 +123,7 @@ Compiler and analysis then run in workers, so that the source view never waits.
 
 **State:** it works in Chrome for the Pico, the Uno and, without tasks, the ESP32-C3 ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size. A third error concerns every board: GNAT-LLVM numbers its alias tags anew in each unit, so linking units together could lose stores. The link step switches that analysis off (`-enable-tbaa=false`). Not reported upstream yet; images saved before this change should be built again.
 
-Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of it for RISC-V), plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 43 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of it for RISC-V), plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 51 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
 
 ## Alire and several targets
 

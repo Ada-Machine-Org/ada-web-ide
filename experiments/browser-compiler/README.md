@@ -8,7 +8,7 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 
 | Download, gzip | MB |
 |---|---|
-| Compiler and linker, ARM, AVR and RISC-V, in one file (45.0 MB unpacked; 35.2 without RISC-V) | 13.9 (12.1) |
+| Compiler and linker, ARM, AVR and RISC-V, in one file (44.6 MB unpacked; 35.2 without RISC-V) | 13.9 (12.1) |
 | Binder | 0.2 |
 | Pico: runtime, HAL, crates, C library | 1.8 |
 | Uno: the same | 0.4 |
@@ -17,7 +17,7 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 | **Everything, once** | **20.2** |
 
 - **Time** in headless Chromium on 4 cores, files from this computer: 2.7 s for the first program including loading, then 0.4 to 1.3 s per program. A first visit also needs the time to download.
-- **Memory:** at most 43 MB per step, with up to four steps at once.
+- **Memory:** at most 51 MB per step, with up to four steps at once.
 - **Network:** the page contacts no other server. Sources are compiled on the user's computer.
 
 | Program | Target | Native LLVM: flash / RAM | WebAssembly: flash / RAM | Runs in the emulator |
@@ -48,7 +48,7 @@ WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool,
 | Patch | Why |
 |---|---|
 | `llvm-avr-dynamic-alloca` | Arrays with a size known only at run time started one byte too low on AVR |
-| `gnat-llvm`, interrupt handlers | `pragma Machine_Attribute (…, "signal")` was ignored |
+| `gnat-llvm`, interrupt handlers | `pragma Machine_Attribute (…, "signal")` and `"interrupt"` were ignored. The patch sets the function attributes that Clang sets |
 | `gnat-llvm`, size | "Optimise for size" was not passed on to LLVM |
 | `gnat-llvm`, `Add_Ret_Non_Null_Attribute` | Declared with one parameter, defined with two. Harmless natively, a trap in WebAssembly |
 | `gcc-no-east-asian-encodings` | The WASI runtime has only UTF-8 and bracket encoding, so the older source encodings are left out |

@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { project } from './helpers.mjs'
 import { pool } from '../experiments/browser-compiler/node-pool.mjs'
-import { build, kitFor, messages, CompileError, Misfit } from '../src/compiler/driver.js'
+import { build, compileArgs, kitFor, KITS, messages, CompileError, Misfit } from '../src/compiler/driver.js'
 import { unpack } from '../src/compiler/tools.js'
 import { program, place, merge, misfit } from '../src/platform/program.js'
 import { target } from '../src/platform/targets.js'
@@ -52,6 +52,19 @@ test('messages: columns count characters, further lines join, others are left ou
   assert.equal(place(prog, { file: 'machine.ads', line: 1, col: 1, severity: 'warning', msg: '' }, 'uno'), null); assert.match(place(prog, { file: 'machine.ads', line: 1, col: 1, severity: 'error', msg: 'x' }, 'uno').msg, /machine\.ads:1: x/)
 })
 test('only combinations with a runtime count as compiled', () => { assert.equal(kitFor('pico', 'embedded'), null); assert.equal(kitFor('esp32c3', 'light-tasking'), null); for (const [t, r] of [['pico', 'light'], ['pico', 'light-tasking'], ['uno', 'light']]) assert.ok(fs.existsSync(`${dir}/${kitFor(t, r)}.pack.gz`)) })
+test('interrupt handlers on the Uno: registers saved, also callable through an access value', async () => {
+  const { exec } = await kit('uno'), args = compileArgs(KITS.uno, KITS.uno.flags, '/app/handlers.adb').flatMap(a => a === '-emit-llvm' ? [] : a === '-c' ? ['-S'] : [a])
+  const compiled = async (profile, attribute) => {
+    const spec = `package Handlers is\n   Ticks : Integer := 0 with Volatile;\n   ${profile};\n   pragma Export (C, H, "__vector_16");\n   pragma Machine_Attribute (H, "${attribute}");\n   procedure Go;\n   pragma Export (C, Go, "go");\nend Handlers;\n`
+    const body = `package body Handlers is\n   type Reference is access procedure with Convention => C;\n   ${profile} is\n   begin\n      Ticks := 1;\n   end H;\n   procedure Run (R : Reference) is\n   begin\n      R.all;\n   end Run;\n   procedure Go is\n   begin\n      ${/\(/.test(profile) ? 'H (1)' : "Run (H'Access)"};\n      Ticks := 11;\n   end Go;\nend Handlers;\n`
+    const r = await exec('gnat1', args, { '/app/handlers.ads': spec, '/app/handlers.adb': body }, ['/handlers.s']); assert.equal(r.code, 0, r.out)
+    const s = new TextDecoder().decode(r.files['/handlers.s']), part = name => new RegExp(`^${name}:([^]*?)^\\.Lfunc_end`, 'm').exec(s)[1]; return { out: r.out, handler: part('__vector_16'), go: part('go') }
+  }
+  for (const attribute of ['signal', 'interrupt']) {
+    const { handler, go } = await compiled('procedure H', attribute); assert.match(handler, /\breti\b/); assert.match(handler, /in\tr0, 63/); assert.equal(/\bsei\b/.test(handler), attribute === 'interrupt'); assert.match(go, /ldi\tr24, 11[^]*\bret\b/)
+  }
+  const odd = await compiled('procedure H (X : Integer)', 'signal'); assert.match(odd.out, /handlers\.ads.*must be a procedure without parameters/); assert.doesNotMatch(odd.handler, /\breti\b/)
+})
 const main = (decl, code, withs = '') => `with Board;\n${withs}\nprocedure Main is\n${decl}\nbegin\n   Board.Setup;\n${code}\nend Main;\n`
 const blink = (docs, tid = 'uno') => { const p = project('blink', [tid]); Object.assign(p.docs, docs); return p }
 test('what programs use of the language links on every kit', async () => {
