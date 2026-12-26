@@ -13,8 +13,8 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Requirement | Decision | In the click dummy |
 |---|---|---|
 | Simple like Arduino IDE | One window, one source view, no tabs. Check, Upload, Targets, Runtime. Results open below only when needed | Works |
-| Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml` and file names are derived and never edited | Works |
-| Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
+| Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml`, project files and file names are derived and need no editing | Works |
+| Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target. The derived crates, project files and build script build every sample with alr 2.1.0 for the Pico and the Uno; for the ESP32-C3 they only check the sources. No solver and no crate sources in the browser |
 | Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks, so far only in an emulator); its messages appear among the problems. ESP32-C3 with tasks and embedded are simulated |
 | Git or disk | Git over the REST APIs of github.com and gitlab.com, without a proxy; folders over the File System Access API | **Works.** Committing has only been tried against imitations of both hosts |
 | WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **Uno** (Web Serial): upload works on a real board. ESP32-C3 and the monitor work in emulators, not yet tried on boards |
@@ -133,7 +133,7 @@ Alire cannot make a dependency depend on the board, so a project with several ta
 - **One shared crate** at the root: the packages, `machine` and the adapters, drivers and pure Ada crates. No HAL.
 - **One crate per target** in `boards/<target>/`: the shared crate as a pin, the HAL, compiler and runtime in fixed versions, its variant of `Board`, a project file with switches and linker script.
 
-ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a similar way. A crate that supports only some targets is refused when it is added, and reported if a target is added later. The dummy shows the manifests under "Derived files". It does not write the project files.
+ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a similar way. A crate that supports only some targets is refused when it is added, and reported if a target is added later. The Ada module `delivery` writes them, together with `ada-machine.sh`, which builds everything and runs GNATprove. "Derived files" in the project menu shows them, with copy, download and the whole project as .zip; they are stored with the project. The Ada Machine crates are fetched at a fixed commit and pinned by path, because no index offers them in a form that can be built.
 
 ## Flashing
 
@@ -200,10 +200,11 @@ Both sides use the same interface, so A can replace B without touching the rest.
 
 ## Continuous integration
 
-Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The CI builds the project for every selected target and runs GNATprove. Not in the click dummy yet.
+Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The CI builds the project for every selected target and runs GNATprove.
 
-- **Hosters:** GitHub Actions and GitLab CI first, then Forgejo/Gitea.
-- **Content:** derived from the project, like the manifests: one build job per target with the fixed compiler and runtime versions, one GNATprove job, and the images as artifacts. The IDE updates the file when targets or runtime change, unless it was edited by hand.
+**State:** "Add CI template" in the project menu works, for GitHub Actions, GitLab CI, Forgejo and Gitea. The files were checked with actionlint and GitLab's schema, and some of their build steps were run locally. **None has run at a hoster yet.**
+
+- **Content:** derived from the project, like the manifests: one build job per target with the fixed compiler and runtime versions, one GNATprove job, and the images as artifacts. The IDE updates the file when targets or runtime change, unless it was edited by hand; a checksum in its second line tells. For the ESP32-C3 the job checks the sources and makes no image.
 - **Starting point:** ada-machine's own workflow, which builds with Alire and fails on GNATprove errors, not on unproved checks. Whether projects should be stricter is open.
 - **Data protection:** CI logs show commit authors to everyone who can read the repository. Templates need no access tokens beyond what the hoster provides to the job.
 
@@ -245,7 +246,7 @@ Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-e
 
 ## Open questions for Ada Machine
 
-1. Ada Machine gets [its own Alire index](https://github.com/RREE/ada-machine-index), so crate names may repeat those of the community index. With both indexes active, though, alr 2.1.0 takes the highest version from either: `rp2040_hal` then means the community's 2.7.1. Which version ranges keep the two apart?
+1. Ada Machine gets [its own Alire index](https://github.com/RREE/ada-machine-index), so crate names may repeat those of the community index. With both indexes active, though, alr 2.1.0 takes the highest version from either: `rp2040_hal` then means the community's 2.7.1. Version ranges keep them apart: `~0.1.0-dev` selected Ada Machine's `rp2040_hal` and `bme280` in a local test index, `^0.1.0-dev` and `*` did not. They do not help for `avrada_rts`, which has the same version in both. Before the index can be used, its origins must point to a public repository (today a folder on one computer), and the crates' project files must not refer to each other by relative paths. Who changes that in ada-machine?
 2. The repository has no written formatting rules. Are the ones derived from its sources acceptable as the standard?
 3. For shared sessions: who would run the relay and the STUN server, and where?
 4. The log has no mark where an event begins. Could `Machine.Blocking.Log_Sink` send one, so that a reader connected in the middle, or after a lost byte, finds the next event without a pause?
