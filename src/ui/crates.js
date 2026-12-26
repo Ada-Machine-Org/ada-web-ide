@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Adding crates from Alire: the dialog, and bringing their sources into the project.
 import { h, keepFocus, plural } from './dom.js'
-import { dialog, toast } from './overlays.js'
+import { dialog, toast, offline } from './overlays.js'
 import { INDEX, target } from '../platform/targets.js'
-import { Alire, AlireError, planned, loaded, isOf, samePlan, hostOf } from '../platform/alire.js'
+import { Alire, AlireError, Store, planned, loaded, isOf, samePlan, hostOf } from '../platform/alire.js'
 import { clashes, docInfo } from '../platform/project.js'
 import { unitCase } from './app.js'
 
@@ -14,6 +14,9 @@ const alire = app => service ||= new Alire({
 })
 const reserved = app => Object.fromEntries(app.library.crates.filter(c => !c.index).flatMap(c => Object.keys(c.specs).map(f => [f, c.name])))
 const say = e => { if (!(e instanceof AlireError)) console.warn(e); return e.message }
+/** Sources of crates in this browser: { files, size } */
+export const keptCrates = () => (service?.store ?? new Store()).sizes()
+export const forgetCrates = () => (service?.store ?? new Store()).clear()
 /** Who will be asked for these crates: GitHub has the manifests and most sources. Where the sources of a crate without a plan are is not known yet. */
 const askedFor = (app, names) => { const plan = planned(app.project, names), known = names.every(n => plan.some(r => r.name === n) || app.library.crates.some(c => !c.index && c.name === n)), all = !known || plan.some(r => hostOf(r) === 'gitlab.com'); return { from: all ? `GitHub ${known ? 'and' : 'or'} gitlab.com` : 'GitHub', told: `${all ? 'These hosts then see' : 'GitHub then sees'} your IP address and which crates you load.` } }
 
@@ -94,7 +97,7 @@ export function addCrate(app) {
   }
   dialog('Add crate', () => {
     list = h('div.cards'); more = h('p.dim.fine', { role: 'status' }); draw(); look()
-    return [h('input', { id: 'crate-q', type: 'text', placeholder: 'Search crates', 'aria-label': 'Search crates', autocomplete: 'off', oninput: e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(look, 80) }, onkeydown: e => { if (e.key === 'Enter') e.preventDefault() } }), list, more,
+    return [offline('New crates need a network. Searching works without one.'), h('input', { id: 'crate-q', type: 'text', placeholder: 'Search crates', 'aria-label': 'Search crates', autocomplete: 'off', oninput: e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(look, 80) }, onkeydown: e => { if (e.key === 'Enter') e.preventDefault() } }), list, more,
       h('p.dim.fine', `Searching stays in this browser. Adding a crate from Alire loads manifests from GitHub, and the sources of the crate and of those it needs from GitHub or gitlab.com. These hosts then see your IP address and which crates you load.`)]
   })
 }

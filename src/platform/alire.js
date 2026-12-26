@@ -16,6 +16,9 @@ export class Store {
   open() { return this.db ||= new Promise((ok, no) => { const r = indexedDB.open(this.name, 1); r.onupgradeneeded = () => r.result.createObjectStore('files'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(new Error('blocked')) }).catch(() => null) }
   async run(mode, f) { const db = await this.open(); if (!db) return undefined; return new Promise((ok, no) => { const t = db.transaction('files', mode), r = f(t.objectStore('files')); t.oncomplete = () => ok(r.result); t.onabort = t.onerror = () => no(t.error) }) }
   async get(key) { return this.memory.get(key) ?? await this.run('readonly', s => s.get(key)).catch(() => undefined) }
+  /** How much is kept, without reading all of it at once */
+  async sizes() { const n = { files: 0, size: 0 }; await this.run('readonly', s => { const r = s.openCursor(); r.addEventListener('success', () => { const c = r.result; if (!c) return; n.files++; n.size += c.value?.byteLength ?? JSON.stringify(c.value)?.length ?? 0; c.continue() }); return r }); return n }
+  async clear() { this.memory.clear(); await this.run('readwrite', s => s.clear()) }
   async put(key, value) { this.memory.set(key, value); await this.run('readwrite', s => s.put(value, key)).catch(() => {}) }   // full or blocked: the memory has it
 }
 

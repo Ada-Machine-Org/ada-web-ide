@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { lex } from '../../src/ada/syntax.js'
 import { FakeGitHub, FakeGitLab, Repo } from '../fake-hosts.mjs'
 import { answer, catalogue } from '../fake-github.mjs'
+import { Site } from './site.mjs'
+import { gunzipSync, gzipSync } from 'node:zlib'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const shots = process.argv[2], [part, parts] = (process.env.PART || '1/1').split('/').map(Number), PORT = (+process.env.PORT || 8138) + part, root = fileURLToPath(new URL('../..', import.meta.url))
 const server = spawn('node', ['tools/serve.mjs', PORT], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] }); await new Promise(r => server.stdout.once('data', r))
@@ -72,6 +74,15 @@ async function fakeGitHub(p) {
   await p.route('**/data/crates.json', r => r.fulfill({ json: catalogue }))
   await p.route(/^https:/, async r => { const u = r.request().url(); g.asked.push(u); if (g.slow) await new Promise(ok => setTimeout(ok, g.slow)); if (g.down) return r.abort(); const a = answer(u); return r.fulfill({ status: a.status, body: a.body, headers: { 'access-control-allow-origin': '*' } }) }); return g
 }
+/** Opens a published site and waits until its copy is made. off(), on(): the network, with the server gone too. Only these scenes meet a service worker. */
+async function published(t, p) {
+  const site = await new Site().up(), ctx = p.context(), ready = (q = p) => q.waitForFunction(() => window.adaIde?.offline.at && adaIde.offline.state === 'kept' && !adaIde.offline.checking && navigator.serviceWorker.controller)
+  const open = async (q = p) => { await q.goto(site.url); await q.waitForFunction(() => window.adaIde) }; await open(); await ready()
+  return Object.assign(site, { ready, open, off: async () => { await site.down(); await ctx.setOffline(true) }, on: async () => { await site.up(); await ctx.setOffline(false) }, again: async (q = p) => { await q.reload(); await q.waitForFunction(() => window.adaIde) },
+    check: (q = p) => q.evaluate(() => adaIde.offline.check()), version: async (q = p) => (await q.waitForFunction(() => window.adaIde?.offline.at?.version)).jsonValue(), settings: async (q = p) => { await q.click('#more'); await q.locator('.menu >> text=Offline and storage').click(); await q.locator('.kept').waitFor() } })
+}
+const ctxPage = async (p, url) => { const q = await p.context().newPage(); await q.goto(url); const s = await q.evaluate(() => document.body.innerText); await q.close(); return s }
+const OFFLINE = { quiet: /Failed to load resource|ERR_|An unknown error occurred when fetching the script/ }
 const adding = (p, name, how = 'Add') => p.getByRole('button', { name: `${how} ${name}`, exact: true })
 /** Shared sessions: the page p shares its project, each guest is a browser of its own. The browsers connect over WebRTC, on this machine. */
 const button = (p, name) => p.locator('dialog[open] footer button', { hasText: name }).last().click()
@@ -821,6 +832,82 @@ const scenes = [
     // The host's undo brings the crate back with its version and sources, and leaves the targets chosen since.
     await t.app(() => adaIde.app.setTargets(['pico', 'uno'])); await p.evaluate(() => adaIde.app.editor.view.focus()); await t.key('Control+z'); await g.waitForFunction(() => /bits/.test(document.getElementById('crates').innerText)); assert.deepEqual(await plan(), had); assert.deepEqual(await t.app(() => adaIde.app.project.targets), ['pico', 'uno']); await t.wait(400); assert.doesNotMatch(await p.locator('#crates').innerText(), /no sources/)
   }],
+  ['offline: with the network off the page opens, edits, analyses and really builds', OFFLINE, async (t, p) => {
+    const site = await published(t, p); try {
+      assert.ok(await p.locator('#net').isHidden()); await site.settings(); const says = await p.locator('dialog').innerText(); assert.match(says, /The IDE is kept in this browser/); assert.match(says, /Compiler, for all boards\s+14\.\d MB\s+not kept/); await t.shot('offline-dialog')
+      const go = p.locator('#keep-all'); assert.match(await go.innerText(), /^Make available offline \(1[56]\.\d MB\)$/, 'the size comes first'); assert.ok(!site.asked.some(u => /compiler\/.*gz/.test(u))); await go.click(); await p.locator('dialog', { hasText: 'Done. The IDE now works without a network' }).waitFor(); assert.match(await p.locator('dialog').innerText(), /Compiler, for all boards\s+14\.\d MB\s+kept/); await t.shot('offline-kept'); await t.key('Escape')
+      await site.off(); await site.again(); assert.ok(await p.locator('#net').isVisible()); assert.equal(await t.app(() => navigator.onLine), false)
+      await t.cursor('main#body', 'Healthy : Boolean;', 'Healthy : Boolean'.length); await p.keyboard.type(' := Nothing'); await p.waitForFunction(() => adaIde.app.errors().some(x => /Nothing/.test(x.msg))); for (let i = 0; i < 'Nothing'.length; i++) await t.key('Backspace'); await p.keyboard.type('3')
+      await t.key('Control+r'); await t.wait(100); await t.built(); assert.ok(await t.app(() => adaIde.app.errors().some(x => x.code === 'compiler')), 'the compiler checks types'); assert.match(await p.locator('.builds').innerText(), /error/)
+      await t.key('Backspace'); await p.keyboard.type('False'); await t.key('Control+r'); await t.wait(100); await t.built(); const b = await t.app(() => [...adaIde.app.builds.values()].map(x => [x.state, !!x.sim, x.flash > 1000])); assert.deepEqual(b, [['done', false, true], ['done', false, true]]); await t.shot('offline-build'); await p.emulateMedia({ colorScheme: 'dark' }); await p.setViewportSize({ width: 400, height: 700 }); await t.shot('offline-dark-narrow'); await p.setViewportSize({ width: 1280, height: 800 }); await site.settings(); await t.shot('offline-dark'); await t.key('Escape'); await p.emulateMedia({ colorScheme: 'light' })
+      // The draft is stored, the list of crates is here, and what needs a network says so.
+      await t.wait(600); await site.again(); assert.match(await t.app(() => adaIde.app.project.docs['main#body']), /Healthy\s*: Boolean := False/)
+      await p.click('#add-crate'); await p.locator('#crate-q').fill('cobs'); await adding(p, 'cobs').waitFor(); assert.match(await p.locator('dialog').innerText(), /You are offline\. New crates need a network/); await adding(p, 'cobs').click(); await p.locator('dialog', { hasText: 'GitHub cannot be reached. Check the connection' }).waitFor(); await t.shot('offline-crate'); await t.key('Escape')
+      await p.click('#project'); await p.locator('text=Open from Git').click(); await p.locator('dialog', { hasText: 'Leave this project?' }).locator('button.primary').click(); await p.locator('#git-repo').fill('https://github.com/me/station'); assert.match(await p.locator('dialog').innerText(), /You are offline/); await p.locator('dialog button.primary').click(); await p.locator('dialog', { hasText: 'github.com cannot be reached' }).waitFor(); await t.key('Escape')
+      await p.click('#more'); await p.locator('text=Share session…').click(); assert.match(await p.locator('dialog').innerText(), /You are offline\. A shared session needs a network/); await t.key('Escape')
+      const l = await ctxPage(p, site.url + 'LICENSE.txt'); assert.match(l, /AFFERO/); await site.on(); await p.waitForFunction(() => document.getElementById('net').hidden)
+    } finally { await site.down() }
+  }],
+  ['offline: a compiler that is not kept yet says so, and is kept once it was used', OFFLINE, async (t, p) => {
+    const site = await published(t, p); try {
+      await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await site.off(); await t.key('Control+r'); await t.wait(100); await t.built()
+      assert.match(await p.locator('.builds').innerText(), /The compiler could not be loaded[^]*not kept in this browser yet\. Connect to a network once/); await t.shot('offline-no-compiler')
+      await site.on(); await p.locator('.builds button', { hasText: 'Try again' }).click(); await t.wait(100); await t.built(); assert.equal(await t.app(() => adaIde.app.builds.get('uno').state), 'done')
+      await site.settings(); assert.match(await p.locator('dialog').innerText(), /Arduino Uno R3, light\s+0\.4 MB\s+kept/); assert.match(await p.locator('dialog').innerText(), /Raspberry Pi Pico, light\s+1\.\d MB\s+not kept/); await t.key('Escape')
+      await site.off(); await site.again(); await t.key('Control+r'); await t.wait(100); await t.built(); assert.deepEqual(await t.app(() => { const b = adaIde.app.builds.get('uno'); return [b.state, !!b.sim] }), ['done', false])
+    } finally { await site.down() }
+  }],
+  ['offline: an update waits for a yes, never comes during a build, and keeps the changed project', OFFLINE, async (t, p) => {
+    const site = await published(t, p); try {
+      const uno = 'compiler/uno.pack.gz', kept = f => p.evaluate(f => adaIde.offline.keeper.current().then(l => adaIde.offline.keeper.kept(l, [f])).then(l => l.length), f), title = q => q.evaluate(() => document.title), other = b => gzipSync(gunzipSync(b), { level: 1 })
+      await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await t.key('Control+r'); await t.wait(100); await t.built(); assert.equal(await kept(uno), 1); await typeOn(t, p); await t.wait(700)
+      const two = await p.context().newPage(); t.watch(two); await site.open(two); await site.ready(two); const old = await site.version()
+      const next = { 'index.html': b => String(b).replace('<title>Ada Machine IDE', '<title>Second'), 'src/ui/costs.js': b => b + '\nexport const second = true\n', [uno]: other }; site.publish(next); await site.check(); await p.locator('#update').waitFor(); await t.shot('offline-update'); await p.setViewportSize({ width: 400, height: 700 }); await t.shot('offline-update-narrow'); await p.setViewportSize({ width: 1280, height: 800 })
+      // The new version is complete, but the old one goes on, also for what is loaded late and after a reload.
+      assert.notEqual(site.list.version, old); assert.equal(await site.version(), old); await site.again(); await site.ready(); assert.equal(await title(p), 'Ada Machine IDE'); assert.ok(!await t.app(async () => (await (await fetch('src/ui/costs.js')).text()).includes('second'))); await site.check(); await p.locator('#update').waitFor()
+      const yes = () => p.locator('dialog button.primary', { hasText: 'Update' }).click(), fails = async re => { await p.click('#update'); await yes(); await p.locator('dialog .bad:not([hidden])').waitFor(); assert.match(await p.locator('dialog .bad').innerText(), re); await t.key('Escape'); assert.equal(await site.version(), old) }
+      await t.app(() => { adaIde.app.builds.set('uno', { state: 'run', step: 'Compile' }) }); await fails(/A build is running/); await t.app(() => { adaIde.app.builds.set('uno', { state: 'run', writing: true }) }); await fails(/A board is being written/); await t.app(() => { adaIde.app.builds.clear(); adaIde.app.session = { refuses() {}, status() {}, cursor() {}, heard() {} } }); await fails(/A shared session is running/); await t.app(() => { adaIde.app.session = null })
+      // The other tab has a say too.
+      await two.evaluate(() => { adaIde.app.builds.set('uno', { state: 'run', step: 'Compile' }) }); await fails(/Another tab of the IDE cannot be updated now\. A build is running/); await two.evaluate(() => { adaIde.app.builds.clear() })
+      const gone = await p.context().newPage(); await gone.goto(site.url); await gone.waitForFunction(() => window.adaIde); await gone.evaluate(() => { adaIde.offline.others.onmessage = null }); await fails(/does not answer/); await gone.close()
+      // With the network off: everything was loaded before.
+      await site.off(); await p.click('#update'); await t.shot('offline-update-ask'); await Promise.all([p.waitForEvent('load'), two.waitForEvent('load'), yes()]); for (const q of [p, two]) { await q.waitForFunction(() => window.adaIde); assert.equal(await title(q), 'Second') }
+      assert.equal(await site.version(), site.list.version); assert.ok(await typed(t), 'the draft is there'); assert.equal(await kept(uno), 1); await t.key('Control+r'); await t.wait(100); await t.built(); assert.equal(await t.app(() => adaIde.app.builds.get('uno').state), 'done', 'the new library was loaded with the update'); assert.ok(await p.locator('#update').isHidden())
+      // The site goes back to the version before.
+      await site.on(); site.publish({}); await site.check(); await two.close(); await p.click('#update'); await Promise.all([p.waitForEvent('load'), yes()]); await p.waitForFunction(() => window.adaIde); assert.equal(await title(p), 'Ada Machine IDE'); assert.equal(await site.version(), old); assert.ok(await typed(t))
+    } finally { await site.down() }
+  }],
+  ['offline: a broken version, a damaged copy and a site without copies lock nobody out', { quiet: new RegExp(OFFLINE.quiet.source + '|broken version') }, async (t, p) => {
+    const site = await published(t, p); try {
+      const title = () => p.evaluate(() => document.title), named = (n, more = {}) => ({ 'index.html': b => String(b).replace('<title>Ada Machine IDE', `<title>${n}`), ...more }), take = async () => { await site.check(); await p.click('#update'); await Promise.all([p.waitForEvent('load'), p.locator('dialog button.primary', { hasText: 'Update' }).click()]) }
+      await typeOn(t, p); await t.wait(700)
+      // A version that does not start at all: nothing of it can ask for a better one.
+      site.publish(named('Broken', { 'src/ui/main.js': () => 'console.error("broken version")' })); await take(); assert.equal(await title(), 'Broken'); site.publish(named('Repaired'))
+      for (let i = 0; i < 2; i++) { await p.waitForTimeout(5200); await p.reload(); } assert.equal(await title(), 'Repaired'); await p.waitForFunction(() => window.adaIde); assert.ok(await typed(t)); await p.waitForFunction(v => adaIde.offline.at?.version === v, site.list.version); await site.off(); await site.again(); assert.equal(await title(), 'Repaired'); await site.on()
+      // The browser has lost a part of the copy.
+      await t.app(async () => { const k = adaIde.offline.keeper; await k.remove(await k.current(), ['src/ui/dom.js']) }); site.publish(named('Third')); await site.again(); assert.equal(await title(), 'Third'); await p.waitForFunction(v => adaIde.offline.at?.version === v && adaIde.offline.state === 'kept' && !adaIde.offline.checking, site.list.version); await site.off(); await site.again(); assert.equal(await title(), 'Third'); await site.on()
+      // A reload past the service worker shows what the server has, and the next one the copy again.
+      site.publish(named('Fourth')); const cdp = await p.context().newCDPSession(p); await Promise.all([p.waitForEvent('load'), cdp.send('Page.reload', { ignoreCache: true })]); await p.waitForFunction(() => window.adaIde); assert.equal(await title(), 'Fourth'); await site.again(); assert.equal(await title(), 'Third')
+      // The site goes back to a version from before there were copies.
+      site.publish(named('Before'), false); await site.check(); await p.click('#update'); assert.match(await p.locator('dialog').innerText(), /does not offer a copy/); await Promise.all([p.waitForEvent('load'), p.locator('dialog button.primary').click()]); await p.waitForFunction(() => window.adaIde); assert.equal(await title(), 'Before'); assert.ok(await typed(t))
+      assert.deepEqual(await t.app(async () => [(await navigator.serviceWorker.getRegistrations()).length, (await caches.keys()).length]), [0, 0])
+    } finally { await site.down() }
+  }],
+  ['offline: the dialog shows what the browser keeps and deletes it', OFFLINE, async (t, p) => {
+    const site = await published(t, p); try {
+      await fakeFolder(p, 'mine'); await t.key('Control+s'); await p.locator('dialog button.primary').click(); await p.locator('dialog').waitFor({ state: 'detached' }); await typeOn(t, p); await t.wait(700)
+      await t.app(async () => { localStorage.setItem('ada-web-ide/1/before-session', '{"name":"Old","docs":{}}'); localStorage.setItem('ada-web-ide/1/rescued', 'x'); localStorage.setItem('ada-web-ide/plain-symbols', '1'); localStorage.setItem('someone-else', '1'); const { Store } = await import('./src/platform/alire.js'); await new Store().put('a', new Uint8Array(2000)) })
+      await site.settings(); const rows = () => p.locator('.kept b').allInnerTexts(), del = async n => { await p.locator('.kept button').and(p.getByLabel(`Delete: ${n}`)).click(); await p.locator('dialog button.primary', { hasText: 'Delete' }).click(); await p.locator('.kept b', { hasText: n }).waitFor({ state: 'detached' }) }
+      assert.deepEqual(await rows(), ['Draft of the project Climate_Station', 'Version from before a shared session', 'Draft that could not be opened', 'Access to the folder mine', 'Sources of crates', 'Setting: ligatures off', 'Copy of the IDE']); await t.shot('storage')
+      await del('Sources of crates'); await del('Access to the folder mine'); assert.equal(await t.app(() => adaIde.app.away), true); await del('Version from before a shared session')
+      await p.setViewportSize({ width: 400, height: 700 }); await t.shot('storage-narrow'); await p.setViewportSize({ width: 1280, height: 800 })
+      await p.click('#delete-all'); const ask = p.locator('dialog', { hasText: 'Delete everything?' }); assert.match(await ask.innerText(), /Draft of the project Climate_Station[^]*cannot be brought back/); await t.shot('storage-ask'); await ask.locator('button.primary').click(); await ask.waitFor({ state: 'detached' }); await t.wait(700)
+      assert.ok(!await typed(t)); assert.deepEqual(await t.app(async () => [Object.keys(localStorage).sort(), (await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length]), [['ada-web-ide/1', 'ada-web-ide/no-offline', 'someone-else'], 0, 0], 'only the sample project and the wish remain')
+      // The wish lasts, and can be taken back.
+      await t.key('Escape'); await site.again(); await t.wait(1500); assert.equal(await t.app(async () => (await caches.keys()).length), 0); await site.settings(); await p.locator('dialog', { hasText: 'as you chose' }).waitFor(); await p.locator('#keep-all').click(); await p.locator('dialog', { hasText: 'Done.' }).waitFor(); await t.key('Escape'); await site.off(); await site.again()
+    } finally { await site.down() }
+  }],
+  ['offline: the other scenes meet no service worker', {}, async (t, p) => { await t.wait(1500); assert.deepEqual(await t.app(async () => [(await navigator.serviceWorker.getRegistrations()).length, (await caches.keys()).length, adaIde.offline.state]), [0, 0, 'none']); await p.click('#more'); await p.locator('.menu >> text=Offline and storage').click(); assert.match(await p.locator('dialog').innerText(), /offers no copy for offline use/) }],
 ]
 const mine = scenes.filter(s => new RegExp(process.env.ONLY || '').test(s[0])).filter((_, i) => i % parts === part - 1)
 for (let i = 0; i < mine.length; i += 4) await Promise.all(mine.slice(i, i + 4).map(s => scene(...s)))

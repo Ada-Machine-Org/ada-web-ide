@@ -6,6 +6,8 @@
 <title>Ada Machine IDE</title>
 <meta name="claude:search" content="Click dummy of a browser-only Ada IDE for the Ada Machine platform: packages instead of files, source laid out for the width of the view, several targets at once, refactoring, Alire crates, GNAT compiling in the browser for Raspberry Pi Pico and Arduino Uno, upload to the Pico over WebUSB and the Uno over Web Serial, serial monitor.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1b1712">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="assets/logo.png">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -47,6 +49,7 @@
 </div>
 <footer id="status">
   <button id="st-storage" class="quiet"></button><button id="commit">Commit</button><button id="session" class="quiet" aria-haspopup="dialog" hidden></button>
+  <button id="net" class="quiet" title="Offline and storage" hidden>Offline</button><button id="update" hidden>Update</button>
   <button id="st-problems" class="quiet"></button><span id="st-layout"></span>
   <span class="grow"></span><span id="st-saved" class="dim"></span><a id="privacy" href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noopener" title="This site is hosted by GitHub. GitHub’s privacy statement">Privacy</a><button id="about" class="quiet">Click dummy</button>
 </footer>

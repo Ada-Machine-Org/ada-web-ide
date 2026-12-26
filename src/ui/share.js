@@ -2,7 +2,7 @@
 // Shared sessions in the page: dialogs, the list of people, and the project of the app as the desk of a session (src/session/session.js).
 // While a session runs it is app.session, and the app asks it before it edits, saves or undoes.
 import { h, $, fill, icon, plural, keepFocus } from './dom.js'
-import { dialog, toast, popover, closeAll, recheck } from './overlays.js'
+import { dialog, toast, popover, closeAll, recheck, offline } from './overlays.js'
 import { setOthers, takeEdited } from './others.js'
 import { reflow } from './editor.js'
 import { STORE, docInfoSafe, unitCase } from './app.js'
@@ -163,7 +163,7 @@ export class Shared {
     if (this.app.session) return this.people()
     if (!possible()) return
     const app = this.app, [name, f] = field('share-name', 'Your name for this session', myName)
-    dialog('Share this project', () => [h('p', 'Others work on this project together with you, each in their own browser. The source goes directly from browser to browser, encrypted. No server stores it.'),
+    dialog('Share this project', () => [offline('A shared session needs a network.'), h('p', 'Others work on this project together with you, each in their own browser. The source goes directly from browser to browser, encrypted. No server stores it.'),
       h('p', h('b', 'What the others see: '), 'your IP address, the name you enter here, the source and settings of this project with its CI files, and where your cursor is. The name need not be real.'), f,
       h('p.dim.fine', 'This works within one network only, such as the same Wi-Fi: without a server in between, browsers do not find each other across the internet.')],
     [{ label: 'Cancel' }, { label: 'Start session', primary: true, run: async fail => {
@@ -227,7 +227,7 @@ export class Shared {
     if (this.app.session) return toast('End the running session first, then open the link again.', 'error')
     if (!possible()) return
     const app = this.app, [name, f] = field('share-name', 'Your name for this session', myName); app.flush()
-    dialog('Join a shared session', () => [h('p', 'Somebody has invited you to a project. Its source comes directly from the host’s browser, encrypted.'),
+    dialog('Join a shared session', () => [offline('A shared session needs a network.'), h('p', 'Somebody has invited you to a project. Its source comes directly from the host’s browser, encrypted.'),
       h('p', h('b', 'What the others see: '), 'the host sees your IP address. The host and the other guests see the name you enter here, where your cursor is and what you change. The name need not be real.'), f,
       h(app.saved === false ? 'p.bad' : 'p.dim.fine', app.saved === false ? 'Your own draft could not be stored in this browser. It comes back after the session only if you keep this page open.' : 'Your own draft stays in this browser and is there again after the session.'),
       h('p.dim.fine', 'You and the host have to be in the same network.')],
