@@ -138,6 +138,7 @@ package body Catalogue is
             O.Set ("description", C.Get ("d"));
             O.Set ("licenses", C.Get ("l"));
             O.Set ("why", C.Str ("w"));
+            O.Set ("host", C.Str ("h"));
             A.Append (O);
          end;
       end loop;

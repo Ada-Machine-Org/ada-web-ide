@@ -264,7 +264,9 @@ test('a session: an undo that is refused is said', async () => {
   assert.equal(all[1].undo(), true); assert.deepEqual(told[1].at(-1), ['problem', 'This step cannot be undone: the session is full.']); M.sync(); M.same(); M.end()
 })
 test('a session: a guest who floods the host is removed', async () => {
-  const M = await meeting([79, 60]), { all, told } = M; for (let i = 0; i < 1200 && all[0].guests.size; i++) { const c = all[1].call('undo', { redo: false })?.change || all[1].call('edit', { docs: [{ doc: all[1].stamps().get('climate#spec'), atoms: plain('a b c') }] }); all[1].send({ t: 'change', epoch: 0, change: c }); M.lines.forEach(l => l.step()) }
+  const M = await meeting([79, 60]), { all, told } = M, now = Date.now, start = now()
+  // The clock runs a hundredth of a second for each change, however slow this computer is
+  let i = 0; try { Date.now = () => start + 10 * i; for (; i < 1200 && all[0].guests.size; i++) { const c = all[1].call('undo', { redo: false })?.change || all[1].call('edit', { docs: [{ doc: all[1].stamps().get('climate#spec'), atoms: plain('a b c') }] }); all[1].send({ t: 'change', epoch: 0, change: c }); M.lines.forEach(l => l.step()) } } finally { Date.now = now }
   assert.equal(all[0].guests.size, 0); assert.ok(told[0].some(([w, d]) => w === 'problem' && /Guest 1.*removed/.test(d))); M.end()
 })
 test('a session: a guest is not taken for one who floods because the clock of the host was set back', async () => {

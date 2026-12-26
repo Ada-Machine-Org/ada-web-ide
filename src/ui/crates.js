@@ -3,7 +3,7 @@
 import { h, keepFocus, plural } from './dom.js'
 import { dialog, toast } from './overlays.js'
 import { INDEX, target } from '../platform/targets.js'
-import { Alire, AlireError, planned, loaded, isOf, samePlan } from '../platform/alire.js'
+import { Alire, AlireError, planned, loaded, isOf, samePlan, hostOf } from '../platform/alire.js'
 import { clashes, docInfo } from '../platform/project.js'
 import { unitCase } from './app.js'
 
@@ -14,7 +14,8 @@ const alire = app => service ||= new Alire({
 })
 const reserved = app => Object.fromEntries(app.library.crates.filter(c => !c.index).flatMap(c => Object.keys(c.specs).map(f => [f, c.name])))
 const say = e => { if (!(e instanceof AlireError)) console.warn(e); return e.message }
-export const GITHUB = 'GitHub then sees your IP address and which crates you load.'
+/** Who will be asked for these crates: GitHub has the manifests and most sources. Where the sources of a crate without a plan are is not known yet. */
+const askedFor = (app, names) => { const plan = planned(app.project, names), known = names.every(n => plan.some(r => r.name === n) || app.library.crates.some(c => !c.index && c.name === n)), all = !known || plan.some(r => hostOf(r) === 'gitlab.com'); return { from: all ? `GitHub ${known ? 'and' : 'or'} gitlab.com` : 'GitHub', told: `${all ? 'These hosts then see' : 'GitHub then sees'} your IP address and which crates you load.` } }
 
 /** Crates of the project whose sources are not here. */
 export const missing = app => { const here = loaded(app.project, app.library).map(c => c.name), need = [...new Set([...app.project.crates, ...planned(app.project).map(r => r.name)])]; return need.filter(n => !here.includes(n) && !app.library.crates.some(c => !c.index && c.name === n)) }
@@ -48,12 +49,13 @@ async function bring(app, name, note, said) {
 /** Loads the sources of crates that are only known by name, after the person asked for it. */
 export async function fetchCrates(app, names) {
   if (busy) return toast(`${busy} is still being loaded.`)
-  try { for (const n of names.filter(n => app.project.crates.includes(n) && missing(app).some(m => m === n || planned(app.project, [n]).some(r => r.name === m)))) { toast(`Loading ${n} from GitHub.`); if (!await bring(app, n, () => {})) return } toast('The sources are here.') } catch (e) { toast(say(e), 'error') }
+  try { for (const n of names.filter(n => app.project.crates.includes(n) && missing(app).some(m => m === n || planned(app.project, [n]).some(r => r.name === m)))) { toast(`Loading ${n} from ${askedFor(app, [n]).from}.`); if (!await bring(app, n, () => {})) return } toast('The sources are here.') } catch (e) { toast(say(e), 'error') }
 }
 /** Before a build. -> true if everything the plan names is here */
 export function complete(app, again) {
   const l = missing(app).filter(n => app.project.lock?.crates.some(r => r.name === n)); if (!l.length) return true
-  toast(`The sources of ${l.join(', ')} are not in this browser. If you load them, GitHub sees your IP address and which crates they are.`, 'error', { label: 'Load from GitHub', run: async () => { await fetchCrates(app, app.project.crates); if (!missing(app).some(n => l.includes(n))) again() } }); return false
+  const { from, told } = askedFor(app, app.project.crates)
+  toast(`The sources of ${l.join(', ')} are not in this browser. They can be loaded from ${from}. ${told}`, 'error', { label: `Load from ${from}`, run: async () => { await fetchCrates(app, app.project.crates); if (!missing(app).some(n => l.includes(n))) again() } }); return false
 }
 
 export function addCrate(app) {
@@ -70,7 +72,7 @@ export function addCrate(app) {
   const byName = c => { if (join(app, c.name, `${c.name} added by name only. Its names are accepted unchecked, and programs that use it cannot be built here.`)) notes.delete(c.name); draw() }
   const card = c => {
     const has = app.project.crates.includes(c.name), known = INDEX.find(x => x.name === c.name), no = known?.only && app.project.targets.filter(t => !known.only.includes(t)), note = notes.get(c.name) || (c.why && !has ? { text: `Cannot be compiled here: ${c.why}.`, bad: true, byName: true } : null), blocked = has || !!no?.length || !!busy
-    return h('div.card.act', h('b', c.name, ' ', h('span.dim', c.version)), h('small', c.description.replace(/\.$/, ''), c.licenses ? `. ${c.licenses}` : '', no?.length ? `. Not for ${no.map(t => target(t).short).join(', ')}: ${known.why}.` : ''),
+    return h('div.card.act', h('b', c.name, ' ', h('span.dim', c.version)), h('small', c.description.replace(/\.$/, ''), c.licenses ? `. ${c.licenses}` : '', c.host ? `. Sources on ${c.host}` : '', no?.length ? `. Not for ${no.map(t => target(t).short).join(', ')}: ${known.why}.` : ''),
       !c.why && h('button', { type: 'button', disabled: blocked, 'aria-label': `${has ? 'Added' : 'Add'} ${c.name}`, onclick: () => c.real ? (join(app, c.name, `${c.name} added. Write "with" and it completes.`), draw()) : add(c) }, has ? 'Added' : busy === c.name ? 'Loading' : notes.get(c.name)?.bad ? 'Try again' : 'Add'),
       c.why && has && h('button', { type: 'button', disabled: true }, 'Added'),
       note && h('small', { class: note.bad ? 'bad' : '', role: 'status' }, note.text, note.byName && !has && !no?.length && [' ', h('button.link', { type: 'button', disabled: !!busy, 'aria-label': `Add ${c.name} by name only`, onclick: () => byName(c) }, 'Add by name only')]))
@@ -93,7 +95,7 @@ export function addCrate(app) {
   dialog('Add crate', () => {
     list = h('div.cards'); more = h('p.dim.fine', { role: 'status' }); draw(); look()
     return [h('input', { id: 'crate-q', type: 'text', placeholder: 'Search crates', 'aria-label': 'Search crates', autocomplete: 'off', oninput: e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(look, 80) }, onkeydown: e => { if (e.key === 'Enter') e.preventDefault() } }), list, more,
-      h('p.dim.fine', `Searching stays in this browser. Adding a crate from Alire loads its sources from GitHub. ${GITHUB}`)]
+      h('p.dim.fine', `Searching stays in this browser. Adding a crate from Alire loads manifests from GitHub, and the sources of the crate and of those it needs from GitHub or gitlab.com. These hosts then see your IP address and which crates you load.`)]
   })
 }
 
@@ -106,9 +108,9 @@ export function crateNote(app, n) {
 }
 /** For its menu. */
 export function crateMenu(app, n) {
-  const c = loaded(app.project, app.library).find(c => c.name === n), r = planned(app.project).find(r => r.name === n), fails = app.compiled.find(p => p.crate === n)
-  return [fails && { head: fails.msg[0].toUpperCase() + fails.msg.slice(1) }, r && { head: `Version ${r.version}${r.licenses ? `, ${r.licenses}` : ''}` }, c && { head: `Every file has the checksum in GitHub’s list${c.fixed ? '' : ', but this list is for a tag, which its author can move'}` }, ...(c?.notes || []).map(t => ({ head: t })),
-    !c && missing(app).includes(n) && { label: 'Load sources from GitHub', note: GITHUB, run: () => fetchCrates(app, app.project.crates.filter(x => x === n || planned(app.project, [x]).some(r => r.name === n))) }, r && 'line'].filter(Boolean)
+  const c = loaded(app.project, app.library).find(c => c.name === n), r = planned(app.project).find(r => r.name === n), fails = app.compiled.find(p => p.crate === n), users = app.project.crates.filter(x => x === n || planned(app.project, [x]).some(r => r.name === n)), ask = askedFor(app, users)
+  return [fails && { head: fails.msg[0].toUpperCase() + fails.msg.slice(1) }, r && { head: `Version ${r.version}${r.licenses ? `, ${r.licenses}` : ''}` }, c && { head: `Every file has the checksum in ${hostOf(r)}’s list${c.fixed ? '' : ', but this list is for a tag, which its author can move'}` }, ...(c?.notes || []).map(t => ({ head: t })),
+    !c && missing(app).includes(n) && { label: `Load sources from ${ask.from}`, note: ask.told, run: () => fetchCrates(app, users) }, r && 'line'].filter(Boolean)
 }
 /** For "Derived files": the versions a build uses. */
 export const planText = app => planned(app.project).map(r => `${r.name} ${r.version}\n   ${r.origin.web}\n   sources ${r.sum}`).join('\n')
