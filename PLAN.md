@@ -29,6 +29,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico, the Uno and the ESP32-C3, and compares tasks on the Pico with their stacks; compared with emulators, not with a board |
 | Code in the mouse-over looks as in the editor | Same colours, ligatures and layout as the source view, laid out for the width of the pop-up ([details](#code-in-the-mouse-over)) | Works, also in suggestions, previews of refactorings, references, symbol search and merge conflicts |
 | Disassembly view | The machine instructions of a subprogram, next to its source, for each target ([plan](#disassembly-view)) | Planned |
+| Works without a network | An installable web app that keeps itself and the compiler in the browser; updates only when the person agrees ([details](#offline-web-app)) | Works in Chromium |
 | Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([details](#shared-sessions-stretch-goal)) | **Works within one network**, with a link and a reply code; tried only with several browser windows on one computer. Different networks need a relay |
 
 Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
@@ -76,6 +77,7 @@ src/compiler/  calls GNAT, binder and linker in workers        real
 compiler/      the compiler and one library per board and runtime
 src/device/    WebUSB and Web Serial for the three boards      real
 src/storage/   folders, GitHub and GitLab                      real
+src/offline/   the copy of the page in the browser            real; with sw.js
 src/session/   protocol, WebRTC, text to tokens and back       real
 src/sim/       builds without a compiler and their uploads     simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
@@ -289,16 +291,24 @@ Shows what the compiler made of a subprogram. Planned, not started.
 
 ## Offline web app
 
-The page becomes a web app that can be installed and works without a network. A service worker answers requests from a copy in the browser. Planned, not started.
+The page is a web app that can be installed and works without a network. A service worker answers requests from a copy in the browser. **Works, tested in Chromium only**, under the address of a project site (`/ada-web-ide/`); the service worker's rules also for a site at the root. Not tried: the published site itself, Firefox, Safari, installing by hand, uploading with the network off.
 
-- **Installing:** a manifest with name, icons and colours. Chrome and Edge then open the IDE in its own window.
-- **Kept after the first visit:** the page, the Ada modules, the fonts and the crate list, about 6 MB.
-- **Kept after first use, or with "Make available offline":** the compiler, about 14 MB, and the files of each chip family, 0.4 to 2.1 MB. The size is shown first. The browser may delete the copy when space runs out, so the IDE asks it for lasting storage and shows what is there.
-- **Works offline:** editing, analysis, refactoring, building, uploading, the monitor, folders on disk, and crates that were already fetched.
-- **Needs a network, and says so:** Git hosts, new crates and shared sessions. Changes to a project from a Git host stay in the browser until they can be committed.
-- **Updates:** a new version is loaded as a whole next to the old one, with a checksum for each file, so that page, Ada modules and compiler never come from different versions. It takes over only when the person agrees, never during a build, an upload or a session.
-- **No third party:** the service worker fetches only from the IDE's own address and never keeps answers of Git hosts or tokens.
-- **Tests:** the browser tests run once more without a network; one test updates between two versions with a changed project open.
+- **Installing:** a manifest with name, icons and colours. Chrome and Edge can then open the IDE in its own window. The icons are scaled up from the logo of 192 pixels, so the large ones are a little soft.
+- **Kept after the first visit:** the page, the Ada modules, the fonts and the crate list, 6.2 MB.
+- **Kept after first use, or with "Make available offline":** the compiler, 14.1 MB, and the library of each board and runtime, 0.4 to 2.1 MB. The dialog "Offline and storage" shows the size first. The button also asks the browser for lasting storage; the dialog says whether it agreed.
+- **Works offline:** editing, analysis, refactoring, building, folders on disk, and crates that were already fetched. Uploading and the monitor need nothing from the network either.
+- **Needs a network, and says so:** Git hosts, new crates, shared sessions, and a compiler that is not kept yet. Changes to a project from a Git host stay in the browser until they can be committed. "Offline" appears at the bottom.
+- **List of files:** `tools/site.mjs` writes the site and `files.json`, with a checksum for each file, when it is published. `tools/serve.mjs --offline` makes the list for each request. It is never committed, so it cannot be out of date. Without `--offline` the local server offers no copy, so that development and the other browser scenes always meet the files as they are.
+- **Updates:** files lie in the browser under their checksum, so two versions fit next to each other and share what is the same. Which version is in use is one record (`src/offline/keeper.js`), written only when all files of that version are there and the person has agreed. The service worker (`sw.js`) only reads that record and has no version of its own. An update is refused during a build, an upload, a running monitor or a session, while the draft is not saved, and if another tab says no or does not answer. All tabs change together. A kept compiler is loaded with the update.
+- **Nobody is locked out:**
+  - A download that breaks off, or meets a file with a wrong checksum, changes nothing and goes on later with what is missing.
+  - If files are missing from the copy, or three starts in a row do not succeed, the server answers first. The page then replaces the copy with the server's version. This is the only case in which a version changes without a question.
+  - An error in the service worker leads to the network. Ctrl+Shift+R passes it by, and `?fresh` in the address drops the copy.
+  - A site that goes back to an older version is an update like any other. One without `files.json`, or with `"version": null`, lets the page offer to remove the copy.
+- **No third party:** the service worker answers only GET requests for files of the IDE's own folder that are in the list, and passes everything else by, also requests with an `Authorization` header. The IDE asks its server for a newer version when it opens, and then at most every 12 hours unless a try failed.
+- **JavaScript, not Ada:** this part has to work when the Ada modules cannot be loaded.
+- **Tests:** `test/offline.test.mjs` runs keeper and service worker against a pretended browser. Browser scenes stop the server and switch the network off, then edit, analyse and compile for the Pico and the Uno; one updates between two versions with a changed project in two tabs; one goes through a version that does not start, a damaged copy, a hard reload and a site without copies.
+- **Open:** Firefox and Safari, the first update of the published site, uploading to a board with the network off.
 
 ## Data protection (GDPR / DSGVO)
 
@@ -307,7 +317,7 @@ The page becomes a web app that can be installed and works without a network. A 
 - A Git or crate proxy processes addresses, tokens and source code. Whoever runs it needs a legal basis, a privacy notice and a deletion period, and usually a processing agreement with the hosting company. Prefer the hosts' APIs without a proxy, and do not log request contents.
 - **Shared sessions:** the participants, the relay and the STUN server can see IP addresses, and source, names and cursor positions can be personal data. Before a session starts, the IDE says so and asks. Names are free to choose and need not be real. Whoever runs the relay needs a legal basis and a privacy notice, and should log nothing. The sentence that source stays in this browser then holds only outside a session.
 - **Crates:** adding one tells GitHub the IP address and which crate it is, and gitlab.com too if its sources or those of a crate it needs are there. The dialog names both hosts before anything is sent, and marks crates on gitlab.com; so does the offer to load missing sources. Manifests contain names and e-mail addresses of maintainers; they are left out of the search list and are not stored.
-- **Offline copy:** the service worker keeps only files of the IDE, no personal data. Projects kept in the browser can contain names and e-mail addresses. The IDE says what is stored in the browser and has a button that deletes it.
+- **Offline copy:** it holds only files of the IDE, no personal data, no answers of Git hosts and no tokens. Looking for a newer version shows the IP address to the IDE's own server, as opening the page does. Drafts, crate sources and the name of an opened folder are kept in the browser too and can contain names and e-mail addresses. "Offline and storage" lists all of it, with a button to delete each and one for everything.
 - Fonts and editor are part of the page, so opening it contacts no third party. Keep it that way.
 
 ## Order of work
@@ -322,7 +332,7 @@ The page becomes a web app that can be installed and works without a network. A 
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the proposal](#parser) is accepted, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for all three boards**, with the stack of each task on the Pico |
-| 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([plan](#offline-web-app)) |
+| 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([details](#offline-web-app)). **Done in Chromium, except for an upload with the network off and a try on the published site** |
 | 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([more](#descriptions-of-the-runtimes)). **Done for the runtimes the IDE contains** |
 | 11. Code in the mouse-over | A declaration in the pop-up has the same colours, fonts and layout as in an editor of that width ([details](#code-in-the-mouse-over)). **Done** |
 | 12. Disassembly view | For each subprogram of the last build, its instructions with addresses, names and source lines, the same as `llvm-objdump` decodes ([plan](#disassembly-view)) |
