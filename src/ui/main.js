@@ -24,8 +24,10 @@ import { espUpload } from './esp-upload.js'
 import { Compiler } from '../compiler/compiler.js'
 import { kitFor, Misfit } from '../compiler/driver.js'
 import { Boards } from './boards.js'
+import { runtimePop } from './runtimes.js'
+import { behind } from '../platform/runtimes.js'
 
-const library = await (await fetch(new URL('../../data/library.json', import.meta.url))).json()
+const [library, runtimes] = await Promise.all(['library', 'runtimes'].map(async n => (await fetch(new URL(`../../data/${n}.json`, import.meta.url))).json()))
 const app = new App(library); app.onToast = toast
 const START = () => app.load(app.sample('climate_station'), { kind: 'browser' })
 
@@ -91,9 +93,9 @@ const fixes = p => {
 }
 function actions(at = null) {
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
-  const pos = app.editor.pos, [a, b] = selection(), P = proj(), an = app.analysis(), here = (an.problems.get(app.doc) || []).filter(p => p.from <= pos && pos <= p.to), fx = here.flatMap(fixes), l = own(), t = R.toggleNamed(...P, app.doc, pos)
+  const pos = app.editor.pos, [a, b] = selection(), P = proj(), an = app.analysis(), here = (an.problems.get(app.doc) || []).filter(p => p.from <= pos && pos <= p.to), fx = here.flatMap(fixes), why = here.map(whyNot).find(Boolean), l = own(), t = R.toggleNamed(...P, app.doc, pos)
   const lit = !R.extractConstant(...P, app.doc, a, b, 'Zz_New').error
-  menu(at || anchor(), [fx.length && { head: 'Fix' }, ...fx.map(f => ({ label: f.title, run: () => app.apply(f.run()) })), fx.length && 'line',
+  menu(at || anchor(), [fx.length && { head: 'Fix' }, ...fx.map(f => ({ label: f.title, run: () => app.apply(f.run()) })), why && { label: 'Why the runtime rules this out', run: why }, (fx.length || why) && 'line',
     { label: l ? `Rename ${l[0].name}…` : 'Rename…', key: 'F2', run: rename, disabled: !l, note: l ? null : 'Cursor on a name of this project' },
     { label: 'Move to package…', key: 'F6', run: move, disabled: !l || !R.movable(an, l), note: l && R.movable(an, l) ? null : 'Cursor on a subprogram of a package' },
     { label: 'Extract procedure…', key: 'Mod+Shift+E', run: extractProc, disabled: a === b, note: a === b ? 'Select statements' : null },
@@ -106,7 +108,7 @@ function actions(at = null) {
 const newPackage = (parent = '') => ask($('add-package'), { title: 'New package', value: parent ? parent + '.' : '', action: 'Create', hint: 'A dot makes a child package: Climate.Filter.', compute: v => v && !v.endsWith('.') ? {} : { error: v ? 'Type the name of the child.' : 'Type a name.' }, run: (r, v) => { const e = app.newPackage(v); if (e) toast(e, 'error') } })
 const symRename = s => () => rename(app.analysis() && s)
 const act = {
-  outline: () => palette('@', sources), fixes, addMain: () => app.change('Add procedure Main', { ...app.project.docs, [docId('main', 'body')]: 'procedure Main is\nbegin\n   null;\nend Main;\n' }, { doc: docId('main', 'body') }),
+  outline: () => palette('@', sources), fixes, whyNot: p => whyNot(p), addMain: () => app.change('Add procedure Main', { ...app.project.docs, [docId('main', 'body')]: 'procedure Main is\nbegin\n   null;\nend Main;\n' }, { doc: docId('main', 'body') }),
   main: id => [{ label: 'Open', run: () => app.open(id) }, { label: 'Rename…', key: 'F2', run: () => symRename(app.analysis().units.get(id).main)() }],
   pack: (p, full) => [p.spec && { label: 'Open spec', run: () => app.open(p.spec) }, p.body && { label: 'Open body', run: () => app.open(p.body) }, 'line',
     p.name !== 'board' && { label: 'New child package…', run: () => newPackage(full) }, p.name !== 'board' && { label: 'Rename…', key: 'F2', run: () => symRename(app.analysis().units.get(p.spec || p.body).main)() },
@@ -125,11 +127,10 @@ function targetsPop() {
     h('p.dim.fine', lim.by ? `Together they support up to ${PROFILES[lim.max].name}.` : 'Together they support every runtime.'))
   }; draw(); popover(btn, 'Targets', h('h2', 'Targets'), box)
 }
-function runtimePop() {
-  const lim = profileLimit(app.project.targets)
-  popover($('runtime'), 'Runtime', h('h2', 'Runtime'), h('div', { role: 'radiogroup' }, PROFILES.map((p, i) => { const off = i > lim.max, by = off && app.project.targets.map(target).filter(t => rank(t.max) < i)
-    return h('label.opt', { class: off ? 'off' : '' }, h('input', { type: 'radio', name: 'rt', id: 'rt-' + p.id, disabled: off, checked: p.id === app.project.profile, onchange: () => { app.setProfile(p.id); closeAll() } }), h('b', p.name), h('small', p.note), off && h('small.why', `Not on ${by.map(t => `${t.short}${t.why ? `: ${t.why}` : ''}`).join('; ')}.`)) })))
-}
+const runtimeMenu = () => runtimePop(app, runtimes)
+const describeRuntime = () => runtimePop(app, runtimes, { about: app.project.profile })
+/** For a problem behind which a limit of the runtime is: opens the description there. null for others. */
+const whyNot = p => { const at = behind(runtimes, app.project, p); return at && (() => runtimePop(app, runtimes, { about: at.runtime, at: at.id })) }
 
 // ---- build, upload, monitor --------------------------------------------------------
 let runNo = 0
@@ -250,7 +251,7 @@ const ligatures = () => { const off = document.documentElement.classList.toggle(
 const C = (group, title, key, run, more = []) => ({ group, title, key, run, more })
 const commands = [
   C('Run', 'Check', 'Mod+R', () => make(false)), C('Run', 'Upload', 'Mod+U', () => make(true)), C('Run', 'Serial monitor', 'Mod+Shift+M', () => panel.show('monitor')),
-  C('Run', 'Costs', null, () => panel.show('costs')), C('Run', 'Choose targets', null, targetsPop), C('Run', 'Choose runtime', null, runtimePop),
+  C('Run', 'Costs', null, () => panel.show('costs')), C('Run', 'Choose targets', null, targetsPop), C('Run', 'Choose runtime', null, runtimeMenu), C('Run', 'Describe the runtime', null, describeRuntime),
   C('Go to', 'Symbol', 'Mod+P', () => palette('', sources)), C('Go to', 'Symbol in this package', 'Mod+Shift+O', act.outline), C('Go to', 'Declaration, then body', 'F12', () => app.definition()), C('Go to', 'Spec or body', 'Mod+F12', () => app.otherPart(), ['Alt+O']),
   C('Go to', 'References', 'Shift+F12', () => app.references()), C('Go to', 'About this name', 'Mod+I', () => costs.here(app, anchor())), C('Go to', 'Next subprogram', 'Alt+ArrowDown', () => app.step(1)), C('Go to', 'Previous subprogram', 'Alt+ArrowUp', () => app.step(-1)),
   C('Go to', 'Back', isMac ? 'Mod+[' : 'Alt+ArrowLeft', () => app.go(-1)), C('Go to', 'Forward', isMac ? 'Mod+]' : 'Alt+ArrowRight', () => app.go(1)), C('Go to', 'Next problem', 'F8', () => nextProblem(1)), C('Go to', 'Previous problem', 'Shift+F8', () => nextProblem(-1)),
@@ -309,7 +310,7 @@ function side(on, focus = true) {
 function closePanel() { const had = $('panel').contains(document.activeElement); document.body.classList.remove('panel-open'); if (had) app.editor.view.focus() }
 $('side').addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('side-open')) { side(false); if (innerWidth <= 820) $('nav-toggle').focus(); else app.editor.view.focus() } })
 const on = (id, f) => { $(id).onclick = f }
-on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimePop); on('find', () => palette('', sources))
+on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimeMenu); on('find', () => palette('', sources))
 on('add-package', () => newPackage()); on('add-crate', () => addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
 on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about); on('session', share)
 on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => S.openGit(app) }, { label: 'Open folder on disk…', run: () => S.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit…' : app.storage.kind === 'disk' ? (app.away ? 'Reconnect folder' : 'Save to folder') : 'Store project…', key: 'Mod+S', run: save }, app.storage.kind !== 'browser' && { label: 'Get changes of others', run: () => S.pull(app) }, { label: 'Derived files…', run: () => derived(app) }, { label: 'Add CI template…', run: () => addCI(app) }], 'Project'))

@@ -132,7 +132,7 @@ export class Panel {
   }
   problems() {
     const app = this.app, l = app.allProblems(); if (!l.length) return h('p.empty', `No problems on ${app.project.targets.map(t => target(t).short).join(', ')}.`)
-    return h('ul.list', l.map((p, i) => h('li', h('button.item', { onclick: () => app.open(p.doc, null, { pos: p.from }) }, h('span.sev.' + p.severity, { title: p.severity }, p.severity === 'error' ? '×' : '!'), h('span.grow', app.problemText(p)), h('span.dim', p.code === 'no-board' ? 'Board' : p.code === 'crate-target' ? 'Crates' : label(p.doc))), this.act.fixes(p).slice(0, 2).map(f => h('button.fix', { 'data-i': i, onclick: () => app.apply(f.run()) }, f.title)))))
+    return h('ul.list', l.map((p, i) => h('li', h('button.item', { onclick: () => app.open(p.doc, null, { pos: p.from }) }, h('span.sev.' + p.severity, { title: p.severity }, p.severity === 'error' ? '×' : '!'), h('span.grow', app.problemText(p)), h('span.dim', p.code === 'no-board' ? 'Board' : p.code === 'crate-target' ? 'Crates' : label(p.doc))), this.act.fixes(p).slice(0, 2).map(f => h('button.fix', { 'data-i': i, onclick: () => app.apply(f.run()) }, f.title)), (why => why && h('button.fix', { 'aria-label': `Why: ${app.problemText(p)}`, onclick: why }, 'Why'))(this.act.whyNot(p)))))
   }
   refs() {
     const r = this.app.refs, by = new Map(); for (const o of r.list) (by.get(o.doc) || by.set(o.doc, []).get(o.doc)).push(o)

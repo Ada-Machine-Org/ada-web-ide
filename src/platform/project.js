@@ -86,7 +86,7 @@ export function analyse(project, library) {
         if (p.code === 'no-unit' && w.elsewhere.has(p.name.toLowerCase())) {
           const c = w.elsewhere.get(p.name.toLowerCase()), other = TARGETS.find(x => x.hal === c)
           p.msg = c === 'machine_tasking' ? `"${p.name}" needs the light-tasking runtime` : other ? `"${p.name}" exists only on ${other.name}` : `"${p.name}" is in crate ${c}, which this project does not use`
-          p.code = c === 'machine_tasking' ? 'runtime' : other ? 'other-target' : 'crate'; p.crate = c
+          p.code = c === 'machine_tasking' ? 'runtime' : other ? 'other-target' : 'crate'; p.crate = c; if (p.code === 'runtime') p.about = 'tasks'
         }
         add(u.doc, p, tid)
       }
@@ -128,17 +128,17 @@ function usesUnit(w, u, x) {
   return u.part === 'spec' && [...w.bodies.values(), ...w.specs.values()].some(b => b !== u && b.origin === 'project' && b.name && (b.name.toLowerCase() === own || b.name.toLowerCase().startsWith(own + '.')) && !b.withs.some(y => y.name.toLowerCase() === name) && inUnit(b)) && T.length > 0
 }
 
-/** Constructs the chosen runtime cannot run. */
+/** Constructs the chosen runtime cannot run. `about` is the statement in src/platform/runtimes.js that explains it. */
 function runtimeChecks(u, profile) {
   const T = u.tree.toks, out = [], tasking = rank(profile) >= 1
   T.forEach((t, k) => {
     if (t.k !== 'kw') { if (t.v === 'text_io' && T[k - 2]?.v === 'ada' && u.withs.some(w => k >= w.a && k < w.b)) out.push({ from: T[k - 2].from, to: t.to, severity: 'warning', code: 'text-io', msg: 'Ada.Text_IO is a debug-probe channel here and will not reach the serial monitor' }); return }
-    if (!tasking && ((t.v === 'task' || t.v === 'protected') && T[k + 1]?.v !== 'body' && T[k - 1]?.v !== 'end') ) out.push({ from: t.from, to: t.to, code: 'runtime', msg: `${t.v === 'task' ? 'tasks need' : 'protected objects need'} the light-tasking runtime` })
-    if (!tasking && t.v === 'delay' && T[k + 1]?.v !== 'until') out.push({ from: t.from, to: t.to, code: 'runtime', msg: '"delay" needs the light-tasking runtime; without it, use Board.Delays.Delay_Ms' })
-    if (!tasking && t.v === 'until') out.push({ from: T[k - 1].from, to: t.to, code: 'runtime', msg: '"delay until" needs the light-tasking runtime' })
+    if (!tasking && ((t.v === 'task' || t.v === 'protected') && T[k + 1]?.v !== 'body' && T[k - 1]?.v !== 'end') ) out.push({ from: t.from, to: t.to, code: 'runtime', about: t.v === 'task' ? 'tasks' : 'protected', msg: `${t.v === 'task' ? 'tasks need' : 'protected objects need'} the light-tasking runtime` })
+    if (!tasking && t.v === 'delay' && T[k + 1]?.v !== 'until') out.push({ from: t.from, to: t.to, code: 'runtime', about: 'delay', msg: '"delay" needs the light-tasking runtime; without it, use Board.Delays.Delay_Ms' })
+    if (!tasking && t.v === 'until') out.push({ from: T[k - 1].from, to: t.to, code: 'runtime', about: 'clock', msg: '"delay until" needs the light-tasking runtime' })
   })
-  for (const w of u.withs) if (rank(profile) < 2 && /^ada\.finalization/i.test(w.name)) out.push({ from: T[w.a].from, to: T[w.b - 1].to, code: 'runtime', msg: `${w.name} needs the embedded runtime` })
-  for (const w of u.withs) if (!tasking && /^ada\.(real_time|synchronous_task_control)/i.test(w.name)) out.push({ from: T[w.a].from, to: T[w.b - 1].to, code: 'runtime', msg: `${w.name} needs the light-tasking runtime` })
+  for (const w of u.withs) if (rank(profile) < 2 && /^ada\.finalization/i.test(w.name)) out.push({ from: T[w.a].from, to: T[w.b - 1].to, code: 'runtime', about: 'finalization', msg: `${w.name} needs the embedded runtime` })
+  for (const w of u.withs) if (!tasking && /^ada\.(real_time|synchronous_task_control)/i.test(w.name)) out.push({ from: T[w.a].from, to: T[w.b - 1].to, code: 'runtime', about: 'clock', msg: `${w.name} needs the light-tasking runtime` })
   return out
 }
 

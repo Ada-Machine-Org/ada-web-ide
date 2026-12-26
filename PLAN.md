@@ -23,7 +23,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
 | Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works |
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
-| Runtimes explained on request | Each runtime in the menu keeps its one line; a detailed description opens when asked for ([plan](#descriptions-of-the-runtimes)) | Planned; today only the one line |
+| Runtimes explained on request | Each runtime in the menu keeps its one line; "Details" opens a description of what works, what does not and what it costs ([more](#descriptions-of-the-runtimes)) | Works; no facts for runtimes the IDE does not contain |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico, the Uno and the ESP32-C3, and compares tasks on the Pico with their stacks; compared with emulators, not with a board |
@@ -79,7 +79,7 @@ src/storage/   folders, GitHub and GitLab                      real
 src/session/   protocol, WebRTC, text to tokens and back       real
 src/sim/       builds without a compiler and their uploads     simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
-data/          package specs from ada-machine, sample projects
+data/          package specs from ada-machine, sample projects, facts about the runtimes
 ```
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
@@ -259,15 +259,18 @@ Code that appears when the mouse rests on a name is formatted like in the editor
 
 ## Descriptions of the runtimes
 
-The runtime menu shows one line per runtime. That is enough to choose if you know them, not if you don't. Planned, not started.
+The runtime menu shows one line per runtime. That is enough to choose if you know them, not if you don't. **Works.**
 
 - **On request:** each entry gets a "Details" button that opens the description in the menu, for mouse and keyboard. The short list stays as it is. The command palette has "Describe the runtime" for the selected one. Runtimes that a selected target rules out can be read about too.
-- **What it says:** what the runtime is for; which parts of Ada work and which do not (tasks, protected objects, delays, exceptions, finalization, heap, secondary stack), with the restrictions in force; what happens when a check fails or an exception is not handled; which standard packages exist; what it adds to flash and RAM.
+- **What it says:** what the runtime is for; for 21 parts of Ada whether they work (tasks, protected objects, delays, exceptions, checks, finalization, heap, secondary stack and others), with the restriction or the missing package behind a no; all restrictions in force; what happens when a check fails or an exception is not handled; which standard packages exist; the size of an empty program and of one with a task.
 - **For each selected target:** crate, version and licence of the runtime, clock and interrupts it takes for itself, number of cores used, and whether the IDE can build for it or only simulates it.
-- **Compared with the current choice:** what the program gains or loses by switching, and which of its packages need the higher runtime.
-- **Where it comes from:** restrictions, packages and versions are read from the runtimes the IDE ships, when these are built, so that they cannot differ from what the compiler does. Sizes are measured with an empty program. Only the explanations are written by hand. The text is part of the page and works offline.
-- **Links from problems:** a message such as "needs light-tasking" opens the description at the restriction that caused it.
-- **Tests:** for each statement about what works, a small program that has to compile, or has to be refused, with that runtime.
+- **Compared with the current choice:** what the program gains or loses by switching, and which of its packages need the higher runtime, for each construct. If a lower one is enough, it says so. Packages with syntax errors are named, because nothing is known about them.
+- **Where it comes from:** `tools/build-runtimes.mjs` reads restrictions, packages, versions, licence notices, clock, timer and stack sizes from the packs in `compiler/`, compiles the programs of `tools/runtime-programs.mjs` with the compiler of the IDE and writes `data/runtimes.json`. Run it after a pack or the compiler has changed. Only the explanations are written by hand, in `src/platform/runtimes.js`. The version of the ESP32-C3's runtime is not in its pack and comes from `targets.js`. The text is part of the page.
+- **Not in the IDE, so without facts:** the embedded runtime, and light-tasking on the ESP32-C3. The description says that such builds are only simulated.
+- **Links from problems:** a message such as "needs light-tasking" has a button "Why", which opens the description at the restriction that caused it; so does the Refactor menu at that place. Messages of the compiler lead there by the restriction, package or runtime file they name.
+- **Tests:** `test/runtimes.test.mjs` compiles at least one small program for each statement with each of the four runtimes, which has to be accepted or refused as `data/runtimes.json` says, and compares all other facts with the packs. That shows what compiles and links. What happens on the board after a failed check is read from the runtime's source and start code and was not tried on boards.
+- **Found on the way:** under light-tasking, a program without tasks, protected objects or `Ada.Real_Time` crashed as soon as a function returned a `String`, because the kernel's library replaced the secondary stack without being started. Such programs are now linked like those of light. `System.Multiprocessors` alone needs the kernel without starting it, so there the kernel is started. Checked in an emulator (rp2040js), not on a board.
+- **Open:** the comparison and the choice of words are JavaScript, like the rest of `src/platform/`. Names in the text do not have the editor's colours yet ([code in the mouse-over](#code-in-the-mouse-over)). The mouse-over of a problem has no link; the list of problems has.
 
 ## Disassembly view
 
@@ -318,7 +321,7 @@ The page becomes a web app that can be installed and works without a network. A 
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the proposal](#parser) is accepted, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for all three boards**, with the stack of each task on the Pico |
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([plan](#offline-web-app)) |
-| 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([plan](#descriptions-of-the-runtimes)) |
+| 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([more](#descriptions-of-the-runtimes)). **Done for the runtimes the IDE contains** |
 | 11. Code in the mouse-over | A declaration in the pop-up has the same colours, fonts and layout as in an editor of that width ([plan](#code-in-the-mouse-over)) |
 | 12. Disassembly view | For each subprogram of the last build, its instructions with addresses, names and source lines, the same as `llvm-objdump` decodes ([plan](#disassembly-view)) |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |

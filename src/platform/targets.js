@@ -4,7 +4,7 @@
 
 /** Runtime profiles, each a superset of the one before. */
 export const PROFILES = [
-  { id: 'light', name: 'light', note: 'No tasks, no heap, no exception propagation. Every target can run it.', adapters: ['machine_blocking', 'machine_async', 'machine_regmap'] },
+  { id: 'light', name: 'light', note: 'No tasks, no exception propagation. Every target can run it.', adapters: ['machine_blocking', 'machine_async', 'machine_regmap'] },
   { id: 'light-tasking', name: 'light-tasking', note: 'Adds tasks, protected objects and Ada.Real_Time.', adapters: ['machine_tasking'] },
   { id: 'embedded', name: 'embedded', note: 'Adds exception propagation and finalization.', adapters: [] },
 ]
