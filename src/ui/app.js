@@ -204,7 +204,7 @@ export class App {
     const l = [...this.analysis().worlds.entries()]; return l.sort(([a], [b]) => (b === this.board) - (a === this.board)).map(x => x[1])
   }
   /** Token index at a position of the shown text. */
-  tokAt(pos) { return R.tokenAt({ tree: lex(this.editor.text) }, pos) }
+  tokAt(pos) { return R.tokenAt(this.editor.text, pos) }
   /** { sym, w } meant at the position. */
   symAt(pos = this.editor.pos) {
     const id = this.doc, k = this.tokAt(pos); if (k < 0 || !id) return null

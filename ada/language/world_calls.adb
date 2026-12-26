@@ -8,6 +8,7 @@ with Names;
 with Numerals;
 with Output;
 use Output;
+with Project_Calls;
 with Units;
 use Units;
 with Worlds;
@@ -20,7 +21,7 @@ package body World_Calls is
 
    function Is_Call (Name : String) return Boolean is
      (Name
-        in "unit" | "world" | "drop" | "resolve" | "name" | "visible" | "members" | "follow" | "type" | "lookup" | "withed");
+        in "unit" | "text" | "world" | "pairs" | "drop" | "resolve" | "name" | "visible" | "members" | "follow" | "type" | "lookup" | "withed");
 
    --  The page writes it: beyond 2**53 that is not what 'Image does
    procedure Put (N : Numerals.Number) is
@@ -69,14 +70,9 @@ package body World_Calls is
       end loop;
    end Put;
 
-   function New_World (Slots : JSON.Value) return Positive is
+   function Keep (W : World_Access) return Positive is
       N : Positive := 1;
-      W : constant World_Access := New_World;
    begin
-      for I in 1 .. Slots.Length loop
-         Unit_Lists.Append (W.Units, In_Slot (Slots.Item (I).Int));
-      end loop;
-      Pair (W.all);
       while N < All_Worlds.Count and then All_Worlds.Data (N) /= null loop
          N := N + 1;
       end loop;
@@ -84,6 +80,11 @@ package body World_Calls is
          World_Lists.Append (All_Worlds, null);
       end loop;
       All_Worlds.Data (N) := W;
+      return N;
+   end Keep;
+
+   procedure Put_Pairs (W : World) is
+   begin
       Put (W.Specs);
       Put (W.Bodies);
       for I in 0 .. W.Links.Count - 1 loop
@@ -91,7 +92,17 @@ package body World_Calls is
          Put (W.Links.Data (I).Completion);
          Put (Boolean'Pos (W.Links.Data (I).Is_Both));
       end loop;
-      return N;
+   end Put_Pairs;
+
+   function New_World (Slots : JSON.Value) return Positive is
+      W : constant World_Access := New_World;
+   begin
+      for I in 1 .. Slots.Length loop
+         Unit_Lists.Append (W.Units, In_Slot (Slots.Item (I).Int));
+      end loop;
+      Pair (W.all);
+      Put_Pairs (W.all);
+      return Keep (W);
    end New_World;
 
    --  Never null: Constraint_Error if no world has this number
@@ -104,8 +115,11 @@ package body World_Calls is
    end World_Of;
 
    --  The page may drop a text before the world that holds it: freeing a world does not look at its texts.
-   procedure Drop (Texts, Numbers : JSON.Value) is
+   procedure Drop (Texts, Numbers, Analyses : JSON.Value) is
    begin
+      for I in 1 .. Analyses.Length loop
+         Project_Calls.Drop (Analyses.Item (I).Int);
+      end loop;
       for I in 1 .. Numbers.Length loop
          Free (All_Worlds.Data (Numbers.Item (I).Int));
       end loop;
@@ -120,7 +134,9 @@ package body World_Calls is
    function Resolve (W : in out World; U : Unit_Access; Absent : JSON.Value) return JSON.Value is
       List : constant JSON.Value := New_Array;
    begin
-      W.Absent_Units.Count := 0;
+      if not Absent.Is_Null then
+         W.Absent_Units.Count := 0;
+      end if;
       for I in 1 .. Absent.Length loop
          Name_Lists.Append (W.Absent_Units, Names.Name_Of (Absent.Item (I).Str));
       end loop;
@@ -225,6 +241,18 @@ package body World_Calls is
          raise;
    end Ask;
 
+   --  One text for both sides: the module keeps it, and the page gets what is in it.
+   function New_Text (Args : JSON.Value; Text : String) return JSON.Value is
+      U : constant Unit_Access := New_Unit (Text, Is_Body => Args.Item (1).Bool, Has_Origin => Args.Item (2).Bool);
+   begin
+      Put (U.Tree);
+      Put (U.D);
+      return V : constant JSON.Value := New_Array do
+         V.Append (+U.Slot);
+         V.Append (Output.Problems (U.Tree.Source));
+      end return;
+   end New_Text;
+
    function Handle (Name : String; Args : JSON.Value; Text : String) return JSON.Value is
    begin
       Reset;
@@ -233,7 +261,12 @@ package body World_Calls is
       elsif Name = "world" then
          return +New_World (Args);
       elsif Name = "drop" then
-         Drop (Args.Item (1), Args.Item (2));
+         Drop (Args.Item (1), Args.Item (2), (if Args.Length > 2 then Args.Item (3) else Null_Value));
+         return Null_Value;
+      elsif Name = "text" then
+         return New_Text (Args, Text);
+      elsif Name = "pairs" then
+         Put_Pairs (World_Of (Args.Item (1).Int).all);
          return Null_Value;
       end if;
       return Ask (World_Of (Args.Item (1).Int).all, Name, Args);

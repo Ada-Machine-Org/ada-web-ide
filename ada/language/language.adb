@@ -6,6 +6,7 @@ with JSON;
 with Layout;
 with Model;
 with Output;
+with Project_Calls;
 with Syntax;
 with Tokens;
 with World_Calls;
@@ -95,6 +96,15 @@ package body Language is
          declare
             Text   : String (1 .. Data'Length) with Import, Address => Data'Address;
             Result : constant JSON.Value := World_Calls.Handle (Name, Args, (if Data'Length = 0 then "" else Text));
+         begin
+            Output.Send;
+            return Result;
+         end;
+      elsif Project_Calls.Is_Call (Name) then
+         declare
+            Text   : String (1 .. Data'Length) with Import, Address => Data'Address;
+            Result : constant JSON.Value :=
+              Project_Calls.Handle (Name, Args, (if Data'Length = 0 then "" else Text));
          begin
             Output.Send;
             return Result;

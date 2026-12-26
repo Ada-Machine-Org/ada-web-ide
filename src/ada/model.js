@@ -4,7 +4,7 @@
 // A World is the set of units one target sees: the portable packages, that
 // target's variant of Board, and the crates' specs. Resolution runs once per
 // selected target, so "undefined on the Uno only" is a normal answer.
-// Declarations and names are worked out in Ada (ada/language/model.ads and worlds.ads); this turns the answers into objects.
+// All of it is worked out in Ada (ada/language/model.ads, worlds.ads and projects.ads); this turns the answers into objects.
 import { language, ask, read } from './syntax.js'
 
 const [STANDARD, PREDEFINED] = language.call('names').map(l => new Set(l.split(' ')))
@@ -21,9 +21,9 @@ class Scope {
 const SYMBOL = ['package', 'subprogram', 'task', 'protected', 'type', 'literal', 'object', 'param', 'component', 'exception', 'label']
 const FLAGS = ['private', 'generic', 'instance', 'function', 'entry', 'complete', 'abstract', 'subtype', 'constant', 'loop', 'handler', 'callback', 'formal']
 
-/** Declaration pass over one compilation unit. Independent of every other unit. */
-export function declare(src, meta) {
-  const { tree, all: items, ints: d, p: start } = read('declare', src), T = tree.toks; let p = start
+/** Declaration pass over one compilation unit. Independent of every other unit. The module only keeps the text if `keep` says so, else once a world needs it. */
+export function declare(src, meta, keep = false) {
+  const { tree, all: items, ints: d, p: start, slot } = keep ? read('text', src, about(meta)) : read('declare', src), T = tree.toks; let p = start
   const unit = { ...meta, src, tree, scopes: [], scopeAt: new Array(T.length), declAt: new Map(), withs: [], symbols: [], endNames: [], name: null, root: null, main: null }
   const pair = () => [d[p++], d[p++]], join = r => T.slice(...r).map(t => t.s).join(''), list = f => { for (let n = d[p++]; n > 0; n--) f(d[p++], pair()) }
   const scopes = unit.scopes, symbols = unit.symbols, links = []
@@ -65,28 +65,41 @@ export function declare(src, meta) {
   const main = symbols[d[p++]], item = items[d[p++]], root = scopes[d[p++]]
   if (main) { unit.main = main; unit.root = root; unit.name = main.full || main.name; unit.item = item }
   for (let k = 0; p < d.length;) { const s = scopes[d[p++]], end = d[p++]; while (k < end) unit.scopeAt[k++] = s }
+  if (slot) hold(unit, slot)
   return unit
 }
 
 // The module keeps the texts and worlds it was given until nothing here refers to them any more.
-const slots = new WeakMap(), dropUnit = new FinalizationRegistry(slot => language.call('drop', [[slot], []])), dropWorld = new FinalizationRegistry(id => language.call('drop', [[], [id]]))
-function slotOf(unit) {
-  let n = slots.get(unit)
-  if (!n) { n = ask('unit', unit.src, [unit.part === 'body', !!unit.origin]).value; slots.set(unit, n); dropUnit.register(unit, n) }
-  return n
-}
+const drops = [0, 1, 2].map(i => new FinalizationRegistry(id => language.call('drop', [0, 1, 2].map(k => k === i ? [id] : [])))), slots = new WeakMap()
+const about = meta => [meta.part === 'body', !!meta.origin], hold = (unit, slot) => { slots.set(unit, slot); drops[0].register(unit, slot) }
+/** The number under which the module has a text. */
+export function slotOf(unit) { if (!slots.has(unit)) hold(unit, ask('unit', unit.src, about(unit)).value); return slots.get(unit) }
+/** A declaration as the module names it. */
+export const refOf = s => [slotOf(s.unit), s.unit.symbols.indexOf(s)]
 const OPAQUE = { '-2': { opaque: true }, '-3': { opaque: true, standard: true }, '-4': { opaque: true, guessed: true } }
 const CODES = ['no-unit', 'no-param', 'missing-with', 'undefined', 'no-member', 'range']
 
+/** Replaces a getter by its value. */
+const lasting = (o, name, value) => { Object.defineProperty(o, name, { value, enumerable: true }); return value }
+
 export class World {
-  /** @param units units visible to one target; @param target { id, name } */
-  constructor(units, target) {
-    this.target = target; this.units = units; this.unsure = new Set(); this.canon = new Map(); this.completion = new Map()
-    this.bySlot = new Map(units.map(u => [slotOf(u), u]))
-    const { value, ints } = ask('world', '', [...this.bySlot.keys()]), r = this.reader(ints), named = () => new Map(r.list(() => { const u = this.bySlot.get(r.int()); return [u.name.toLowerCase(), u] }))
-    this.id = value; dropWorld.register(this, value)
-    this.specs = named(); this.bodies = named()
-    while (r.more()) { const d = r.sym(), c = r.sym(); this.canon.set(c, d); if (r.int()) this.completion.set(d, c) }
+  /** @param units units visible to one target; @param target { id, name }; @param id if the module has this world already */
+  constructor(units, target, id = 0) {
+    this.target = target; this.units = units; this.unsure = new Set()
+    const made = id ? null : ask('world', '', units.map(slotOf)); this.id = id || made.value; this.pairs = made?.ints; drops[1].register(this, this.id)
+  }
+  get bySlot() { return lasting(this, 'bySlot', new Map(this.units.map(u => [slotOf(u), u]))) }
+  /** Specs and bodies by name, and what belongs together: canon from a completion to its declaration, completion the other way. */
+  get specs() { return this.linked().specs }
+  get bodies() { return this.linked().bodies }
+  get canon() { return this.linked().canon }
+  get completion() { return this.linked().completion }
+  linked() {
+    if (this.links) return this.links
+    const r = this.reader(this.pairs || ask('pairs', '', [this.id]).ints), named = () => new Map(r.list(() => { const u = this.bySlot.get(r.int()); return [u.name.toLowerCase(), u] }))
+    const l = this.links = { specs: named(), bodies: named(), canon: new Map(), completion: new Map() }; this.pairs = null
+    while (r.more()) { const d = r.sym(), c = r.sym(); l.canon.set(c, d); if (r.int()) l.completion.set(d, c) }
+    return l
   }
   canonical(s) { return this.canon.get(s) || s }
 
@@ -119,7 +132,7 @@ export class World {
   membersOf(s) { return !s || s.opaque ? [] : this.about('members', s, r => r.list(r.sym)) }
   /** All identifier occurrences of a unit: token -> symbol, plus problems. */
   resolve(unit) {
-    const { value, r, done } = this.ask('resolve', unit, [...this.opaqueUnits || []]), T = unit.tree.toks
+    const { value, r, done } = this.ask('resolve', unit, this.opaqueUnits ? [...this.opaqueUnits] : this.own ? null : []), T = unit.tree.toks
     const refs = new Map(r.list(() => [r.int(), r.sym()])), known = new Set(); for (let k; (k = r.int()) >= 0;) known.add(k)
     const problems = value.map(([from, tok, code, msg, name]) => {
       const p = { from: T[from].from, to: T[tok].to, msg, tok, code: CODES[code] }, owner = r.sym(), near = r.list(r.sym)
@@ -133,59 +146,45 @@ export class World {
   }
 }
 
-/** The arguments between the parenthesis at token `open` and its counterpart: tokens a..b each, and the name before =>. */
-export function argsAt(T, open) {
-  let e = open, d = 0; for (; e < T.length - 1; e++) { if (T[e].v === '(') d++; else if (T[e].v === ')' && --d === 0) break }
-  const out = []; let s = open + 1; d = 0
-  for (let k = open + 1; k <= e; k++) {
-    if (T[k].v === '(') d++; else if (T[k].v === ')' && k < e) d--
-    else if ((T[k].v === ',' && !d) || k === e) { if (k > s) out.push({ a: s, b: k, name: T[s].k === 'id' && T[s + 1]?.v === '=>' ? T[s].v : null }); s = k + 1 }
-  }
-  return out
+/** What the names of one document of an analysis mean: refs, token -> symbol, and the tokens whose meaning is known. Asked for when somebody looks. */
+class Names {
+  constructor(world, args) { this.ask = () => { const r = world.reader(ask('refs', '', args()).ints), refs = new Map(r.list(() => [r.int(), r.sym()])), known = new Set(); while (r.more()) known.add(r.int()); lasting(this, 'refs', refs); lasting(this, 'known', known) } }
+  get refs() { this.ask(); return this.refs }
+  get known() { this.ask(); return this.known }
+}
+/** The world of one target in an analysis. seen: [[doc, its number in the analysis]] */
+class SeenWorld extends World {
+  constructor(units, target, id, analysis, index, seen) { super(units, target, id); this.own = true; this.refs = new Map(seen.map(([doc, i]) => [doc, new Names(this, () => [analysis.id, index, i])])) }
+}
+/** Refers to an analysis in the module. */
+class Kept { constructor(id) { this.id = id; drops[2].register(this, id) } }
+/**
+ * The answer to "analyse" as objects: { units, worlds: Map(target -> World), problems: Map(doc -> [problem]), kept, stumbled }.
+ * n of a problem: its number in the module, which the problems of others do not have. units: Map(doc -> unit); targets: those of the analysis; crates: the units of each crate of the library
+ */
+export function analysisOf(answer, units, targets, crates) {
+  const kept = new Kept(answer.id), docs = [...units], worlds = new Map(answer.worlds.map(([id, its], i) => {
+    const t = targets[i], seen = docs.flatMap(([doc, u], k) => !u.board || u.board === t.id ? [[doc, k]] : [])
+    return [t.id, new SeenWorld([...seen.map(([doc]) => units.get(doc)), ...its.flatMap(c => crates[c])], t, id, kept, i, seen)]
+  }))
+  let all; const bySlot = n => (all ||= new Map([...units.values(), ...crates.flat()].map(u => [slotOf(u), u]))).get(n)
+  const problems = new Map(answer.problems.map(([d, l]) => [docs[d][0], l.map((p, n) => { p.doc = docs[d][0]; p.n = n; for (const x of ['sym', 'owner']) if (p[x]) p[x] = bySlot(p[x][0]).symbols[p[x][1]]; return p })]))
+  return { units, worlds, problems, kept, bySlot, stumbled: answer.stumbled.map(d => docs[d][0]) }
 }
 
-export const num = s => { const t = s.replace(/_/g, ''), m = /^(\d+)#([\da-fA-F]+)#$/.exec(t); return m ? parseInt(m[2], +m[1]) : /^\d+$/.test(t) ? +t : NaN }
+/** The value of an integer literal, else NaN. */
+export const num = s => language.call('number', [s]) ?? NaN
 
+const once = f => { const known = new WeakMap(); return s => { if (!known.has(s)) known.set(s, f(s)); return known.get(s) } }
 /** One-line declaration text, as shown in hovers, completion and the symbol list. */
-export function signature(s) {
-  const T = s.unit.tree.toks, txt = (a, b) => { let o = ''; for (let k = a; k < b; k++) { const x = T[k - 1]?.v, y = T[k].v; o += (k > a && !/^[.'(]$/.test(x) && !/^[.',;)]$/.test(y) && !(y === '**' || x === '**') ? ' ' : '') + T[k].s } return o }
-  switch (s.kind) {
-    case 'subprogram': {
-      if (s.instance) return `${s.function ? 'function' : 'procedure'} ${s.name} is ${txt(s.target - 1, s.item.b - 1)}`
-      const ps = s.params?.length ? ' (' + s.params.map(p => `${p.name} : ${p.mode === 'in' ? '' : p.mode + ' '}${p.type ? txt(...p.type) : ''}${p.init ? ' := ' + txt(...p.init) : ''}`).join('; ') + ')' : ''
-      return `${s.entry ? 'entry' : s.function ? 'function' : 'procedure'} ${s.name}${ps}${s.type ? ' return ' + txt(...s.type) : ''}`
-    }
-    case 'package': return `${s.generic ? 'generic ' : ''}package ${s.full || s.name}${s.instance ? ' is new ' + txt(s.target, nameEnd(T, s.target)) : ''}`
-    case 'type': return `${s.subtype ? 'subtype' : 'type'} ${s.name}${s.def ? ' is ' + (s.item?.record ? 'record …' : clip(txt(...s.def))) : ''}`
-    case 'literal': return `${s.name} : ${s.ofType.name}`
-    case 'object': case 'param': case 'component':
-      return `${s.name} : ${s.constant && s.kind === 'object' && !s.loop ? 'constant ' : ''}${s.kind === 'param' && s.mode !== 'in' ? s.mode + ' ' : ''}${s.type ? clip(txt(...s.type)) : s.loop ? 'loop parameter' : ''}${s.init ? ' := ' + clip(txt(...s.init)) : ''}`
-    default: return `${s.kind} ${s.name}`
-  }
-}
+export const signature = once(s => language.call('signature', refOf(s)))
+/** The comments of a declaration, joined to prose. */
+export const docOf = once(s => language.call('comment', refOf(s)))
+/** Where a position is, in symbols: "Climate.Measure". Positions in lines change with every reflow. */
+export const whereIs = (u, pos) => u?.name ? language.call('where', [slotOf(u), Math.max(0, pos)]) : u?.doc || ''
 /**
  * The whole declaration, laid out for `width` columns like in an editor of that width; see ada/language/excerpts.ads.
  * tokens: for each token of the text the one of the symbol's unit it stands for, or -1.
  */
 export function declaration(s, width) { const { value, ints } = ask('declaration', s.unit.src, [s.unit.symbols.indexOf(s), Math.floor(width)]); return { text: value, tokens: [...ints] } }
-/** Where a position is, in symbols: "Climate.Measure". Positions in lines change with every reflow. */
-export function whereIs(u, pos) {
-  if (!u?.name) return u?.doc || ''
-  let best = null
-  for (const s of u.symbols) if (s.body && s !== u.main && s.item && /subprogram|package|protected|task/.test(s.kind)) { const T = u.tree.toks; if (T[s.item.a].from <= pos && pos <= T[s.item.b - 1].to && (!best || s.item.a > best.item.a)) best = s }
-  const path = []; for (let s = best; s && s !== u.main; s = s.scope?.owner) path.unshift(s.name)
-  return [u.name, ...path].join('.')
-}
-const nameEnd = (T, k) => { k++; while (T[k]?.v === '.') k += 2; return k }
-const clip = s => s.length > 60 ? s.slice(0, 57) + '…' : s
-
-/** Leading comment of a declaration, joined to prose. */
-export function docOf(s) {
-  const T = s.unit.tree.toks, it = s.item; if (!it) return ''
-  const own = (T[it.a0 ?? it.a]?.lead || []), trail = T[it.b - 1]?.trail || []
-  let lead = own; for (let i = own.length - 1; i > 0; i--) if (own[i].blank) { lead = own.slice(i); break }
-  if (s.unit.main === s && !lead.length) lead = T[0]?.lead || []
-  const t = [...lead, ...trail].map(c => c.text.replace(/^--+\s*/, '').replace(/-{4,}/g, '').trim()).filter(Boolean).join(' ')
-  return t
-}
 export { PREDEFINED, STANDARD }

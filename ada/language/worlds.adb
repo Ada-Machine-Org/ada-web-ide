@@ -3,8 +3,6 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
-with Syntax;
-use Syntax;
 with Tokens;
 use Tokens;
 with Unicode_Text;
@@ -22,17 +20,6 @@ package body Worlds is
 
    procedure Free_World is new Ada.Unchecked_Deallocation (World, World_Access);
 
-   type Symbol_Pointer is access all Symbol;
-   function Sym (R : Ref) return Symbol_Pointer is (R.U.D.Symbols.Data (R.S)'Unchecked_Access) with Inline;
-
-   function Is_Kind (R : Ref; K : Symbol_Kinds) return Boolean is (R.U /= null and then Sym (R).Kind = K) with Inline;
-   function Item_Of (R : Ref) return Item is
-     (if Sym (R).Item = None then (others => <>) else R.U.Tree.Items.Data (Sym (R).Item));
-   function Parameter_Of (R : Ref; I : Natural) return Ref is
-     (if I < Sym (R).Parameters then (R.U, Sym (R).First_Parameter + I) else Nothing);
-   function Is_Main (R : Ref) return Boolean is (R.U /= null and then R.U.D.Main = R.S);
-   function Is_Record (R : Ref) return Boolean is
-     (Item_Of (R).Kind = Type_Decl and then R.U.Tree.Parts.Data (Item_Of (R).Last_Part).Closes);
    function Scope_At (U : Unit_Access; K : Integer) return Integer is
      (if K in 0 .. Size (U) - 1 then U.D.Scope_At.Data (K) else 0);
 
@@ -50,6 +37,9 @@ package body Worlds is
    function Is_In (M : Maps.Map; N : Name) return Boolean is
      (N /= Nameless and then Maps.Get (M, Maps.Key (N)) /= Maps.Absent);
 
+   function Is_Standard (N : Name) return Boolean is (Is_In (Standard_Set, N));
+   function Is_Predefined (N : Name) return Boolean is (Is_In (Predefined_Set, N));
+
    function Class_Of (N : Name) return Classes is
      (if Is_In (Type_Classes, N) then Classes'Val (Maps.Get (Type_Classes, Maps.Key (N))) else No_Class);
 
@@ -65,7 +55,11 @@ package body Worlds is
 
    function Spec (W : World; N : Name) return Unit_Access is (Unit_In (W.Specs, W.Spec_Of, N));
    function Body_Unit (W : World; N : Name) return Unit_Access is (Unit_In (W.Bodies, W.Body_Of, N));
-   function Main (U : Unit_Access) return Ref is ((U, U.D.Main));
+
+   procedure Next (R : in out Ref) is
+   begin
+      R.S := Sym (R).Next;
+   end Next;
 
    function New_World return World_Access is (new World);
 
@@ -94,8 +88,6 @@ package body Worlds is
    ----------------------------------
    --  Declarations and completions --
    ----------------------------------
-
-   function Key_Of (R : Ref) return Maps.Key is (Maps.Pair (R.U.Slot, R.S));
 
    function Canonical (W : World; R : Ref) return Ref is
       I : constant Integer := (if Is_Symbol (R) then Maps.Get (W.Declared_At, Key_Of (R)) else Maps.Absent);
@@ -167,14 +159,6 @@ package body Worlds is
         and then (for all I in 0 .. Sym (X).Parameters - 1 =>
                     Sym (Parameter_Of (X, I)).Lower = Sym (Parameter_Of (Y, I)).Lower));
 
-   function First_In (U : Unit_Access; Scope : Integer) return Integer is
-     (if Scope = None then None else U.D.Scopes.Data (Scope).First);
-   function Members_Of (R : Ref) return Integer is (if Sym (R).Has_Members then Sym (R).Inside else None);
-
-   procedure Next (R : in out Ref) is
-   begin
-      R.S := Sym (R).Next;
-   end Next;
 
    --  A private or incomplete type and its full declaration are one type; so are
    --  deferred constants. The members that both views have, which are discriminants, are linked too.

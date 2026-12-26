@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// What Ada Machine supports today, as rules the IDE can apply.
+// What Ada Machine supports today: the data. The rules about them are in Ada (ada/language/targets.ads).
 // Sources: ada-machine README §10 and TODO.md, Alire index of 2026-12-25.
+import { language } from '../ada/syntax.js'
 
 /** Runtime profiles, each a superset of the one before. */
 export const PROFILES = [
@@ -43,23 +44,6 @@ export const TARGETS = [
 ]
 export const target = id => TARGETS.find(t => t.id === id)
 
-/** Highest profile every selected target supports, and who limits it. */
-export function profileLimit(ids) {
-  let max = PROFILES.length - 1, by = null
-  for (const id of ids) { const r = rank(target(id).max); if (r < max) { max = r; by = target(id) } }
-  return { max, by }
-}
-export const clampProfile = (wanted, ids) => PROFILES[Math.min(rank(wanted), profileLimit(ids).max)].id
-/** Profile the target itself offers when the project is built for `profile`. */
-export const effective = (t, profile) => t.fixed && rank(t.fixed) > rank(profile) ? t.fixed : profile
-
-/** Crates a project gets without asking, given targets and profile. */
-export function presetCrates(ids, profile) {
-  return ['machine', 'machine_blocking', 'machine_async', 'machine_regmap',
-    ...(ids.some(id => rank(effective(target(id), profile)) >= 1) ? ['machine_tasking'] : []),
-    ...ids.map(id => target(id).hal)]
-}
-
 /** A few entries of the Alire community index that make sense on a microcontroller. */
 export const INDEX = [
   { name: 'atomic', version: '1.1.0', description: 'Standalone Ada/SPARK bindings to GCC atomic built-ins', license: 'MIT' },
@@ -71,3 +55,13 @@ export const INDEX = [
   { name: 'tiny_text', version: '1.5.1', description: 'Low resolution bitmap font with a small memory footprint', license: 'MIT' },
   { name: 'usb_embedded', version: '1.0.1', description: 'An Ada USB stack for embedded devices', license: 'BSD-3-Clause' },
 ]
+
+language.call('platform', { profiles: PROFILES.map(p => p.id), targets: TARGETS.map(({ id, name, short, hal, max, fixed }) => ({ id, name, short, hal, max, fixed })), index: INDEX.filter(c => c.only).map(({ name, only, why }) => ({ name, only, why })) })
+
+/** Highest profile every selected target supports, and who limits it. */
+export function profileLimit(ids) { const [max, by] = language.call('limit', ids); return { max, by: by && target(by) } }
+export const clampProfile = (wanted, ids) => PROFILES[Math.min(rank(wanted), profileLimit(ids).max)].id
+/** Profile the target itself offers when the project is built for `profile`. */
+export const effective = (t, profile) => language.call('effective', [t.id, profile])
+/** Crates a project gets without asking, given targets and profile. */
+export const presetCrates = (ids, profile) => language.call('preset', [ids, profile])

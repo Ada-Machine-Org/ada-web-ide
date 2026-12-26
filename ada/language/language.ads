@@ -1,11 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
 --  Parsing, layout and analysis of Ada text for the page: the main package of the module language. Its calls (package
---  Bridge) come from src/ada/syntax.js, format.js and model.js.
+--  Bridge) come from src/ada/ and src/platform/.
 --
 --  How a text is read: Tokens makes tokens and comments of it, Syntax finds declarations, statements and blocks in
 --  them. From there Layout lays the text out, and Model finds its scopes and symbols. Worlds looks names up across
---  texts. Excerpts lays out a single declaration. Output packs the results into 32-bit integers.
+--  texts. Projects finds what is wrong in all texts of a project, and Plans, Refactorings, Moves and Quick_Fixes change
+--  them. Excerpts lays out a single declaration. Output packs the results into 32-bit integers.
 --
 --  The calls below work on the one text that comes as the bytes of the call, in UTF-8. They remember nothing.
 --
@@ -31,8 +32,9 @@
 --  Bytes are 32-bit integers in the byte order of WebAssembly, low byte first; package Output has their order. All
 --  positions and lengths in answers are UTF-16 units from 0 on, as indexes into JavaScript strings are.
 --
---  The calls about texts and worlds that stay in the module (unit, world, drop, resolve, name, visible, members,
---  follow, type, lookup, withed) are described in World_Calls.
+--  The calls about texts and worlds that stay in the module (unit, text, world, pairs, drop, resolve, name, visible,
+--  members, follow, type, lookup, withed) are described in World_Calls, those about projects, targets and refactorings
+--  in Project_Calls.
 --
 --  Errors: broken Ada is no error, it leads to problems. Constraint_Error for an unknown call or symbol;
 --  JSON.Format_Error if arguments are missing or of the wrong kind (format looks at them only if the text has no syntax

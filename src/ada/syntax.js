@@ -91,10 +91,10 @@ export function lex(src) {
  * segs, in source order: { line: [a, b], ind } or { items, ind }.
  */
 export const parse = src => read('parse', src).tree
-/** The tree, all its items in the order of the text, and what else the call answers: from index p of ints on. */
-export function read(call, src) {
-  const { value, ints } = ask(call, src), r = new Reader(src, ints), { toks, tail } = r.tokens(), items = r.items(toks)
-  return { tree: { src, toks, tail, items, errors: errorsOf(value) }, all: r.all, ints, p: r.p }
+/** The tree, all its items in the order of the text, and what else the call answers: from index p of ints on, and the slot if the module keeps the text. */
+export function read(call, src, args = null) {
+  const { value, ints } = ask(call, src, args), [slot, errors] = call === 'text' ? value : [0, value], r = new Reader(src, ints), { toks, tail } = r.tokens(), items = r.items(toks)
+  return { tree: { src, toks, tail, items, errors: errorsOf(errors) }, all: r.all, ints, p: r.p, slot }
 }
 
 export const KEYWORDS = new Set(language.call('keywords'))

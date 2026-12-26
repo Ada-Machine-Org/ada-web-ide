@@ -2,6 +2,8 @@
 
 with JSON;
 
+with Worlds;
+
 --  The calls from the page about texts and worlds. src/ada/model.js makes them (slotOf and class World); Language
 --  passes them on. This package keeps the worlds, Units the texts; Worlds does the work.
 --
@@ -13,10 +15,13 @@ with JSON;
 --    Name     Arguments                       JSON value        Integers
 --    unit     is body, has origin; the        slot              -
 --             text as bytes in UTF-8
+--    text     the same                        [slot, problems]  the same as of the call "declare" of Language
 --    world    slot, ...                       number            [slot] of specs, [slot] of bodies, then up to the
 --                                                               end the Links: ref of the declaration, ref of the
 --                                                               completion, Is_Both as 1 or 0
---    drop     [slot, ...], [number, ...]      null              -
+--    pairs    world                           null              the same as of "world"
+--    drop     [slot, ...], [number, ...],     null              -
+--             [analysis, ...]
 --    resolve  world, slot, [name, ...]        [problem, ...]    [token, ref]; known tokens, then -1; for each
 --                                                               problem: owner, [ref], and with code 5 low, high
 --    name     world, slot, token, scope or    null              ref and last token of the name;
@@ -35,8 +40,9 @@ with JSON;
 --  Tokens, scopes and symbols count from 0.
 --
 --  world: the order of the slots matters where names are the same, see Worlds.Pair.
---  resolve: the names are Absent_Units, in lower case. A problem is [from, token, code, message, unit name] with the
---  position of the code in Worlds.Codes.
+--  drop: the last ones are analyses of Project_Calls. Their worlds have to be dropped as well.
+--  resolve: the names are Absent_Units, in lower case; with null they stay as they are. A problem is [from, token,
+--  code, message, unit name] with the position of the code in Worlds.Codes.
 --  name: with scope -1 the name is looked up from where it stands. is plain: see Worlds.Read_Parts.
 --  lookup: the name in lower case. withed: names in lower case.
 --
@@ -52,5 +58,8 @@ package World_Calls is
    --  Does the call. Text is the text of "unit" and unused otherwise. The integers are left in Output.Numbers, which
    --  the caller sends. A name that is no call must not be given: see Is_Call.
    function Handle (Name : String; Args : JSON.Value; Text : String) return JSON.Value;
+
+   --  Gives a world a number, under which the page can ask it and has to drop it.
+   function Keep (W : Worlds.World_Access) return Positive;
 
 end World_Calls;

@@ -44,7 +44,6 @@ export function compareWorlds(Old, New, a, b, { next, queries = 0, resolve = 0, 
       () => w.visible(x, k).map(exact ? B : s => s.lower), more)
     if (y) for (const f of ['follow', 'typeOf']) check(what + f, () => A(v[f](u.symbols[s])), () => B(w[f](y)), more)
     if (y) check(`${what}members`, () => v.membersOf(u.symbols[s]).map(A), () => w.membersOf(y).map(B), more)
-    if (u.tree.toks[k].v === '(') check(`${what}arguments`, () => v.args(u.tree.toks, k), () => New.argsAt(x.tree.toks, k))
   }
   if (exact) check('unsure', () => unsure(a, v), () => unsure(b, w))
   return { error, crashed, texts, unlike }

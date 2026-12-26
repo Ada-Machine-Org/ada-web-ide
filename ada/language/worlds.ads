@@ -8,6 +8,8 @@ use Model;
 with Names;
 use Names;
 with Numerals;
+with Syntax;
+use Syntax;
 with Units;
 use Units;
 
@@ -48,6 +50,43 @@ package Worlds is
    function Is_Opaque (R : Ref) return Boolean is (R.U = null and then R.S < Model.None) with Inline;
 
    package Ref_Lists is new Growing (Ref);
+
+   --  The functions from here to Next need a symbol, unless they say otherwise.
+   --  Sym: valid until the unit is dropped
+   type Symbol_Pointer is access all Symbol;
+   function Sym (R : Ref) return Symbol_Pointer is (R.U.D.Symbols.Data (R.S)'Unchecked_Access) with Inline;
+
+   --  A key for Maps
+   function Key_Of (R : Ref) return Maps.Key is (Maps.Pair (R.U.Slot, R.S));
+
+   --  Is_Kind and Is_Main may be asked for any Ref. Is_Main: is it the library unit of its text?
+   function Is_Kind (R : Ref; K : Symbol_Kinds) return Boolean is
+     (R.U /= null and then R.S >= 0 and then Sym (R).Kind = K)
+     with Inline;
+   function Is_Main (R : Ref) return Boolean is (R.U /= null and then R.U.D.Main = R.S);
+
+   --  Its declaration; one of kind Error if it has none
+   function Item_Of (R : Ref) return Item is
+     (if Sym (R).Item = Model.None then (others => <>) else R.U.Tree.Items.Data (Sym (R).Item));
+
+   function Is_Record (R : Ref) return Boolean is
+     (Item_Of (R).Kind = Type_Decl and then R.U.Tree.Parts.Data (Item_Of (R).Last_Part).Closes);
+
+   --  Parameter I, from 0 on, or Nothing
+   function Parameter_Of (R : Ref; I : Natural) return Ref is
+     (if I < Sym (R).Parameters then (R.U, Sym (R).First_Parameter + I) else Nothing);
+
+   --  The library unit of U; its S is None if the text has none.
+   function Main (U : Unit_Access) return Ref is ((U, U.D.Main));
+
+   --  The scope of what can be selected from R, or None
+   function Members_Of (R : Ref) return Integer is (if Sym (R).Has_Members then Sym (R).Inside else Model.None);
+
+   --  The first symbol of a scope of U, and the one behind R in the same scope; None if there is none. Scope may be
+   --  None.
+   function First_In (U : Unit_Access; Scope : Integer) return Integer is
+     (if Scope = Model.None then Model.None else U.D.Scopes.Data (Scope).First);
+   procedure Next (R : in out Ref);
 
    --  A declaration and what completes it: spec and body, or private and full view
    type Link is record
@@ -106,6 +145,10 @@ package Worlds is
 
    --  W becomes null. Does not look at the units, which may already be gone.
    procedure Free (W : in out World_Access);
+
+   --  The spec or body with this full name, or null
+   function Spec (W : World; N : Name) return Unit_Access;
+   function Body_Unit (W : World; N : Name) return Unit_Access;
 
    --  The declaration that R completes, or R itself
    function Canonical (W : World; R : Ref) return Ref;
@@ -258,5 +301,8 @@ package Worlds is
        & "wide_character wide_string wide_wide_character wide_wide_string constraint_error program_error storage_error "
        & "tasking_error universal_integer standard";
    Predefined_Names : constant String := "ada system interfaces gnat standard";
+
+   function Is_Standard (N : Name) return Boolean;
+   function Is_Predefined (N : Name) return Boolean;
 
 end Worlds;

@@ -13,7 +13,7 @@ import * as R from '../ada/refactor.js'
 import { format } from '../ada/format.js'
 import { lex } from '../ada/syntax.js'
 import { signature } from '../ada/model.js'
-import { docId, docInfo } from '../platform/project.js'
+import { docId } from '../platform/project.js'
 import { program, place, merge, misfit, doubtful, tasking } from '../platform/program.js'
 import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
@@ -64,7 +64,7 @@ function rename(sym = null) {
   const s = app.symAt()?.sym; if (!s) return toast('Put the cursor on a name first.')
   const first = R.rename(...proj(), app.doc, app.editor.pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
   ask(anchor(), { title: `Rename ${s.name}`, value: s.name, action: 'Rename', check: { label: 'Also in comments' }, run: r => app.apply(r.plan),
-    compute: same(nameHere, (v, c) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${new Set(p.occ.map(o => docInfo(o.doc).name)).size} packages`) }) })
+    compute: same(nameHere, (v, c) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${p.packages} packages`) }) })
 }
 const others = () => [...app.analysis().units.values()].filter(u => u.main?.kind === 'package' && u.part === 'spec' && !u.board).map(u => u.name)
 function move(sym = null) {
