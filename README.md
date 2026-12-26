@@ -7,6 +7,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 **Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico, Blink also on a real Uno; everything else has only been run in emulators so far.
 **Upload** goes to the Pico over WebUSB and to the Uno and the ESP32-C3 over Web Serial, and the **serial monitor** shows what they report, in Chrome and Edge. The upload to a real Uno works. Otherwise Uno, ESP32-C3 and the monitor have been tested with the real bootloaders in emulators, not with boards.
 **Storage:** folders on this computer (Chrome and Edge) and repositories on github.com and gitlab.com. Committing has only been tried against imitations of these hosts.
+**Alire:** search over the community index, a solver, and crates in pure Ada hosted on GitHub, compiled with the project.
 **Building elsewhere:** derived files that Alire builds, and CI templates for GitHub, GitLab, Forgejo and Gitea, which have not run at a hoster yet.
 **Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them.
 
@@ -16,7 +17,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, Ada modules
+npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, crates, Ada modules
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
@@ -33,7 +34,8 @@ The first Check or Upload loads the compiler, about 16 MB for one board. Drafts 
 6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes on the Pico and the Uno. The command Costs lists them all. There are no costs for the ESP32-C3 yet.
 7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
 8. Press Store and choose an empty folder, or open a public repository with Open from Git.
-9. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
+9. Press + next to Crates, search for `cobs` and add it. Its sources come from GitHub. Write `with COBS;` and press Check.
+10. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
 
 ## Upload to the ESP32-C3
 
