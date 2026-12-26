@@ -32,7 +32,7 @@ with JSON;
 --    fixes        analysis, doc, problem         [title, ...]        -
 --    plan         project, kind, doc, ...        plan                -
 --    token        position; the text as bytes    token or -1         -
---    signature    slot, symbol                   string              -
+--    signatures   slot                           [string, ...]       -
 --    comment      slot, symbol                   string              -
 --    where        slot, position                 string              -
 --    number       literal                        number or null      -
@@ -69,6 +69,7 @@ with JSON;
 --    body         -
 --    move         position, name of the package
 --    fix          analysis, its number of the document, problem, offer: numbers as in "fixes"
+--  signatures: of all symbols of a text, each on one line, see Fragments.Signature
 --  comment: the comments of a declaration, as prose. where: like Climate.Measure, or "" without a unit
 --  number: the value of an integer literal
 --

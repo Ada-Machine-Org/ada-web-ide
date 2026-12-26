@@ -177,7 +177,8 @@ export const num = s => language.call('number', [s]) ?? NaN
 
 const once = f => { const known = new WeakMap(); return s => { if (!known.has(s)) known.set(s, f(s)); return known.get(s) } }
 /** One-line declaration text, as shown in hovers, completion and the symbol list. */
-export const signature = once(s => language.call('signature', refOf(s)))
+export const signature = s => signatures(s.unit).get(s)
+const signatures = once(u => { const l = language.call('signatures', [slotOf(u)]); return new Map(u.symbols.map((s, i) => [s, l[i]])) })
 /** The comments of a declaration, joined to prose. */
 export const docOf = once(s => language.call('comment', refOf(s)))
 /** Where a position is, in symbols: "Climate.Measure". Positions in lines change with every reflow. */

@@ -37,7 +37,7 @@ package body Project_Calls is
    function Is_Call (Name : String) return Boolean is
      (Name
         in "platform" | "limit" | "effective" | "preset" | "library" | "clashes" | "main_names" | "foreign" | "analyse"
-         | "refs" | "symbols" | "occurrences" | "movable" | "fixes" | "plan" | "token" | "signature" | "comment"
+         | "refs" | "symbols" | "occurrences" | "movable" | "fixes" | "plan" | "token" | "signatures" | "comment"
          | "where" | "number");
 
    procedure Drop (Number : Positive) is
@@ -508,6 +508,16 @@ package body Project_Calls is
       end return;
    end Limit;
 
+   --  The page asks for those of a whole text at once: the package list shows them all after each letter.
+   function Signatures (U : Unit_Access) return JSON.Value is
+   begin
+      return V : constant JSON.Value := New_Array do
+         for S in 0 .. U.D.Symbols.Count - 1 loop
+            V.Append (+Fragments.Signature ((U, S)));
+         end loop;
+      end return;
+   end Signatures;
+
    function Handle (Name : String; Args : JSON.Value; Text : String) return JSON.Value is
       function Given return Ref is ((In_Slot (Args.Item (1).Int), Args.Item (2).Int));
       G : References.Group;
@@ -560,8 +570,8 @@ package body Project_Calls is
             Tokens.Free (Source);
             return +K;
          end;
-      elsif Name = "signature" then
-         return +Fragments.Signature (Given);
+      elsif Name = "signatures" then
+         return Signatures (In_Slot (Args.Item (1).Int));
       elsif Name = "comment" then
          return +Fragments.Prose_Of (Given);
       elsif Name = "where" then

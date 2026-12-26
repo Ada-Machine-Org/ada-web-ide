@@ -3,6 +3,7 @@ with Ada.Containers;
 use type Ada.Containers.Hash_Type;
 with Ada.Containers.Generic_Array_Sort;
 with Ada.Strings.Hash;
+with Ada.Unchecked_Deallocation;
 with Fragments;
 with Layout;
 with Maps;
@@ -71,31 +72,30 @@ package body Plans is
    Shape   : Syntax.Tree;  --  of the text that is laid out just now; its lists are used again
    Changes : Layout.Edits;
 
-   --  Lays Text out as it is stored; as it is if it has a syntax error. The result begins at index 1, which New_Unit
-   --  wants.
+   --  Lays Text out as it is stored; as it is if it has a syntax error. Text has to begin at index 1, as the result
+   --  does, which New_Unit wants: a copy of a long text does not fit on the stack.
    function Laid_Out (Text : String) return String is
-      Whole  : constant String (1 .. Text'Length) := Text;
       Result : Unbounded_String;
       At_It  : Natural := 0;
    begin
-      Tokens.Read (Shape.Source, Whole);
+      Tokens.Read (Shape.Source, Text);
       Syntax.Parse (Shape);
       if not Layout.Can_Format (Shape) then
-         return Whole;
+         return Text;
       end if;
       Layout.Format (Shape, Layout.Canonical_Width, -1, Changes);
       for I in 0 .. Changes.List.Count - 1 loop
          declare
             E : Layout.Edit renames Changes.List.Data (I);
          begin
-            Append (Result, Whole (At_It + 1 .. E.From));
+            Append (Result, Text (At_It + 1 .. E.From));
             for C in E.Text .. E.Text + E.Length - 1 loop
                Append (Result, Changes.Inserted.Data (C));
             end loop;
             At_It := E.To;
          end;
       end loop;
-      Append (Result, Whole (At_It + 1 .. Whole'Last));
+      Append (Result, Text (At_It + 1 .. Text'Last));
       return To_String (Result);
    end Laid_Out;
 
@@ -106,7 +106,11 @@ package body Plans is
    --  insertion goes ahead of a replacement that begins there.
    function Applied (U : Unit_Access; Edits : Edit_Lists.List; Doc : Natural) return String is
       type Numbers is array (Natural range <>) of Natural;
-      Order  : Numbers (0 .. Edits.Count - 1);
+      type Numbers_Access is access Numbers;
+      procedure Free is new Ada.Unchecked_Deallocation (Numbers, Numbers_Access);
+
+      --  Not on the stack: a name can stand in very many places.
+      Order  : Numbers_Access := new Numbers (0 .. Edits.Count - 1);
       Count  : Natural := 0;
       Result : Unbounded_String;
       At_It  : Natural := 0;
@@ -132,6 +136,7 @@ package body Plans is
          At_It := Edits.Data (I).To;
       end loop;
       Append (Result, Fragments.Text (U, At_It, U.Tree.Source.Text'Last));
+      Free (Order);
       return To_String (Result);
    end Applied;
 

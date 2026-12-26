@@ -3,6 +3,8 @@
 // Where the two may differ: `corrected` in reference/projects.mjs; each such case has a test here.
 // ROUNDS=20 makes the random part 20 times as long, SEED=7 makes it another one.
 import test from 'node:test'
+import v8 from 'node:v8'
+import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import * as OldRefactor from './reference/refactor.js'
 import * as OldProject from './reference/project.js'
@@ -154,6 +156,22 @@ test('a problem that the analysis did not find has no quick fix', () => {
   assert.ok(R.quickFixes(p, library, an, { ...x, everywhere: true }).length)
   for (const other of [{ code: 'compiler', msg: 'missing ";"' }, { doc: 'gone#spec' }, { from: 1 }]) assert.deepEqual(R.quickFixes(p, library, an, { ...x, ...other }), [])
   const own = { severity: 'error', code: 'undefined', msg: 'made up', from: 0, to: 1, doc: 'main#body', targets: ['pico'] }; an.problems.get('main#body').push(own); assert.deepEqual(R.quickFixes(p, library, an, own), [])
+})
+test('an offer can still be chosen after a new analysis has replaced its own', async () => {
+  v8.setFlagsFromString('--expose-gc'); const gc = vm.runInNewContext('gc'), rest = () => new Promise(r => setTimeout(r, 10))
+  const p = main('procedure Main is\nbegin\n   Lost;\nend Main;\n'), offers = (() => { const an = Project.analyse(p, library); return R.quickFixes(p, library, an, an.problems.get('main#body')[0]) })()
+  for (let i = 0; i < 4; i++) { Project.analyse(main(`procedure Main is\nbegin\n   Other_${i};\nend Main;\n`), library); await rest(); gc(); await rest() }
+  assert.match(text(offers[0].run()), /procedure Lost is/)
+})
+test('a text longer than the stack of the module can be changed, and in very many places', () => {
+  const rows = Array.from({ length: 40000 }, (_, i) => `   Value_Number_${i} : Integer := Start;\n`).join(''), p = main('procedure Main is begin null; end Main;', { 'long#spec': `package Long is\n   Start : constant := 1;\n${rows}end Long;\n` })
+  assert.ok(p.docs['long#spec'].length > 1.5 * 2 ** 20); const plan = R.rename(p, library, 'long#spec', at(p, 'long#spec', 'Start'), 'First'); assert.equal(plan.error, undefined); assert.equal(plan.count, 40001)
+  const q = main(`procedure Main is\n   X : Integer := 1;\nbegin\n${'   X := X + 1;\n'.repeat(140000)}end Main;\n`); assert.equal(R.rename(q, library, 'main#body', at(q, 'main#body', 'X'), 'Y').count, 280001)
+})
+test('the package list asks once for the declarations of a text, not for each', () => {
+  const p = project('climate_station'), an = Project.analyse(p, library), real = language.exchange; let calls = 0; language.exchange = function (...a) { calls++; return real.apply(this, a) }
+  try { for (const u of an.units.values()) for (const s of u.symbols) Model.signature(s) } finally { delete language.exchange }
+  assert.ok(calls <= an.units.size, `${calls} calls for ${an.units.size} texts`)
 })
 test('a renamed package says which documents have new names', () => {
   const p = project('climate_station'), { rename } = R.rename(p, library, 'climate#spec', at(p, 'climate#spec', 'package Climate', 9), 'Weather')

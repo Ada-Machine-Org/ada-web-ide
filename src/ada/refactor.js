@@ -54,6 +54,7 @@ export const moveSubprogram = (project, library, doc, pos, targetName) => plan(p
 /** Offers for one problem of an analysis: [{ title, run() -> plan }]; none for one that the compiler or somebody else found. */
 export function quickFixes(project, library, an, p) {
   const same = an.problems.get(p.doc)?.find(x => x.from === p.from && x.code === p.code && x.msg === p.msg); if (!(same?.n >= 0)) return []
-  const at = [an.kept.id, numbered(an, p.doc), same.n]
-  return language.call('fixes', at).map((title, i) => ({ title, run: () => plan(project, library, 'fix', p.doc, ...at, i) }))
+  // run refers to an, so that the module keeps the analysis for as long as an offer may still be chosen.
+  const at = () => [an.kept.id, numbered(an, p.doc), same.n]
+  return language.call('fixes', at()).map((title, i) => ({ title, run: () => plan(project, library, 'fix', p.doc, ...at(), i) }))
 }
