@@ -59,7 +59,7 @@ export function popover(anchor, label, ...kids) {
 
 /** One text field whose outcome is computed while typing. compute(value) -> { error } | { summary, changes } */
 export function ask(anchor, { title, value = '', action, hint, compute, run, options = [], check }) {
-  let timer, result = null, flag = check?.value ?? false
+  let timer, result = null, flag = check?.value ?? false, wanted = 0      // when Enter was pressed although it did not work at that moment
   const input = h('input', { id: 'ask', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'ask-out', list: options.length ? 'ask-list' : null })
   input.value = value
   const out = h('div.out', { id: 'ask-out', 'aria-live': 'polite' }), detail = h('div.changes'), ok = h('button.primary', { type: 'submit' }, action)
@@ -70,11 +70,14 @@ export function ask(anchor, { title, value = '', action, hint, compute, run, opt
     ok.disabled = !!result.error; fill(detail, (result.changes || []).slice(0, 40).map((c, i, l) => h('div.change', c.where !== l[i - 1]?.where && h('b', c.where), c.was !== undefined && h('del', c.was), c.now !== undefined && h('ins', c.now))))
     detail.hidden = !result.changes?.length
   }
-  const form = h('form.float.ask', { onsubmit: e => { e.preventDefault(); now(); if (!result.error) { const r = result; closeAll(); run(r, input.value.trim()) } } },
+  const send = () => { now(); if (result.error) { wanted = Date.now(); return } const r = result; closeAll(); run(r, input.value.trim()) }
+  const form = h('form.float.ask', { onsubmit: e => { e.preventDefault(); send() } },
     h('label', { for: 'ask' }, title), h('div.row', input, ok), options.length > 0 && h('datalist', { id: 'ask-list' }, options.map(o => h('option', { value: o }))), hint && h('p.dim', hint), tick, out, detail)
   form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeAll() } })
-  input.addEventListener('input', () => { ok.disabled = true; clearTimeout(timer); timer = setTimeout(now, 120) })
-  float(form, anchor); asking = () => form.isConnected && now(); now(); input.focus(); input.select(); return form
+  // The button may be off for a moment: right after typing, or while the text of somebody else is half written. Enter counts all the same.
+  input.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.isComposing || !ok.disabled) return; e.preventDefault(); send() })
+  input.addEventListener('input', () => { wanted = 0; ok.disabled = true; clearTimeout(timer); timer = setTimeout(now, 120) })
+  float(form, anchor); asking = () => { if (!form.isConnected) return; now(); if (!result.error && Date.now() - wanted < 3000) send() }; now(); input.focus(); input.select(); return form
 }
 
 // ---- palette ---------------------------------------------------------------

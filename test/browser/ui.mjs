@@ -638,10 +638,13 @@ const scenes = [
   ['session: a rename while somebody types', {}, async (t, p) => {
     await share(t, p); const g = await connect(t, p, 'Grace', { width: 700 }); await admit(p, g); await agree(p, g)
     await put(g, 'main#body', 'Board.Setup;', 12); await g.keyboard.press('Enter'); const typing = g.keyboard.type('Signals.Blink (4); Signals.Blink (5); Signals.Blink (6); null; null; null;', { delay: 45 })
-    await t.cursor('climate#spec', 'package Climate', 8); await t.key('F2'); await p.locator('#ask').fill('Weather'); await p.waitForTimeout(500); await t.key('Enter'); await typing; const docs = await agree(p, g)
+    await t.cursor('climate#spec', 'package Climate', 8); await t.key('F2'); await p.locator('#ask').fill('Weather'); await p.waitForTimeout(500); await t.key('Enter'); await typing; await p.locator('.ask').waitFor({ state: 'detached' }); const docs = await agree(p, g)
     assert.ok(docs['weather#body'] && !docs['climate#body']); assert.match(docs['main#body'], /Weather\.Measure/); assert.ok(words(docs['main#body']).includes('Signals . Blink ( 4 ) ; Signals . Blink ( 5 ) ; Signals . Blink ( 6 ) ; null ; null ; null ;')); assert.match(await g.locator('#tree').textContent(), /Weather/)
     // Undo of the host takes the rename back everywhere, and leaves what the guest typed.
     await t.key('Control+z'); const back = await agree(p, g); assert.ok(back['climate#body'] && !back['weather#body']); assert.match(back['main#body'], /Climate\.Measure/); assert.match(back['main#body'], /Signals\.Blink \(6\)/)
+    // Enter while the guest is in the middle of a statement: the box waits for the rest.
+    await t.cursor('climate#spec', 'package Climate', 8); await t.key('F2'); await p.locator('#ask').fill('Weather'); await t.wait(300); await put(g, 'main#body', 'Climate.Start', -1); await g.keyboard.type('Signals.'); await p.locator('.ask button.primary:disabled').waitFor(); await t.key('Enter'); assert.ok(await p.locator('.ask').count()); await g.keyboard.type('Blink (9);'); await p.locator('.ask').waitFor({ state: 'detached' }); const mid = await agree(p, g)
+    assert.ok(mid['weather#body']); assert.match(words(mid['main#body']), /Signals \. Blink \( 9 \) ; Weather \. Start/); await t.key('Control+z'); assert.ok((await agree(p, g))['climate#body'])
     // A guest's refactoring, in a package that the host is looking at
     await put(g, 'signals#spec', 'procedure Blink', 10); await t.cursor('signals#body', 'Blink'); await g.keyboard.press('F2'); await g.locator('#ask').fill('Flash'); await g.waitForTimeout(500); await g.keyboard.press('Enter'); const f = await agree(p, g); assert.match(f['signals#body'], /procedure Flash/); assert.match(await t.text(), /procedure Flash/); await t.clean()
     await g.keyboard.press('Control+z'); assert.match((await agree(p, g))['signals#body'], /procedure Blink/); await g.done(); await p.waitForFunction(() => adaIde.app.session.s.people.length === 1, null, { timeout: 40000 }); assert.match(await p.locator('#session').innerText(), /nobody/)
@@ -660,6 +663,8 @@ const scenes = [
     // Rename: the place moves along, and the preview is that of the new text.
     await t.cursor('main#body', 'Signals.Blink', 9); await t.key('F2'); await p.locator('#ask').fill('Flash'); await out.locator('text=5 places').waitFor(); await above('Signals.Blink (Times => 7);'); await out.locator('text=6 places').waitFor(); await go(); let docs = await agree(p, g)
     assert.match(docs['signals#spec'], /procedure Flash/); assert.doesNotMatch(docs['main#body'], /Blink/); assert.match(docs['climate#spec'], /Temperature/); assert.match(await t.toast(), /^Rename Blink to Flash/)
+    // Enter right after typing
+    await t.cursor('main#body', 'Signals.Flash', 9); await t.key('F2'); await p.locator('#ask').fill('Blip'); await t.key('Enter'); await ask.waitFor({ state: 'detached' }); await t.key('Control+z'); docs = await agree(p, g); assert.match(docs['signals#spec'], /procedure Flash/)
     // What the box was opened for is gone.
     await t.cursor('main#body', 'Signals.Flash', 9); await t.key('F2'); await p.locator('#ask').fill('Glow'); await t.wait(300); await put(g, 'signals#spec', 'procedure Flash', 11); await g.keyboard.press('F2'); await g.locator('#ask').fill('Shine'); await g.waitForTimeout(400); await g.keyboard.press('Enter'); await out.locator('text=Somebody changed this place').waitFor(); await t.key('Enter'); await t.wait(150); assert.ok(await ask.count()); await t.shot('share-changed'); await t.key('Escape'); docs = await agree(p, g); assert.match(docs['signals#spec'], /procedure Shine/)
     // Move and extract
