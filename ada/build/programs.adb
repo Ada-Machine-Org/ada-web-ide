@@ -1,5 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with JSON.Files;
 with Kits;
 with Texts;                 use Texts;
 with Tokens;                use Tokens;
@@ -216,7 +217,7 @@ package body Programs is
             if not Is_Error then
                return Null_Value;
             end if;
-            P.Set ("msg", File & ":" & Image (M.Get ("line")) & ": " & Msg);
+            P.Set ("msg", File & ":" & JSON.Files.Image (M.Get ("line")) & ": " & Msg);
             P.Set ("file", Main);
             P.Set ("tok", 0);
          else
@@ -269,30 +270,34 @@ package body Programs is
       All_Of_Them : constant JSON.Value := New_Array;
       More        : constant JSON.Value := Args.Get ("more");
 
-      function Is_Same (A, B : JSON.Value) return Boolean is
-        (A.Get ("tok").Num = B.Get ("tok").Num
-         and then A.Str ("doc") = B.Str ("doc")
-         and then A.Str ("msg") = B.Str ("msg")
-         and then A.Str ("severity") = B.Str ("severity"));
+      Index       : Index_Maps.Map;  --  the first of each finding in All_Of_Them
+
+      --  The same for the same finding. No document has an end of line in its name.
+      function Key (P : JSON.Value) return String is
+        (P.Str ("doc") & LF & JSON.Files.Image (P.Get ("tok")) & LF & P.Str ("severity") & LF & P.Str ("msg"));
+
+      procedure Add (P : JSON.Value) is
+      begin
+         All_Of_Them.Append (P);
+         if not Index.Contains (Key (P)) then
+            Index.Insert (Key (P), All_Of_Them.Length);
+         end if;
+      end Add;
 
    begin
-      Kits.Append_All (All_Of_Them, Args.Get ("list"));
+      for I in 1 .. Args.Get ("list").Length loop
+         Add (Args.Get ("list").Item (I));
+      end loop;
       return List : constant JSON.Value := New_Array do
          for I in 1 .. More.Length loop
             declare
                P     : constant JSON.Value := More.Item (I);
-               Place : Natural := 0;
+               Place : constant Natural := (if Index.Contains (Key (P)) then Index (Key (P)) else 0);
                New_T : constant JSON.Value := New_Array;
                One   : constant JSON.Value := New_Array;
             begin
-               for K in 1 .. All_Of_Them.Length loop
-                  if Is_Same (All_Of_Them.Item (K), P) then
-                     Place := K;
-                     exit;
-                  end if;
-               end loop;
                if Place = 0 then
-                  All_Of_Them.Append (P);
+                  Add (P);
                else
                   for T in 1 .. P.Get ("targets").Length loop
                      if not Holds (All_Of_Them.Item (Place).Get ("targets"), P.Get ("targets").Item (T).Str) then

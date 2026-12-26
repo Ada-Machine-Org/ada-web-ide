@@ -174,6 +174,12 @@ package body Subprogram_Keys is
          return 0;
       end File_Of;
 
+      --  As the result of a function the copy does not lie on the stack, which has 1 MB.
+      function Part (From : Positive; Size : Natural) return String is
+      begin
+         return P : constant String (1 .. Size) := Texts (From .. From + Size - 1);
+      end Part;
+
       procedure Read_Files is
          Source : Tokens.Source;
          From   : Positive := Texts'First;
@@ -182,7 +188,7 @@ package body Subprogram_Keys is
          for I in First_Line'Range loop
             declare
                Size : constant Natural := Files.Item (I).Item (3).Int;
-               Text : constant String (1 .. Size) := Texts (From .. From + Size - 1);
+               Text : constant String := Part (From, Size);
                Line : Positive := 1;
                Next : Positive := 1;
             begin

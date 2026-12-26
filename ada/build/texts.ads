@@ -13,6 +13,9 @@ package Texts is
    --  Texts of files by the names of the files
    package Text_Maps is new Ada.Containers.Indefinite_Hashed_Maps (String, String, Ada.Strings.Hash, "=");
 
+   --  Places in a list by the names of what stands there
+   package Index_Maps is new Ada.Containers.Indefinite_Hashed_Maps (String, Positive, Ada.Strings.Hash, "=");
+
    --  The texts of a call: List has [name, bytes] of each, Data holds one behind the other.
    --  Constraint_Error if Data is too short.
    function To_Map (List : JSON.Value; Data : Bridge.Bytes) return Text_Maps.Map;

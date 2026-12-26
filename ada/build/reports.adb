@@ -83,9 +83,12 @@ package body Reports is
 
    --  See "rule" in the specification; "" if there is none
    function Rule (Text : String) return String is
-      Msg  : constant String (1 .. Text'Length) := Text;
-      Low  : constant String (1 .. Text'Length) := To_Lower (Text);
+      Msg  : String renames Text;
+      Low  : constant String := To_Lower (Text);
       I, K : Integer;
+
+      --  Low begins at 1, Msg where the message begins in its line.
+      Ahead : constant Integer := Msg'First - 1;
 
       function After_Word (From : Integer) return Integer is
          N : Integer := From;
@@ -108,6 +111,7 @@ package body Reports is
             if Is_At (Low, """", K) then
                K := K + 1;
             end if;
+            K := K + Ahead;
             if After_Word (K) > K then
                return Msg (K .. After_Word (K) - 1);
             end if;

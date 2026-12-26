@@ -9,6 +9,7 @@ with Ada.Strings.Hash;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
 with Images;
+with JSON.Files;
 with Kits;                  use Kits;
 with Reports;
 with Texts;                 use Texts;
@@ -23,7 +24,6 @@ package body Plans is
    package Unit_Maps is new
      Ada.Containers.Indefinite_Hashed_Maps
        (String, String_Vectors.Vector, Ada.Strings.Hash, "=", String_Vectors."=");
-   package Crate_Maps is new Ada.Containers.Indefinite_Hashed_Maps (String, Positive, Ada.Strings.Hash, "=");
 
    type Tasks_Of_Job is (Compile, Bind, Bind_Again, Compile_Binder_File, Link);
 
@@ -40,7 +40,7 @@ package body Plans is
       App        : Text_Maps.Map;           --  the files of the project
       Library    : String_Sets.Set;         --  the files in /lib
       Crates     : JSON.Value;
-      Crate_Of   : Crate_Maps.Map;          --  file to the index of its crate
+      Crate_Of   : Index_Maps.Map;          --  file to the index of its crate
       Crates_Key : Unbounded_String;        --  stands for all crates and their versions
       Keep       : Boolean;                 --  results of libraries and crates hold for other projects too
       Jobs       : Job_Vectors.Vector;
@@ -48,6 +48,7 @@ package body Plans is
       Seen       : String_Sets.Set;         --  files that are or were being compiled
       Compiled   : Unit_Maps.Map;           --  by file name without ending: the files each needs
       Problems   : JSON.Value;
+      Noted      : String_Sets.Set;         --  the key of each problem
       Failed     : Natural := 0;            --  the first job that failed for another reason than the program's
       Has_Kernel : Boolean := False;        --  the program starts the kernel for tasks
    end record;
@@ -145,8 +146,8 @@ package body Plans is
    --  is the same without.
    procedure Compile (P : in out Plan; Step : JSON.Value; File : String) is
       Is_Own : constant Boolean := P.App.Contains (File);
-      Crate  : constant Crate_Maps.Cursor := P.Crate_Of.Find (File);
-      Is_Of_Crate : constant Boolean := not Is_Own and then Crate_Maps.Has_Element (Crate);
+      Crate  : constant Index_Maps.Cursor := P.Crate_Of.Find (File);
+      Is_Of_Crate : constant Boolean := not Is_Own and then Index_Maps.Has_Element (Crate);
       Flags  : constant JSON.Value := New_Array;
    begin
       Append_All (Flags, Description (P.K).Get ("flags"));
@@ -154,7 +155,7 @@ package body Plans is
          Append_All (Flags, List ("-g -gnatwI -gnatW8 -gnat2022"));
       else
          if Is_Of_Crate then
-            Append_All (Flags, P.Crates.Item (Crate_Maps.Element (Crate)).Get ("switches"));
+            Append_All (Flags, P.Crates.Item (Index_Maps.Element (Crate)).Get ("switches"));
          end if;
          Append_All (Flags, List ("-gnatws"));
       end if;
@@ -212,13 +213,11 @@ package body Plans is
    end Needs;
 
    --  Adds messages to the problems, each once. Those that crates are to blame for get the name of the crate.
-   procedure Note (P : Plan; Messages : JSON.Value) is
+   procedure Note (P : in out Plan; Messages : JSON.Value) is
 
-      function Is_Same (A, B : JSON.Value) return Boolean is
-        (A.Get ("line").Num = B.Get ("line").Num
-         and then A.Get ("col").Num = B.Get ("col").Num
-         and then A.Str ("file") = B.Str ("file")
-         and then A.Str ("msg") = B.Str ("msg"));
+      --  The same for the same message at the same place. No file has an end of line in its name.
+      function Key (M : JSON.Value) return String is
+        (M.Str ("file") & LF & JSON.Files.Image (M.Get ("line")) & LF & JSON.Files.Image (M.Get ("col")) & LF & M.Str ("msg"));
 
    begin
       for I in 1 .. Messages.Length loop
@@ -229,7 +228,8 @@ package body Plans is
             if P.Crate_Of.Contains (File) and then not P.App.Contains (File) then
                M.Set ("crate", P.Crates.Item (P.Crate_Of (File)).Str ("name"));
             end if;
-            if not (for some K in 1 .. P.Problems.Length => Is_Same (P.Problems.Item (K), M)) then
+            if not P.Noted.Contains (Key (M)) then
+               P.Noted.Insert (Key (M));
                P.Problems.Append (M);
             end if;
          end;
@@ -443,7 +443,7 @@ package body Plans is
    end Linked;
 
    --  The binder or the linker has failed: is it the program's fault?
-   procedure Blame (P : Plan; Step : JSON.Value; Number : Positive; Output : String) is
+   procedure Blame (P : in out Plan; Step : JSON.Value; Number : Positive; Output : String) is
       Because : constant JSON.Value := Reports.Explanation (Output, P.App);
       Misfit  : constant JSON.Value := Reports.Misfit (Output);
    begin
@@ -502,7 +502,7 @@ package body Plans is
       P.Keep :=
         not (for some C in P.App.Iterate =>
                Replaces (Text_Maps.Key (C)) or else P.Crate_Of.Contains (Text_Maps.Key (C)))
-        and then not (for some C in P.Crate_Of.Iterate => Replaces (Crate_Maps.Key (C)));
+        and then not (for some C in P.Crate_Of.Iterate => Replaces (Index_Maps.Key (C)));
 
       Visit (P, Step, To_String (P.Main) & ".adb");
       for I in 1 .. Files.Length loop

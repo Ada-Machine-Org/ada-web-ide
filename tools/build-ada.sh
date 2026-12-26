@@ -13,7 +13,7 @@ export PATH=$TC/bin:$PATH GNAT_LLVM_PREFIX=$TC
 one() {
   local m=$1 o=$OBJ/$1; mkdir -p "$o" "$ROOT/wasm"; cd "$o"; rm -f ./*.ali ./*.o b__*
   gcc() { llvm-gcc --target=wasm32-wasip1 "--RTS=$RTS" -c "$@"; }
-  local more=() shared="" units u; for u in $(cat "$ROOT/ada/$m/uses" 2>/dev/null); do shared+=" $(cd "$ROOT"; ls "ada/$u".ad[bs])"; more=("-aI$ROOT/ada/${u%/*}"); done
+  local more=() shared="" units u; for u in $(cat "$ROOT/ada/$m/uses" 2>/dev/null); do shared+=" $(cd "$ROOT"; ls "ada/$u".ad[bs])"; more+=("-aI$ROOT/ada/${u%/*}"); done
   # shellcheck disable=SC2086
   units=$(cd "$ROOT"; ls ada/common/*.ad[bs] "ada/$m"/*.ad[bs] $shared | awk '{ b = $0; sub(/\.ad[bs]$/, "", b); if (!(b in s) || /b$/) s[b] = $0 } END { for (b in s) print s[b] }' | sort)
   # A spec without a body is compiled itself. The folder's path must not get into the object files.

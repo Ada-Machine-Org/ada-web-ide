@@ -140,7 +140,7 @@ Step (1) is the units above. The next steps, in this order: (2) parser and forma
 - **Refused with an error:** everything else, above all lengths left open, tags, byte strings, longer forms than needed, NaN and infinity, invalid UTF-8, a name that comes twice, and data that is cut off or goes on after the value. Finding such a name takes 0.1 s among 40,000 names; with JSON it took 19 s, in which a guest of a shared session could have blocked the host's page.
 - **What the page sends:** as with JSON, NaN and infinity become null and half a surrogate pair becomes U+FFFD. A function or BigInt is an error.
 - **Not proved:** `JSON.Wire`, which makes values of the items. The values count their references, which SPARK does not allow, so it keeps its run-time checks.
-- **JSON text** is read and written by `JSON.Files`, for locks, manifests and settings. `delivery` and `storage` contain all of it, `alire` only the writer, and the other modules nothing.
+- **JSON text** is read and written by `JSON.Files`, for locks, manifests and settings. `delivery` and `storage` contain all of it; `alire`, `build` and `language` only the writer, for numbers in texts; the other modules nothing.
 - **Compared:** in the tests that use the modules, each of 361,537 calls went to the old and the new modules. All answers and errors were the same, except for the line numbers in 11 messages about failed range checks.
 
 | Measured in Node, best of five runs | JSON | CBOR |
@@ -191,7 +191,7 @@ Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of
 - **Steps:** `start` gets the project's texts and the names of the library's files, and answers with jobs. JavaScript runs them side by side in its workers and passes each result to `next`, which names further jobs, until the answer is an image, a list of errors or a sentence why the program does not fit. The Ada module never waits and holds no files of the library.
 - **Still JavaScript:** workers, the files kept in memory (WASI), loading, the times, and results of library units kept for the next build. The image for the ESP32-C3 comes from `ada/esp/`.
 - **Compared** with the former JavaScript, kept in `test/reference/`, by `test/build.test.mjs`: the same calls of the tools with the same files, and byte for byte the same images, for the samples with each of the four runtimes; the same messages and places for broken programs, for crates with errors and for thousands of changed or random outputs. One difference: if library units are kept from an earlier build, the progress names units in another order.
-- **Time:** the plan takes 2 to 13 ms of a build of 0.5 to 1 s, measured in Node; before it was 0.3 to 1.6 ms. Loading the module (243 KB compressed) takes 8 ms there.
+- **Time:** the plan takes 2 to 13 ms of a build of 0.5 to 1 s, measured in Node; before it was 0.3 to 1.6 ms. Loading the module (245 KB compressed) takes 8 ms there.
 
 ## Alire and several targets
 

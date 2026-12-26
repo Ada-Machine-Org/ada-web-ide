@@ -33,8 +33,8 @@
 --  positions and lengths in answers are UTF-16 units from 0 on, as indexes into JavaScript strings are.
 --
 --  The calls about texts and worlds that stay in the module (unit, text, world, pairs, drop, resolve, name, visible,
---  members, follow, type, lookup, withed, keys, declared) are described in World_Calls, those about projects, targets and refactorings
---  in Project_Calls.
+--  members, follow, type, lookup, withed, keys, declared) are described in World_Calls, those about projects, targets
+--  and refactorings in Project_Calls.
 --
 --  Errors: broken Ada is no error, it leads to problems. Constraint_Error for an unknown call or symbol;
 --  JSON.Format_Error if arguments are missing or of the wrong kind (format looks at them only if the text has no syntax

@@ -178,7 +178,8 @@ test('what does not fit is said in the same words', () => {
 test('stack frames, also of damaged files', async () => {
   const k = await kit('pico'), { r } = await outcome(now.build, k, 'pico', P.program(project('blink', ['pico']), 'pico'), new Map()), elf = bytes(r.elf); assert.deepEqual(plain(image.stackFrames(r.elf)), plain(oldImage.stackFrames(r.elf)))
   let good = 0; const attempt = f => { try { return plain(f()) } catch { return 'error' } }
-  for (let i = 0; i < 1500; i++) { const e = Uint8Array.from(elf); for (let n = 0; n < 3; n++) e[random(i % 2 ? 52 : e.length)] = random(256); const a = attempt(() => oldImage.stackFrames(e)), b = attempt(() => image.stackFrames(e)); if (b === 'error') { assert.ok(a === 'error' || !a.length); continue } if (a !== 'error') { assert.deepEqual(b, a); good++ } }      // with a damaged header: an error instead of no frames assert.ok(good > 50)
+  for (let i = 0; i < 1500; i++) { const e = Uint8Array.from(elf); for (let n = 0; n < 3; n++) e[random(i % 2 ? 52 : e.length)] = random(256); const a = attempt(() => oldImage.stackFrames(e)), b = attempt(() => image.stackFrames(e)); if (b === 'error') { assert.ok(a === 'error' || !a.length); continue } if (a !== 'error') { assert.deepEqual(b, a); good++ } }      // with a damaged header: an error instead of no frames
+  assert.ok(good > 50, `${good} read`)
 })
 test('a Pico image whose first block is damaged is refused', async () => {
   const k = await kit('pico'), prog = P.program(project('blink', ['pico']), 'pico'), real = recorder(k)
@@ -244,4 +245,16 @@ test('calls that make no sense are errors, and the module goes on', async () => 
   bad('nothing', null); bad('next', { plan: 999999, job: 1, code: 0, out: '', trapped: false }); bad('files', { name: 'x', target: 'uno', docs: ['odd'], wanted: [], here: [], known: [] })
   const args = { kit: 'uno', main: 'main', lib: [], rts: [], crates: [], texts: [['main.adb', 0]] }, a = m.call('start', args), b = m.call('start', args); assert.ok(b.plan > a.plan); assert.equal(a.run.length, 1); bad('next', { plan: a.plan, job: 7, code: 0, out: '', trapped: false })
   m.call('forget', a.plan); m.call('forget', a.plan); bad('next', { plan: a.plan, job: 1, code: 0, out: '', trapped: false }); assert.equal(m.call('next', { plan: b.plan, job: 1, code: 3, out: '', trapped: false }).end.failed, 1); m.call('forget', b.plan)
+})
+test('very large files and long lines do not end a module', () => {
+  // The stack of a module has 1 MB. One that overflows stays broken, so later calls are tried too.
+  const p = blink({ 'main#body': procedure('procedure Low is null;', '   null;  --  0123456789\n'.repeat(60000) + '   Low;'), 'extra#spec': 'package Extra is\n   procedure Run;\nend Extra;\n' }), w = analyse(p, data).worlds.get('uno'), prog = P.program(p, 'uno')
+  assert.ok(prog.app['main.adb'].length > 1.3e6); assert.deepEqual(C.declarations(w, prog), oldC.declarations(w, prog)); assert.equal(C.keys(analyse(project('blink'), data).worlds.get('uno')).size > 0, true)
+  const long = `main.adb:1:2: error: violation of restriction No_Io ${'x'.repeat(8e5)}\n`; assert.deepEqual(plain(now.messages(long)), plain(old.messages(long))); assert.equal(now.messages('main.adb:1:2: odd').length, 1)
+  const at = { file: 'main.adb', line: 60000, col: 5, severity: 'error', msg: 'odd' }; assert.deepEqual(plain(P.place(prog, at, 'uno')), plain(oldP.place(prog, at, 'uno'))); assert.equal(P.tasking(prog), false)
+})
+test('the same findings many times and from several targets: each once, in the order of before', async () => {
+  const l = Array.from({ length: 3000 }, (_, i) => ({ file: 'main.adb', line: 1 + random(40), col: 1 + random(9), msg: `odd ${random(5)}` })), out = l.map(m => `main.adb:${m.line}:${m.col}: warning: ${m.msg}\n`).join('') + 'main.adb:1:1: error: end\n'
+  const run = async build => { try { await build({ kit: 'uno', app: { 'main.adb': '', 'p.adb': '' }, library: { get: () => null, list: () => [] }, exec: async () => ({ code: 1, out, files: {}, memory: 0 }) }) } catch (e) { return e.problems } }, a = await run(now.build); assert.deepEqual(plain(a), plain(await run(old.build)))
+  const x = [], y = []; for (const t of ['uno', 'pico']) { const more = a.map(m => ({ doc: pick(['main#body', 'main#spec']), tok: m.line, msg: m.msg, severity: m.severity, targets: [t] })); P.merge(x, ...structuredClone(more)); for (const m of structuredClone(more)) oldP.merge(y, m) } assert.deepEqual(x, y); assert.ok(x.length < a.length)
 })
