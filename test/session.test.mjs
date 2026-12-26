@@ -74,6 +74,31 @@ test('two people change one token, and it stays one token', () => {
   // Undo gives the token back only while it is one's own.
   assert.equal(call(a, 'undo'), null); assert.equal(said(a, doc), 'a Heat z'); call(b, 'undo'); assert.equal(said(b, doc), 'a Hea z'); close([a, b])
 })
+test('undo twice leaves what somebody else wrote in between, and redo brings both of one’s own back', () => {
+  for (const kind of ['token', 'name']) {
+    const { all: [a, b], doc } = people(2, 'a Setup z'), send = (to, c) => call(to, 'receive', { change: c, from: 0 }), now = c => kind === 'token' ? said(c, doc).split(' ')[1] : call(c, 'docs')[0].name.replace('#body', '')
+    const write = (x, y, v) => send(y, call(x, 'edit', { docs: [{ doc, atoms: plain(kind === 'token' ? `a ${v} z` : 'a Setup z'), ...(kind === 'name' && { name: v + '#body' }) }] })), back = (x, y, redo = false) => { const u = call(x, 'undo', { redo }); if (u) send(y, u.change); assert.equal(content(a), content(b)); return !!u }
+    write(a, b, 'host1'); write(b, a, 'guest1'); write(a, b, 'host2'); write(a, b, 'host3')
+    back(a, b); assert.equal(now(a), 'host2'); back(a, b); assert.equal(now(a), 'guest1'); assert.equal(back(a, b), false); assert.equal(now(b), 'guest1')
+    back(a, b, true); back(a, b, true); assert.equal(now(b), 'host3'); back(a, b); back(a, b); assert.equal(back(a, b), false); assert.equal(now(a), 'guest1'); close([a, b])
+  }
+})
+test('undo of the settings takes back the crates of that step only', () => {
+  const { all: [a], doc } = people(1), set = (s, undo) => call(a, 'edit', { docs: [], settings: { ...SETTINGS, ...s }, undo }), rel = (name, version) => ({ name, version }), one = { crates: ['one'], lock: [rel('one', '1')], ci: {} }
+  set(one, false); set({ crates: [], lock: [], ci: {} }, true); const later = { targets: ['pico', 'uno'], profile: 'zfp', ci: { '.gitlab-ci.yml': 'x' } }; set({ crates: ['two'], lock: [rel('two', '2')], ...later }, false)
+  assert.ok(call(a, 'undo')); assert.deepEqual(call(a, 'settings'), { ...SETTINGS, ...later, crates: ['one', 'two'], lock: [rel('two', '2'), rel('one', '1')] }); call(a, 'undo', { redo: true }); assert.deepEqual(call(a, 'settings').crates, ['two']); assert.deepEqual(call(a, 'settings').targets, ['pico', 'uno'])
+  for (const ci of [{ '../x': 'y' }, { '.gitlab-ci.yml': 5 }, [], { '.gitlab-ci.yml': 'x'.repeat(300000) }]) assert.throws(() => set({ ...one, ci }, false)); assert.ok(doc); close([a])
+})
+test('one change cannot keep the host busy, and changes of honest people stay below that', () => {
+  const N = 20000, { all: [h, g], doc } = people(2); call(h, 'allow', { who: 2, edit: true }); const c = call(h, 'state').clock + 1, id = k => (c + k) * 64 + 2, was = content(h), quick = f => { const t = performance.now(), r = f(); assert.ok(performance.now() - t < 3000, `${Math.round(performance.now() - t)} ms`); return r }
+  const first = ['i', doc, 0, Array.from({ length: N }, () => ['t', 'x', 0, 0]), 0], rest = Array.from({ length: N }, (_, k) => ['i', doc, id(k), [['t', 'y', 0, 0]], 1]), send = (q, c, o) => call(h, 'receive', { change: { r: 2, q, c, v: [], o }, from: 2 })
+  quick(() => assert.throws(() => send(1, c, [first, ...rest]), /too much work/)); assert.equal(content(h), was); assert.equal(send(1, c, [first]).applied, 1); quick(() => assert.throws(() => send(2, c + N, rest), /too much work/)); assert.ok(send(2, c + N, rest.slice(0, 100)).work > 100 * N)
+  // Thousands of packages of one name
+  quick(() => { send(3, c + N + 100, Array.from({ length: 1900 }, () => ['D', 'a#spec'])); assert.equal(call(h, 'docs').at(-1).name, 'a_1900#spec') }); close([h, g])
+  // Every third word of a long text is replaced, and more are put in: too many places, so it goes as one.
+  const w = Array.from({ length: 12000 }, (_, i) => 'w' + i), M = people(2, w.join(' ')), [a, b] = M.all, now = w.flatMap((x, i) => i % 9 ? [x] : [x, 'n' + i]).join(' '); call(a, 'allow', { who: 2, edit: true })
+  const e = call(b, 'edit', { docs: [{ doc: M.doc, atoms: plain(now) }] }); assert.equal(quick(() => call(a, 'receive', { change: e, from: 2 })).applied, 1); assert.equal(said(a, M.doc), now); assert.equal(content(a), content(b)); close([a, b])
+})
 test('undo takes back one’s own changes only, and one step across all packages', () => {
   const { all: [a, b], doc } = people(2, 'a b c')
   const send = (from, to, c) => { if (c) call(to, 'receive', { change: c.change || c, from: 0 }) }
@@ -146,7 +171,7 @@ test('a session: everybody has the same project at his own width, also while the
   const N = +process.env.RUNS || 60
   for (let seed = 1; seed <= N; seed++) {
     const r = random(seed), M = await meeting([79, 40, 120, 60].slice(0, 3 + seed % 2)), { all, desks, lines } = M; M.same(); if (seed % 2) for (const d of desks) d.guess = r
-    const bits = ['X := 1;\n', 'if A then\n', 'end if;\n', ' Foo', '\n\n', '--  a note\n', '--  ', '"', '(', ');', '\n', "'", ' $ ', 'begin', '**2 ', '_y', '--  - one\n--  - two\n']
+    const bits = ['X := 1;\n', 'if A then\n', 'end if;\n', ' Foo', '\n\n', '--  a note\n', '--  ', '"', '(', ');', '\n', "'", ' $ ', 'begin', '**2 ', '_y', '--  - one\n--  - two\n'], long = 'x'.repeat(8100); if (seed % 3 === 0) bits.push(`${long}\n`, `--  ${long}\n`)      // what cannot be shared
     for (let s = 0; s < 40; s++) {
       const i = r(all.length), d = desks[i], names = Object.keys(d.d), n = names[r(names.length)], what = r(20); if (!n) continue
       if (what < 11) { let t = d.d[n]; const at = r(t.length + 1), cut = r(3) ? 0 : r(20); t = t.slice(0, at) + bits[r(bits.length)] + t.slice(at + cut); d.d[n] = r(3) ? t : format(t, d.width); all[i].touched(n); if (r(2)) all[i].flush() }
@@ -156,6 +181,8 @@ test('a session: everybody has the same project at his own width, also while the
       else if (what < 16) all[i].undo(what === 15)
       else for (let k = r(6); k--;) lines[r(lines.length)].step()
     }
+    // What was held back is shared once the long lines are gone.
+    M.sync(); for (const [i, d] of desks.entries()) { for (const n of Object.keys(d.d)) if (/x{99}/.test(d.d[n])) { d.d[n] = d.d[n].replace(/x{99,}/g, ' '); all[i].touched(n) } all[i].flush(); assert.equal(all[i].held.size, 0, `seed ${seed}`) }
     M.sync(); const C = all.map(s => content(s.copy)); assert.equal(new Set(C).size, 1, `seed ${seed}`)
     // Broken text keeps everybody's own line breaks, and a comment may be read as commented-out code by one only. What counts is what it says.
     const [say, ...others] = desks.map(d => Object.entries(d.d).map(([n, t]) => `${n}: ${atomize(t).map(a => a.s).join(' ').split(' ').filter(s => s && s !== '--').join(' ')}`)); for (const o of others) assert.deepEqual(o, say, `seed ${seed}`)
@@ -178,7 +205,45 @@ test('a session: several refactorings, a new package, cursors', async () => {
 })
 test('a session: what arrives while a character is being composed waits', async () => {
   const M = await meeting([79, 60]), { all, desks } = M; desks[1].composing = true; type(M, 0, 'main#body', t => t.replace('Board.Setup;', 'null; Board.Setup;')); M.sync(); assert.doesNotMatch(desks[1].d['main#body'], /null;/)
-  desks[1].composing = false; all[1].drain(); M.same(); M.end()
+  desks[1].composing = false; await new Promise(r => setTimeout(r, 300)); M.same('nobody has to send something else first')
+  // Something goes wrong with one message: those behind it still arrive.
+  const { pull } = Session.prototype, err = console.error; let n = 0; console.error = () => {}; all[1].pull = function (...a) { if (!n++) throw new Error('trouble'); return pull.apply(this, a) }
+  type(M, 0, 'main#body', t => t.replace('null;', 'null; null;')); all[0].flush(); type(M, 0, 'climate#body', t => t.replace(/\bbegin\b/, 'begin\nnull;')); M.sync(); console.error = err; assert.ok(n > 1); M.same(); M.end()
+})
+test('a session: a line that is too long is held back, and nobody’s work is lost by it', async () => {
+  const long = `Put ("${'x'.repeat(8100)}");`, add = s => t => t.replace('Board.Setup;', `Board.Setup; ${s}`), has = (M, ...l) => M.desks.map(d => l.map(x => d.d['main#body'].includes(x)))
+  for (const who of [0, 1]) {
+    const M = await meeting([79, 40, 120]), { all, desks, told } = M, other = 1 - who, me = all[who], saw = w => told[who].filter(x => x[0] === w).length
+    type(M, who, 'main#body', add(long)); type(M, who, 'climate#body', t => t.replace(/\bbegin\b/, 'begin\nWith_It;')); M.sync(); assert.equal(saw('held'), 1); assert.ok(me.holds('main#body')); assert.match(desks[2].d['climate#body'], /With_It/, 'the rest goes through')
+    type(M, other, 'main#body', add('Other_Work;')); M.sync(); type(M, who, 'main#body', add('My_Work;')); M.sync(); assert.equal(saw('held'), 1, 'said once'); assert.ok(!desks[who].d['main#body'].includes('Other_Work')); assert.ok(desks[2].d['main#body'].includes('Other_Work'), 'the others go on')
+    // Alone for a moment, and somebody deletes what stood there: the comparison still has its atoms.
+    type(M, other, 'main#body', t => t.replace('Signals.Blink', 'Signals.Flash')); M.sync(); if (!who) { all[0].remove(2); all[0].remove(3); type(M, 0, 'climate#body', t => t.replace('With_It;', '')) }
+    type(M, who, 'main#body', t => t.replace(/Put\s+\("x+"\);/, '')); M.sync(); assert.equal(saw('freed'), 1); assert.ok(!me.holds('main#body')); assert.deepEqual(has(M, 'Other_Work', 'My_Work', 'Signals.Flash')[who], [true, true, true])
+    assert.equal(me.call('patch', { doc: me.stamps().get('main#body'), atoms: wire(atomize(desks[who].d['main#body'])) }).length, 0); if (who) M.same(); M.end()
+  }
+  // A new package that cannot be shared yet, a rename of a held one by somebody else, and rights taken away
+  const M = await meeting([79, 60]), { all, desks, told } = M; desks[1].d = { ...desks[1].d, 'fresh#spec': `package Fresh is\n   A : constant String := "${'x'.repeat(8100)}";\nend Fresh;\n` }; all[1].project(); M.sync(); assert.ok(all[1].holds('fresh#spec')); assert.equal(desks[0].d['fresh#spec'], undefined)
+  type(M, 1, 'climate#body', t => t.replace(/\bbegin\b/, `begin\n${long}`)); M.sync(); desks[0].d = Object.fromEntries(Object.entries(desks[0].d).map(([n, t]) => [n.replace('climate', 'weather'), format(t.replace(/\bClimate\b/g, 'Weather'))])); all[0].project({ renamed: new Map([['climate#spec', 'weather#spec'], ['climate#body', 'weather#body']]) }); M.sync()
+  assert.ok(all[1].holds('weather#body') && desks[1].d['weather#body'].includes('xxxx')); type(M, 1, 'fresh#spec', t => t.replace(/x{99,}/, 'x')); M.sync(); assert.match(desks[0].d['fresh#spec'], /"x"/)
+  // Deleting a held package oneself is nobody else's doing.
+  type(M, 1, 'fresh#spec', t => t.replace('"x"', `"${'x'.repeat(8100)}"`)); all[1].flush(); assert.ok(all[1].holds('fresh#spec')); { const { 'fresh#spec': gone, ...rest } = desks[1].d; desks[1].d = rest } all[1].project(); M.sync(); assert.equal(desks[0].d['fresh#spec'], undefined); assert.ok(told[1].every(([w]) => w !== 'dropped'))
+  all[0].allow(2, false); M.sync(); assert.equal(all[1].held.size, 0); assert.ok(told[1].some(([w, d]) => w === 'problem' && /not shared yet is gone/.test(d))); const plainText = d => Object.entries(d.d).map(([n, t]) => [n, format(t)]).sort(); assert.deepEqual(plainText(desks[1]), plainText(desks[0])); M.end()
+})
+test('a session: what the copy refuses is said, and others’ work still arrives elsewhere', async () => {
+  const M = await meeting([79, 60]), { all, desks, told } = M, call = all[1].call; let full = true; all[1].call = function (n, a) { if (n === 'edit' && full) throw new Error('the session is full'); return call.call(this, n, a) }
+  type(M, 1, 'main#body', t => t.replace('Board.Setup;', 'Board.Setup; Mine;')); M.sync(); assert.deepEqual(told[1].filter(([w]) => w === 'held').map(x => x[1]), [{ name: 'main#body', why: 'the session is full' }])
+  type(M, 0, 'main#body', t => t.replace('Board.Setup;', 'Board.Setup; Theirs;')); type(M, 0, 'climate#body', t => t.replace(/\bbegin\b/, 'begin\nnull;')); M.sync(); assert.match(desks[1].d['climate#body'], /begin\s+null;/); assert.doesNotMatch(desks[1].d['main#body'], /Theirs/)
+  const { 'climate#body': gone, ...rest } = desks[1].d; desks[1].d = rest; all[1].project(); assert.equal(format(desks[1].d['climate#body']), format(gone), 'a package that could not be deleted is there again')
+  full = false; type(M, 1, 'main#body', t => t + '\n'); M.sync(); assert.match(desks[0].d['main#body'], /Mine;/); assert.match(desks[1].d['main#body'], /Theirs;/); assert.deepEqual(desks.map(d => format(d.d['main#body'])).filter((x, i, l) => x !== l[0]), []); M.end()
+})
+test('a session: a guest who floods the host is removed', async () => {
+  const M = await meeting([79, 60]), { all, told } = M; for (let i = 0; i < 1200 && all[0].guests.size; i++) { const c = all[1].call('undo', { redo: false })?.change || all[1].call('edit', { docs: [{ doc: all[1].stamps().get('climate#spec'), atoms: plain('a b c') }] }); all[1].send({ t: 'change', epoch: 0, change: c }); M.lines.forEach(l => l.step()) }
+  assert.equal(all[0].guests.size, 0); assert.ok(told[0].some(([w, d]) => w === 'problem' && /Guest 1.*removed/.test(d))); M.end()
+})
+test('a message is not cut inside a character', async () => {
+  const { Line } = await import('../src/session/link.js'), got = [], pc = { addEventListener() {}, close() {} }, b = new Line(pc, 1e6), a = new Line(pc, 1e6); b.onmessage = v => got.push(v)
+  a.channel = { readyState: 'open', bufferedAmount: 0, send: s => b.take(new TextDecoder().decode(new TextEncoder().encode(s))) }      // what the browser does with it
+  for (let i = 0; i < 4; i++) { const v = { x: 'x'.repeat(i) + '😀'.repeat(60000) }; a.send(v); assert.deepEqual(got.pop(), v, `shifted by ${i}`) }
 })
 test('a session: reading only, removal, a full house, settings of the host', async () => {
   const M = await meeting([79, 60, 60], { edit: false }), { all, desks, told } = M, [host, a, b] = all, text = desks[0].d['main#body']

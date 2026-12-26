@@ -18,6 +18,7 @@
 --    ["d", doc, [atom...]]   ["u", doc, [atom...]]           delete, take one's own deletion back
 --    ["D", name]   ["X", doc]   ["Y", doc]   ["N", doc, name]   new, deleted, restored, renamed document
 --    ["P", settings]                                          from the host only
+--  Settings are { name, targets, profile, crates, lock, ci }; the last two may be missing. ci is { path: text }.
 
 with Ada.Containers.Hashed_Maps;
 with Ada.Containers.Vectors;
@@ -41,6 +42,12 @@ package Merging is
    Max_Docs     : constant := 2_000;
    Max_Waiting  : constant := 1_000;            --  changes whose predecessors have not arrived
    Max_Steps    : constant := 500;              --  that can be undone
+   Max_File     : constant := 200_000;          --  bytes of a CI file
+
+   --  Steps to apply one change. A guest could otherwise keep the page of the host busy for minutes. This page's own
+   --  changes need less, whatever a person does.
+   Max_Work     : constant := 4_000_000;
+   Max_Own_Work : constant := 2_000_000;
 
    type Replica is limited private;
    type Replica_Access is access Replica;
@@ -49,18 +56,23 @@ package Merging is
    procedure Open (R : in out Replica; State : JSON.Value; Me : Person);
    function State (R : Replica) return JSON.Value;
 
-   --  Make the copy hold these documents. Args: { docs: [{ doc: 0 for a new one, name, atoms, near }], gone: [doc...],
-   --  settings, undo, join }. near: [from, to]; only atoms in this range, counted from 0, were edited. This tells equal
+   --  Null, or why this cannot be shared. Args: any of { atoms, name, settings }.
+   function Fits (Args : JSON.Value) return JSON.Value;
+
+   --  Make the copy hold these documents. Args: { docs: [{ doc: 0 for a new one, name, atoms, near, held }],
+   --  gone: [doc...], settings, undo, join }. If this raises Refused, nothing has changed. Without atoms a document only
+   --  gets another name. held: the text could not be shared for a while, so it lacks what others have done since. What
+   --  counts is how it differs from what Patch or Edit had last; Patch then brings what is missing. near: [from, to]; only atoms in this range, counted from 0, were edited. This tells equal
    --  atoms side by side apart. join: undone together with the change before. Returns the change for the others, or
    --  null.
    function Edit (R : in out Replica; Args : JSON.Value) return JSON.Value;
 
-   --  Returns { applied, waiting, docs: [doc...] with other atoms, structure, settings }.
+   --  Returns { applied, waiting, docs: [doc...] with other atoms, structure, settings, work: steps it took at most }.
    --  From is the person at the other end of a connection to the host, or 0: then the change came through the host.
    --  A change from a person has to be that person's, allowed, and the next one.
    function Receive (R : in out Replica; Change : JSON.Value; From : Natural) return JSON.Value;
 
-   --  Take back the last step of this person, or redo it. Returns { change, docs, at: [doc, atom] }, or null.
+   --  Take back the last step of this person, or redo it. Of the settings only the crates are taken back. Returns { change, docs, at: [doc, atom] }, or null.
    function Undo (R : in out Replica; Redo : Boolean) return JSON.Value;
 
    procedure Allow (R : in out Replica; Who : Person; Edit : Boolean);
@@ -83,6 +95,7 @@ package Merging is
 private
 
    subtype Stamp is Natural;                    --  clock * 64 + person, so that stamps are ordered by age; 0 is none
+   type Work_Count is range 0 .. 2 ** 62;
    Max_Clock : constant := Stamp'Last / 64 - 1;
 
    type Atom is record
@@ -97,6 +110,7 @@ private
       Id      : Stamp := 0;
       Value   : Atom;
       Written : Stamp := 0;                     --  when its value was written
+      Origin  : Stamp := 0;                     --  when first; differs once an undo here has brought it back
       Marks   : Interfaces.Unsigned_64 := 0;    --  who deleted it
       Behind  : Stamp := 0;                     --  the atom it was inserted behind
       Yields  : Boolean := False;               --  to atoms inserted there that do not
@@ -116,6 +130,7 @@ private
       Id       : Stamp := 0;
       Name     : Unbounded_String;
       Named    : Stamp := 0;
+      Name_Origin : Stamp := 0;                 --  see Origin
       Marks    : Interfaces.Unsigned_64 := 0;
       Elements : Element_Vectors.Vector;
       First    : Natural := 0;
@@ -133,7 +148,10 @@ private
       Doc  : Stamp := 0;
       Ids  : Stamp_Vectors.Vector;
       Was  : Atom;                              --  Doc_Named: Text is the old name
-      Old  : JSON.Value;                        --  Set
+      From : Stamp := 0;                        --  Written, Doc_Named: the origin of the old value and of the new one
+      To   : Stamp := 0;
+      Old  : JSON.Value;                        --  Set: before and after
+      Now  : JSON.Value;
    end record;
    package Effect_Vectors is new Ada.Containers.Vectors (Positive, Effect);
    package Step_Vectors is new Ada.Containers.Vectors (Positive, Effect_Vectors.Vector, Effect_Vectors."=");

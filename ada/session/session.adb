@@ -3,6 +3,7 @@
 --  drops it.
 --    edit, receive { change, from }, undo { redo }, allow { who, edit }, state, docs, settings, patch { doc, atoms },
 --    stamps { doc, at: [index...] }, places { doc, at: [stamp...] }, compact, size: see Merging.
+--    fits { atoms, name, settings } -> null, or why this cannot be shared: see Merging; takes no copy.
 --    essence { description }, description { essence, offer }, shown { name }: see Connections.
 with Ada.Unchecked_Deallocation;
 with Bridge; use Bridge;
@@ -46,6 +47,8 @@ package body Session is
          return JSON."+" (Connections.Description (Args.Get ("essence"), Args.Bool ("offer")));
       elsif Name = "shown" then
          return JSON."+" (Connections.Shown_Name (Args.Str ("name")));
+      elsif Name = "fits" then
+         return Merging.Fits (Args);
       elsif Name = "new" then
          I := New_Copy;
          Merging.Start (Copies (I).all, Args.Int ("me"));

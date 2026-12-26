@@ -64,7 +64,11 @@ export class Line {
     channel.onopen = () => { this.open = true; this.isOpen(this) }; if (channel.readyState === 'open') channel.onopen()
     channel.onbufferedamountlow = () => this.pump(); channel.onclose = () => this.close(); channel.onmessage = e => this.take(e.data)
   }
-  send(value) { const s = JSON.stringify(value); for (let i = 0; i < s.length; i += PIECE) this.out.push((i + PIECE < s.length ? '+' : '.') + s.slice(i, i + PIECE)); this.pump() }
+  send(value) {
+    const s = JSON.stringify(value)
+    for (let i = 0, e; i < s.length; i = e) { e = Math.min(i + PIECE, s.length); if (e < s.length && (s.charCodeAt(e - 1) & 0xfc00) === 0xd800) e--; this.out.push((e < s.length ? '+' : '.') + s.slice(i, e)) }      // half a character would be lost on the way
+    this.pump()
+  }
   pump() { try { while (this.out.length && this.channel?.readyState === 'open' && this.channel.bufferedAmount < FULL) this.channel.send(this.out.shift()) } catch { this.close() } }
   take(data) {
     if (this.closed) return

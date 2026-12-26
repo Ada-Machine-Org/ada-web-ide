@@ -1,5 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Containers.Indefinite_Hashed_Maps;
+with Ada.Exceptions;
 with Ada.Strings.Hash;
 with Ada.Unchecked_Deallocation;
 with Differences;
@@ -14,7 +15,6 @@ package body Merging is
    procedure Free is new Ada.Unchecked_Deallocation (Document, Document_Access);
 
    function Bit (P : Person) return Interfaces.Unsigned_64 is (Interfaces.Shift_Left (1, P));
-   function Author (S : Stamp) return Natural is (S mod 64);
    function Clock_Of (S : Stamp) return Natural is (S / 64);
    function To_Stamp (Clock : Positive; Who : Person) return Stamp is (Clock * 64 + Who);
 
@@ -103,7 +103,20 @@ package body Merging is
          end loop;
       end Check_List;
    begin
-      Need (S.Kind = JSON.Object_Kind and then S.Length = (if S.Has ("lock") then 5 else 4), "impossible settings");
+      Need (S.Kind = JSON.Object_Kind
+            and then S.Length = 4 + Boolean'Pos (S.Has ("lock")) + Boolean'Pos (S.Has ("ci")), "impossible settings");
+      if S.Has ("ci") then                                  --  see Scripts in ada/delivery: nothing else may get in
+         declare
+            Files : constant JSON.Value := S.Get ("ci");
+         begin
+            Need (Files.Kind = JSON.Object_Kind, "impossible settings");
+            for I in 1 .. Files.Length loop
+               Need (Files.Name (I) in ".github/workflows/ada-machine.yml" | ".gitlab-ci.yml"
+                     | ".forgejo/workflows/ada-machine.yml" | ".gitea/workflows/ada-machine.yml", "not a CI file");
+               Need (Files.Item (I).Str'Length <= Max_File, "a CI file is too long to be shared");
+            end loop;
+         end;
+      end if;
       if S.Has ("lock") then                                --  releases of crates; the page looks at them before it uses one
          Need (S.Get ("lock").Kind = JSON.Array_Kind and then S.Get ("lock").Length <= 200
                and then JSON.Image (S.Get ("lock"))'Length <= 400_000, "impossible settings");
@@ -152,6 +165,29 @@ package body Merging is
          end loop;
       end return;
    end Marks_List;
+
+   function Fits (Args : JSON.Value) return JSON.Value is
+   begin
+      if Args.Has ("name") then
+         Check_Name (Args.Str ("name"));
+      end if;
+      if Args.Has ("settings") then
+         Check_Settings (Args.Get ("settings"));
+      end if;
+      if Args.Has ("atoms") then
+         for I in 1 .. Args.Get ("atoms").Length loop
+            declare
+               Ignored : constant Atom := To_Atom (Args.Get ("atoms").Item (I));
+            begin
+               null;
+            end;
+         end loop;
+      end if;
+      return JSON.Null_Value;
+   exception
+      when E : Refused =>
+         return JSON."+" (Ada.Exceptions.Exception_Message (E));
+   end Fits;
 
    ---------------
    -- Documents --
@@ -358,6 +394,7 @@ package body Merging is
             Check_Name (V.Item (2).Str);
             D.Name := To_Unbounded_String (V.Item (2).Str);
             D.Named := Checked_Stamp (V.Item (3));
+            D.Name_Origin := D.Named;
             Need (Clock_Of (D.Named) <= R.Clock, "impossible state");
             D.Marks := Marks_Of (V.Item (4));
             R.Atoms := R.Atoms + List.Length;
@@ -371,6 +408,7 @@ package body Merging is
                   Take (E.Id);
                   E.Value := To_Atom (L.Item (2).Str, L.Item (3).Str, L.Item (4).Int, L.Item (5).Int);
                   E.Written := Checked_Stamp (L.Item (6));
+                  E.Origin := E.Written;
                   Need (Clock_Of (E.Written) <= R.Clock, "impossible state");
                   if L.Item (7).Int /= 0 then
                      E.Behind := Checked_Stamp (L.Item (7));
@@ -414,13 +452,20 @@ package body Merging is
    end record;
    package Operation_Vectors is new Ada.Containers.Vectors (Positive, Operation);
 
+   --  An insertion passes at most all elements of its document.
+   function Insertion_Work (D : Document_Access; New_Atoms : Natural) return Work_Count is
+     ((if D = null then 0 else Work_Count (D.Elements.Length)) + Work_Count (New_Atoms));
+
    --  A change whose predecessors are here, taken apart and checked against the documents. Nothing is changed yet.
-   function Checked (R : Replica; Change : JSON.Value) return Operation_Vectors.Vector is
+   --  Work is an upper bound for the steps that Apply will take, above all for finding the places of insertions (Link).
+   function Checked (R : Replica; Change : JSON.Value; Work : out Work_Count; Max_Work : Work_Count := Work_Count'Last)
+     return Operation_Vectors.Vector is
       Who   : constant Person := Change.Int ("r");
       Clock : Natural := Change.Int ("c");
       Ops   : constant JSON.Value := Change.Get ("o");
       Made  : Stamp_Maps.Map;                   --  atoms this change inserts, each with its document
       New_Docs : Stamp_Maps.Map;
+      Added : Stamp_Maps.Map;                   --  how many atoms it inserts, for each document
       Sum   : Counts;
       Result : Operation_Vectors.Vector;
 
@@ -446,10 +491,12 @@ package body Merging is
          end return;
       end Next_Stamp;
    begin
+      Need (Ops.Kind = JSON.Array_Kind and then Ops.Length > 0, "an empty change");
+      Work := Work_Count (Ops.Length) * (1 + Work_Count (R.Docs.Length) / 16);         --  Find walks through all
       --  Stamps have to grow, or copies would disagree about the order. They grow by one, or somebody could use them
       --  up.
       Need (Clock in R.Last_Clock (Who) + 1 .. R.Clock + 1, "impossible stamp");
-      Need (Ops.Kind = JSON.Array_Kind and then Ops.Length > 0, "an empty change");
+      Need (Work <= Max_Work, "too much work in one change");
       for I in 1 .. Ops.Length loop
          declare
             V : constant JSON.Value := Ops.Item (I);
@@ -470,6 +517,14 @@ package body Merging is
                   O.Yields := Checked_Flag (V.Item (5));
                   Sum.Atoms := Sum.Atoms + V.Item (4).Length;
                   Need (R.Atoms + Sum.Atoms <= Max_Atoms, "the session is full");
+                  declare
+                     So_Far : constant Natural := (if Added.Contains (O.Doc) then Added.Element (O.Doc) else 0);
+                     Now    : constant Positive := So_Far + V.Item (4).Length;
+                  begin
+                     Added.Include (O.Doc, Now);
+                     Work := Work + Insertion_Work (Find (R, O.Doc), Now);
+                  end;
+                  Need (Work <= Max_Work, "too much work in one change");
                   for J in 1 .. V.Item (4).Length loop
                      O.Atoms.Append (To_Atom (V.Item (4).Item (J)));
                      Sum.Bytes := Sum.Bytes + Length (O.Atoms.Last_Element.Text);
@@ -556,7 +611,8 @@ package body Merging is
                begin
                   for A of O.Atoms loop
                      Last := (if Eff.Ids.Is_Empty then O.Id else Last + 64);
-                     Link (D.all, (Id => Last, Value => A, Written => Last, Behind => Behind,
+                     Link (D.all, (Id => Last, Value => A, Written => Last, Origin => Last,
+                                   Behind => Behind,
                                    Yields => (if Eff.Ids.Is_Empty then O.Yields else Starts_Line (A)), others => <>));
                      Behind := Last;
                      Eff.Ids.Append (Last);
@@ -574,11 +630,13 @@ package body Merging is
                begin
                   if E.Written < O.Id then
                      Ids.Append (O.Place);
-                     Note ((Kind => Written, Doc => O.Doc, Ids => Ids, Was => E.Value, others => <>));
+                     Note ((Kind => Written, Doc => O.Doc, Ids => Ids, Was => E.Value, From => E.Origin, To => O.Id,
+                            others => <>));
                      R.Bytes := R.Bytes - Length (E.Value.Text) + Length (O.Atoms.First_Element.Text);
                      E.Value.Kind := O.Atoms.First_Element.Kind;
                      E.Value.Text := O.Atoms.First_Element.Text;
                      E.Written := O.Id;
+                     E.Origin := O.Id;
                      D.Elements.Replace_Element (I, E);
                   end if;
                end;
@@ -597,7 +655,7 @@ package body Merging is
                end;
             when 'D' =>
                R.Docs.Append (new Document'(Id => O.Id, Name => O.Atoms.First_Element.Text, Named => O.Id,
-                                            others => <>));
+                                            Name_Origin => O.Id, others => <>));
                Result.Structure := True;
                Result.Docs.Append (O.Id);
                Note ((Kind => Doc_Made, Doc => O.Id, others => <>));
@@ -612,14 +670,16 @@ package body Merging is
                   D : constant Document_Access := Find (R, O.Doc);
                begin
                   if D.Named < O.Id then
-                     Note ((Kind => Doc_Named, Doc => O.Doc, Was => (Text => D.Name, others => <>), others => <>));
+                     Note ((Kind => Doc_Named, Doc => O.Doc, Was => (Text => D.Name, others => <>),
+                            From => D.Name_Origin, To => O.Id, others => <>));
                      D.Name := O.Atoms.First_Element.Text;
                      D.Named := O.Id;
+                     D.Name_Origin := O.Id;
                      Result.Structure := True;
                   end if;
                end;
             when others =>                      --  P
-               Note ((Kind => Set, Old => R.Settings, others => <>));
+               Note ((Kind => Set, Old => R.Settings, Now => O.Value, others => <>));
                R.Settings := O.Value;
                R.Set_At := O.Id;
                Result.Settings := True;
@@ -659,6 +719,15 @@ package body Merging is
    function Receive (R : in out Replica; Change : JSON.Value; From : Natural) return JSON.Value is
       Result : Outcome;
       Answer : constant JSON.Value := JSON.New_Object;
+      Work   : Work_Count := 0;
+
+      procedure Take (Change : JSON.Value; Limit : Work_Count) is
+         More : Work_Count;
+         Ops  : constant Operation_Vectors.Vector := Checked (R, Change, More, Limit);
+      begin
+         Apply (R, Change, Ops, Result);
+         Work := Work_Count'Min (Work + More, Work_Count (Integer'Last));
+      end Take;
    begin
       Need (Change.Kind = JSON.Object_Kind and then Change.Int ("r") in Person and then Change.Int ("q") > 0,
             "this is no change");
@@ -670,7 +739,8 @@ package body Merging is
       end if;
       if Change.Int ("q") > R.Seen (Change.Int ("r")) then          --  else it is here already
          if Ready (R, Change) then
-            Apply (R, Change, Checked (R, Change), Result);
+            --  What the host has let through is never refused, or copies would differ.
+            Take (Change, (if From = 0 then Work_Count'Last else Max_Work));
          else
             Need (Natural (R.Waiting.Length) < Max_Waiting, "too many changes without their predecessors");
             R.Waiting.Append (Change);
@@ -688,7 +758,7 @@ package body Merging is
                   R.Waiting.Delete (I);
                elsif Ready (R, W) then
                   R.Waiting.Delete (I);
-                  Apply (R, W, Checked (R, W), Result);
+                  Take (W, Work_Count'Last);
                   I := 1;
                else
                   I := I + 1;
@@ -701,6 +771,7 @@ package body Merging is
       Answer.Set ("docs", List (Result.Docs));
       Answer.Set ("structure", Result.Structure);
       Answer.Set ("settings", Result.Settings);
+      Answer.Set ("work", Integer (Work));
       return Answer;
    end Receive;
 
@@ -708,6 +779,7 @@ package body Merging is
    function Commit (R : in out Replica; Ops : JSON.Value; Result : in out Outcome) return JSON.Value is
       Change : constant JSON.Value := JSON.New_Object;
       Before : constant JSON.Value := JSON.New_Array;
+      Work   : Work_Count;
    begin
       for P in Person loop
          if R.Seen (P) > 0 and then P /= R.Me then
@@ -725,7 +797,7 @@ package body Merging is
       Change.Set ("c", R.Clock + 1);
       Change.Set ("v", Before);
       Change.Set ("o", Ops);
-      Apply (R, Change, Checked (R, Change), Result);
+      Apply (R, Change, Checked (R, Change, Work), Result);
       return Change;
    end Commit;
 
@@ -790,6 +862,16 @@ package body Merging is
       end return;
    end Op;
 
+   function Shown (D : Document; Numbers : in out Number_Maps.Map) return Sequence is
+   begin
+      return Result : Sequence do
+         for A of D.Shown loop
+            Result.Ids.Append (A.Id);
+            Take (Result, Numbers, A.Value);
+         end loop;
+      end return;
+   end Shown;
+
    procedure Set_Shown (D : in out Document; S : Sequence) is
    begin
       D.Shown.Clear;
@@ -831,10 +913,35 @@ package body Merging is
    --  with two.
    Max_Rewritten : constant := 3;
 
-   procedure Compare (Ops : JSON.Value; Doc : Stamp; D : Document; Was, Now : Sequence; New_From : Natural := 0;
-                      New_To : Natural := Natural'Last) is
+   procedure Compare (Ops : JSON.Value; Doc : Stamp; D : Document; Was, Now : Sequence; Work : in out Work_Count;
+                      New_From : Natural := 0; New_To : Natural := Natural'Last) is
+
+      --  Very many places would be too much work for the others: then all from the first to the last one is replaced.
+      function Places return Differences.Hunk_Vectors.Vector is
+         More : Work_Count := 0;
+      begin
+         return Result : Differences.Hunk_Vectors.Vector := Between (Was.Numbers, Now.Numbers, New_From, New_To) do
+            for H of Result loop
+               if H.New_Count > 0 then
+                  More := More + Work_Count (D.Elements.Length) + Work_Count (Now.Atoms.Length);
+               end if;
+            end loop;
+            if Natural (Result.Length) > 1 and then Work + More > Max_Own_Work then
+               declare
+                  A : constant Differences.Hunk := Result.First_Element;
+                  B : constant Differences.Hunk := Result.Last_Element;
+               begin
+                  Result.Clear;
+                  Result.Append (Differences.Hunk'(A.Old_First, B.Old_First + B.Old_Count - A.Old_First,
+                                                   A.New_First, B.New_First + B.New_Count - A.New_First));
+               end;
+            else
+               Work := Work + More;
+            end if;
+         end return;
+      end Places;
    begin
-      for H of Between (Was.Numbers, Now.Numbers, New_From, New_To) loop
+      for H of Places loop
          if H.Old_Count = H.New_Count and then H.Old_Count <= Max_Rewritten
            and then (for all I in 0 .. H.Old_Count - 1 =>
                      Was.Atoms (H.Old_First + I).Kind = Now.Atoms (H.New_First + I).Kind)
@@ -890,6 +997,8 @@ package body Merging is
       Docs   : constant JSON.Value := Args.Get ("docs");
       Gone   : constant JSON.Value := Args.Get ("gone");
       Result : Outcome;
+      Work   : Work_Count := 0;
+      Edited, Held : Stamp_Vectors.Vector;
 
       --  The stamp the next operation of this change will get: a new document is referred to before it exists.
       function Coming return Stamp is
@@ -901,17 +1010,19 @@ package body Merging is
          return To_Stamp (Clock, R.Me);
       end Coming;
 
-      --  The person sees what the copy holds now.
+      --  The person sees what the copy holds now, except where something was held back: Patch brings that.
       procedure Note_Shown is
       begin
-         for D of R.Docs loop
-            if D.Shown.Is_Empty then
-               declare
-                  Numbers : Number_Maps.Map;
-               begin
-                  Set_Shown (D.all, Visible (D.all, Numbers));
-               end;
-            end if;
+         for Id of Edited loop
+            declare
+               D : constant Document_Access := Find (R, Id);
+               Numbers : Number_Maps.Map;
+            begin
+               Set_Shown (D.all, Visible (D.all, Numbers));
+            end;
+         end loop;
+         for Id of Held loop
+            Find (R, Id).Shown.Clear;
          end loop;
       end Note_Shown;
    begin
@@ -931,7 +1042,8 @@ package body Merging is
                   O.Append (JSON."+" (V.Str ("name")));
                   Ops.Append (O);
                end;
-               Compare (Ops, Id, (others => <>), (others => <>), Now);
+               Compare (Ops, Id, (others => <>), (others => <>), Now, Work);
+               Edited.Append (Id);
             else
                if V.Has ("name") then           --  given only if it is to be renamed
                   declare
@@ -941,13 +1053,21 @@ package body Merging is
                      Ops.Append (O);
                   end;
                end if;
-               if V.Has ("near") then
-                  Compare (Ops, Id, Known (R, Id).all, Visible (Known (R, Id).all, Numbers), Now,
-                           Integer'Max (0, V.Get ("near").Item (1).Int), Integer'Max (0, V.Get ("near").Item (2).Int));
+               if not V.Has ("atoms") then
+                  null;
+               elsif V.Bool ("held") then
+                  Compare (Ops, Id, Known (R, Id).all, Shown (Known (R, Id).all, Numbers), Now, Work);
+                  Held.Append (Id);
                else
-                  Compare (Ops, Id, Known (R, Id).all, Visible (Known (R, Id).all, Numbers), Now);
+                  if V.Has ("near") then
+                     Compare (Ops, Id, Known (R, Id).all, Visible (Known (R, Id).all, Numbers), Now, Work,
+                              Integer'Max (0, V.Get ("near").Item (1).Int),
+                              Integer'Max (0, V.Get ("near").Item (2).Int));
+                  else
+                     Compare (Ops, Id, Known (R, Id).all, Visible (Known (R, Id).all, Numbers), Now, Work);
+                  end if;
+                  Edited.Append (Id);
                end if;
-               Known (R, Id).Shown.Clear;       --  noted anew below
             end if;
          end;
       end loop;
@@ -989,6 +1109,56 @@ package body Merging is
    -- Undo --
    ----------
 
+   type Lists is array (Positive range <>) of JSON.Value;
+
+   --  The settings, but without the crates that a step added, and with those that it removed. Targets, runtime, CI files
+   --  and what was added since stay as they are. The plan keeps what it has and gets back what the old one had: the page
+   --  only uses the releases that the crates need.
+   function Other_Crates (Current, Old, Now : JSON.Value) return JSON.Value is
+
+      function Has (List : JSON.Value; Name : String) return Boolean is
+        (for some I in 1 .. List.Length => List.Item (I).Str = Name);
+
+      function Has_Release (List : JSON.Value; Name : String) return Boolean is
+        (for some I in 1 .. List.Length => List.Item (I).Str ("name") = Name);
+
+      Was    : constant JSON.Value := Old.Get ("crates");
+      Made   : constant JSON.Value := Now.Get ("crates");
+      Here   : constant JSON.Value := Current.Get ("crates");
+      Crates : constant JSON.Value := JSON.New_Array;
+      Lock   : constant JSON.Value := JSON.New_Array;
+   begin
+      for I in 1 .. Was.Length loop
+         if Has (Here, Was.Item (I).Str) or else not Has (Made, Was.Item (I).Str) then
+            Crates.Append (Was.Item (I));
+         end if;
+      end loop;
+      for I in 1 .. Here.Length loop
+         if not Has (Was, Here.Item (I).Str) and then not Has (Made, Here.Item (I).Str) then
+            Crates.Append (Here.Item (I));
+         end if;
+      end loop;
+      for From of Lists'(Current.Get ("lock"), Old.Get ("lock")) loop
+         if not From.Is_Null then
+            for I in 1 .. From.Length loop
+               if not Has_Release (Lock, From.Item (I).Str ("name")) then
+                  Lock.Append (From.Item (I));
+               end if;
+            end loop;
+         end if;
+      end loop;
+      return S : constant JSON.Value := JSON.New_Object do
+         for I in 1 .. Current.Length loop
+            S.Set (Current.Name (I),
+                   (if Current.Name (I) = "crates" then Crates elsif Current.Name (I) = "lock" then Lock
+                    else Current.Item (I)));
+         end loop;
+         if Old.Has ("lock") and then not S.Has ("lock") then
+            S.Set ("lock", Lock);
+         end if;
+      end return;
+   end Other_Crates;
+
    function Undo (R : in out Replica; Redo : Boolean) return JSON.Value is
 
       Mine : constant Interfaces.Unsigned_64 := Bit (R.Me);
@@ -1017,9 +1187,9 @@ package body Merging is
             when Inserted | Restored => Reverse_Atoms (Ops, E, 'd');
             when Deleted             => Reverse_Atoms (Ops, E, 'u');
             when Written =>
-               --  Whatever somebody else has written since stays.
+               --  Whatever somebody else has written since stays, also if an undo of one's own has brought it back.
                if D /= null and then D.Index.Contains (E.Ids.First_Element)
-                 and then Author (D.Elements (D.Index (E.Ids.First_Element)).Written) = R.Me then
+                 and then D.Elements (D.Index (E.Ids.First_Element)).Origin = E.To then
                   declare
                      O : constant JSON.Value := Op ('s', E.Doc);
                   begin
@@ -1032,7 +1202,7 @@ package body Merging is
             when Doc_Made | Doc_Restored => Ops.Append (Op ('X', E.Doc));
             when Doc_Dropped             => Ops.Append (Op ('Y', E.Doc));
             when Doc_Named =>
-               if D /= null and then Author (D.Named) = R.Me then
+               if D /= null and then D.Name_Origin = E.To then
                   declare
                      O : constant JSON.Value := Op ('N', E.Doc);
                   begin
@@ -1044,10 +1214,13 @@ package body Merging is
                if not E.Old.Is_Null then
                   declare
                      O : constant JSON.Value := JSON.New_Array;
+                     S : constant JSON.Value := Other_Crates (R.Settings, E.Old, E.Now);
                   begin
-                     O.Append (JSON."+" ("P"));
-                     O.Append (E.Old);
-                     Ops.Append (O);
+                     if JSON.Image (S) /= JSON.Image (R.Settings) then
+                        O.Append (JSON."+" ("P"));
+                        O.Append (S);
+                        Ops.Append (O);
+                     end if;
                   end;
                end if;
          end case;
@@ -1089,6 +1262,18 @@ package body Merging is
                         end if;
                      end;
                      for X of Result.Effects loop
+                        --  A value that was brought back is again that of whoever wrote it.
+                        if X.Kind = Written and then E.Kind = Written then
+                           declare
+                              D : constant Document_Access := Find (R, X.Doc);
+                           begin
+                              D.Elements (D.Index (X.Ids.First_Element)).Origin := E.From;
+                              X.To := E.From;
+                           end;
+                        elsif X.Kind = Doc_Named and then E.Kind = Doc_Named then
+                           Find (R, X.Doc).Name_Origin := E.From;
+                           X.To := E.From;
+                        end if;
                         All_Of_It.Effects.Append (X);
                         if First_Place.Is_Null and then not X.Ids.Is_Empty then
                            First_Place := JSON.New_Array;
@@ -1136,7 +1321,7 @@ package body Merging is
 
    function Docs (R : Replica) return JSON.Value is
       Result : constant JSON.Value := JSON.New_Array;
-      Names  : constant JSON.Value := JSON.New_Object;
+      Names  : Number_Maps.Map;
       Last   : Stamp := 0;                      --  in the order of their making, which is the same everywhere
 
       function Oldest_After (S : Stamp) return Document_Access is
@@ -1155,7 +1340,7 @@ package body Merging is
       function Free_Name (Name : String) return String is
          Cut : constant Natural := Name_End (Name);
       begin
-         if not Names.Has (Name) then
+         if not Names.Contains (Name) then
             return Name;
          end if;
          for N in 2 .. Max_Docs + 1 loop
@@ -1164,7 +1349,7 @@ package body Merging is
                Other : constant String :=
                  Name (Name'First .. Cut) & '_' & Image (2 .. Image'Last) & Name (Cut + 1 .. Name'Last);
             begin
-               if not Names.Has (Other) then
+               if not Names.Contains (Other) then
                   return Other;
                end if;
             end;
@@ -1183,7 +1368,7 @@ package body Merging is
                   Name : constant String := Free_Name (To_String (D.Name));
                   V    : constant JSON.Value := JSON.New_Object;
                begin
-                  Names.Set (Name, True);
+                  Names.Insert (Name, 1);
                   V.Set ("doc", D.Id);
                   V.Set ("name", Name);
                   Result.Append (V);
@@ -1309,6 +1494,13 @@ package body Merging is
    begin
       Need_All (R.Undo_Steps);
       Need_All (R.Redo_Steps);
+      for D of R.Docs loop
+         for A of D.Shown loop                  --  a text that is held back is compared with this later
+            if D.Elements (D.Index (A.Id)).Marks /= 0 then
+               Needed.Include (A.Id, 1);
+            end if;
+         end loop;
+      end loop;
       R.Waiting.Clear;
       R.Atoms := 0;
       R.Bytes := 0;
@@ -1317,7 +1509,8 @@ package body Merging is
             Free (D);
          else
             declare
-               New_D : constant Document_Access := new Document'(D.Id, D.Name, D.Named, D.Marks, others => <>);
+               New_D : constant Document_Access :=
+                 new Document'(D.Id, D.Name, D.Named, D.Name_Origin, D.Marks, Shown => D.Shown, others => <>);
                I : Natural := D.First;
             begin
                while I /= 0 loop
