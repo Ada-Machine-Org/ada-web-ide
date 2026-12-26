@@ -167,6 +167,15 @@ test('only literals and operations of the parent type are handed down, and a use
   for (const l of ['use Q;', 'package R renames Q; use R;', 'use all type Q.T;']) wrong(`procedure M is package Q renames Lost; ${l} begin null; end M;`, '"Lost" is undefined')
   wrong('procedure M is type R is record A : Integer; end record; for R use record A at 0 range 0 .. 31; B at 4 range 0 .. 31; end record; begin null; end M;', '"B" is not declared in "R"')
 })
+test('a component clause for something that is no component names the components there are', () => {
+  const near = src => { const { us: [u], w } = world([src]); return w.resolve(u).problems.map(p => [p.msg, p.owner.name, p.near]) }, use = 'use record Alhpa at 0 range 0 .. 31; Beta at 4 range 0 .. 31; end record;'
+  const parts = 'record Alpha, Beta : Integer; end record;', want = [['"Alhpa" is not declared in "R"', 'R', ['Alpha', 'Beta']]]
+  assert.deepEqual(near(`procedure M is type R is ${parts} for R ${use} begin null; end M;`), want)
+  assert.deepEqual(near(`package P is type R is private; private type R is ${parts} for R ${use} end P;`), want)
+  assert.deepEqual(near(`procedure M is type Q is ${parts} type R is new Q; for R ${use} begin null; end M;`), want)
+  // Behind a type and a dot nothing is offered.
+  const { us: [u], w } = world([`package P is type R is ${parts} end P;`]); assert.deepEqual(w.membersOf(u.symbols.find(s => s.name === 'R')), [])
+})
 test('thousands of derived types neither overflow the stack nor stall', () => {
   const list = f => Array.from({ length: 1500 }, (_, i) => f(i)).join(' ')
   assert.equal(world([`procedure M is ${list(i => `type T${i} is new U${i};`)} begin X := 1; end M;`]).problems.length, 1501)

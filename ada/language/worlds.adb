@@ -1498,12 +1498,26 @@ package body Worlds is
    --  Suggestions --
    -----------------
 
-   --  Find_Members, into any list
-   procedure Append_Members (W : in out World; R : Ref; Into : in out Ref_Lists.List) is
-      F     : constant Ref := Follow (W, R);
+   --  The components of type T and of the types it is made from
+   procedure Append_Components (W : in out World; T : Ref; Into : in out Ref_Lists.List) is
       First : constant Natural := Lineage.Count;
       M     : Ref;
-      T     : Ref;
+   begin
+      Append_Lineage (W, T);
+      for I in First .. Lineage.Count - 1 loop
+         M := (Lineage.Data (I).U, First_In (Lineage.Data (I).U, Members_Of (Lineage.Data (I))));
+         while M.S /= None loop
+            Ref_Lists.Append (Into, M);
+            Next (M);
+         end loop;
+      end loop;
+      Lineage.Count := First;
+   end Append_Components;
+
+   --  Find_Members, into any list
+   procedure Append_Members (W : in out World; R : Ref; Into : in out Ref_Lists.List) is
+      F : constant Ref := Follow (W, R);
+      M : Ref;
    begin
       if not Is_Symbol (F) then
          return;
@@ -1524,16 +1538,7 @@ package body Worlds is
             end loop;
          end if;
       else
-         Append_Lineage (W, Type_Of (W, F));
-         for I in First .. Lineage.Count - 1 loop
-            T := Lineage.Data (I);
-            M := (T.U, First_In (T.U, Members_Of (T)));
-            while M.S /= None loop
-               Ref_Lists.Append (Into, M);
-               Next (M);
-            end loop;
-         end loop;
-         Lineage.Count := First;
+         Append_Components (W, Type_Of (W, F), Into);
       end if;
    end Append_Members;
 
@@ -2050,7 +2055,11 @@ package body Worlds is
             Know (P.Tok);  --  Data."+": operators of a type are not declared anywhere
             return;
          end if;
-         Find_Members (W, P.From);
+         if Is_Kind (P.From, Type_Symbol) then  --  see Read_Layouts
+            Append_Components (W, P.From, Found);
+         else
+            Find_Members (W, P.From);
+         end if;
          Report
            (U,
             P.Tok,

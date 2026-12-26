@@ -149,7 +149,8 @@ package Worlds is
 
    --  What can be written behind R and a dot: of a package, task or protected unit what is not private, and child
    --  units; of an object or function the components, first those of its type, then those of the types it is made
-   --  from. Nothing is found if R is opaque or a type.
+   --  from. Of a private type they are those of its full view, wherever that is. Nothing is found if R is opaque or a
+   --  type, as nothing can be selected from a type. For the components of a type see No_Member.
    procedure Find_Members (W : in out World; R : Ref);
 
    --  A dotted name and what its parts mean
@@ -215,7 +216,7 @@ package Worlds is
    --    Missing_With  a unit of the world or a predefined one without a with clause; Name: the unit
    --    Undefined     Near: what is visible there
    --    No_Member     not declared in what it is selected from; Owner: that, Near: its members. Also a component
-   --                  clause for something that is no component; Owner: the type, Near: empty
+   --                  clause for something that is no component; Owner: the type, Near: its components
    --    Out_Of_Range  an integer literal outside of a type with literal bounds; Low, High: these
    type Codes is (No_Unit, No_Param, Missing_With, Undefined, No_Member, Out_Of_Range);
 

@@ -13,6 +13,8 @@ export const programs = {
     `procedure M is A : Integer := (declare X : constant Integer := 2; Z renames X; Y : Integer renames X; begin X + Z + Y); begin null; end M;`],
   shifts: [
     `with Interfaces; procedure M is type Reg is new Interfaces.Unsigned_32; X : Reg := 1; begin X := Shift_Left (X, 2) or Rotate_Right (X, Amount => 3); end M;`],
+  layouts: [
+    `with System; package P is type T is private; type D (N : Boolean) is private; private type T is record A, B : Integer; end record; for T use record A at 0 range 0 .. 31; B at 4 range 0 .. 31; end record; type D (N : Boolean) is record C : Integer; end record; for D use record N at 0 range 0 .. 31; C at 4 range 0 .. 31; end record; type E is new D; end P;`],
   overloads_far: [
     `package P is procedure Put (Text : String); procedure Put (Value : Integer; Base : Integer := 10); end P;`,
     `with P; use P; procedure M is type Low is range 0 .. 9; procedure Put (X : Low) is null; procedure Inner is procedure Put (Y : Boolean) is null; begin Put (Y => True); Put (X => 3); Put (Text => "a"); end Inner; begin Put (Text => "a"); Put (300, Base => 2); Put (Value => 3); Inner; end M;`],
