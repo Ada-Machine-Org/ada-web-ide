@@ -176,6 +176,17 @@ test('a type that extends one of a package that is not here may have any compone
   assert.equal(r.refs.get(n)?.name, 'N', 'its own components keep their meaning'); assert.deepEqual(r.problems.map(p => p.msg), ['"Nn" is undefined'])
   assert.deepEqual(world(['procedure M is type A is record N : Integer; end record; type C is new A; X : C; begin X.Finalize; X.N := 1; end M;']).problems, ['"Finalize" is not declared in "X"'])
 })
+test('an instance or renaming of something undeclared does not hide that, whatever is asked first', () => {
+  const lost = ['"Lost" is undefined'], all = {
+    'package P is new Lost.Count; use P;': lost, 'package P is new Lost; use P;': lost, 'package P renames Lost.Count; use P;': lost, 'package P renames Lost; use P;': lost, 'use P; package P is new Lost.Count;': lost,
+    'package P is new Lost.Count; package Q renames Lost.Q; use P; use Q;': [...lost, ...lost], 'package Q renames Unknown.Q; use Q; package P is new Lost.Count; use P;': [],
+  }
+  const first = { nothing() {}, follow(w, u) { u.symbols.forEach(s => w.follow(s)) }, lookup(w, u) { u.scopes.forEach(s => w.lookup('Lost', s, u)) }, nameAt(w, u) { for (let k = u.tree.toks.length; k-- > 0;) w.nameAt(u, k) }, visible(w, u) { u.tree.toks.forEach((_, k) => w.visible(u, k)) } }
+  for (const [text, want] of Object.entries(all)) for (const [what, ask] of Object.entries(first)) for (const M of want.length ? [Model, OldModel] : [Model]) {
+    const u = M.declare(`with Unknown; procedure M is ${text} begin null; end M;`, { doc: 'm', part: 'body', origin: 'project' }), w = new M.World([u], null); ask(w, u)
+    assert.deepEqual(w.resolve(u).problems.map(p => p.msg).filter(m => !/"Unknown"/.test(m)), want, `${text} after ${what}${M === OldModel ? ', JavaScript' : ''}`)
+  }
+})
 test('a component clause for something that is no component names the components there are', () => {
   const near = src => { const { us: [u], w } = world([src]); return w.resolve(u).problems.map(p => [p.msg, p.owner.name, p.near]) }, use = 'use record Alhpa at 0 range 0 .. 31; Beta at 4 range 0 .. 31; end record;'
   const parts = 'record Alpha, Beta : Integer; end record;', want = [['"Alhpa" is not declared in "R"', 'R', ['Alpha', 'Beta']]]

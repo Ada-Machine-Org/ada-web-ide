@@ -270,7 +270,11 @@ export class World {
     const n = name.toLowerCase(), key = scope
     let c = this.cache.get(key); if (!c) this.cache.set(key, c = new Map())
     if (c.has(n)) return c.get(n)
-    const r = this.lookup1(n, scope, unit); c.set(n, r); return r
+    const r = this.lookup1(n, scope, unit)
+    // Corrected after the port: `package P is new N; use P;` asks for N again, to know what P opens up. If that says that N is not declared,
+    // P is unknown only for this reason, and N cannot come from it. N used to count as known or not, depending on what was asked first.
+    if (r?.[0].opaque && c.has(n) && !c.get(n)) return null
+    c.set(n, r); return r
   }
   lookup1(n, scope, unit) {
     for (const s of this.chain(scope)) {
