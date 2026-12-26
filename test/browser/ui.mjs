@@ -14,6 +14,7 @@ const words = s => lex(s).toks.map(t => t.s).join(' ')
 
 async function scene(name, { quiet, ...opt }, f) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...opt }), page = await ctx.newPage(), bad = []
+  page.setDefaultTimeout(90000)                    // several scenes compile at the same time
   page.on('pageerror', e => bad.push(e.stack.slice(0, 500))); page.on('console', m => m.type() === 'error' && !quiet?.test(m.text()) && bad.push(m.text()))
   const t = {
     page, key: k => page.keyboard.press(k), wait: ms => page.waitForTimeout(ms), text: () => page.evaluate(() => adaIde.app.editor.text), doc: () => page.evaluate(() => adaIde.app.doc),
