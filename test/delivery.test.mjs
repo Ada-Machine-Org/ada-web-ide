@@ -30,10 +30,10 @@ test('crates go to the targets that support them, in a fixed version', async () 
 test('names that Alire does not take, or that are taken, are changed', async () => {
   for (const n of ['A1', 'Machine']) { const p = project('blink', ['pico']); p.name = n; const name = /^name = "(.*)"$/m.exec((await files(p))['alire.toml'])[1]; assert.ok(name.length > 2 && name !== 'machine', name) }
 })
-test('Ada Machine is built in the version that the library was made from, with the change for the Pico’s pins', async () => {
+test('Ada Machine is built in the version that the library was made from, with the changes for the Pico’s pins and the Uno’s delays', async () => {
   const sh = (await files(project('blink', ['pico'])))['ada-machine.sh'], commit = /^commit=([0-9a-f]{40})$/m.exec(sh)[1]
   assert.ok(commit.startsWith(library.source.commit), `${commit} and ${library.source.commit}`)
-  assert.ok(sh.includes(fs.readFileSync(new URL('../experiments/native-compiler/rp2040-gpio-reset.patch', import.meta.url), 'utf8').trimEnd()))
+  for (const f of ['rp2040-gpio-reset', 'atmega328p-delays']) assert.ok(sh.includes(fs.readFileSync(new URL(`../experiments/native-compiler/${f}.patch`, import.meta.url), 'utf8').trimEnd()), f)
 })
 test('a CI file has one job for each target and one for GNATprove, few rights and fixed versions', async () => {
   for (const { id, path } of await D.hosters()) {

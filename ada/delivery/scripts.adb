@@ -58,6 +58,10 @@ package body Scripts is
       Line (T, "   git -C ada-machine apply <<'PATCH'");
       Append (T, GPIO_Reset);
       Line (T, "PATCH");
+      Line (T, "   # Without this one delays on the Uno are 4.75 times too long.");
+      Line (T, "   git -C ada-machine apply <<'PATCH'");
+      Append (T, Delays);
+      Line (T, "PATCH");
       Line (T, "   echo ""$commit"" > ada-machine/.fetched");
       Line (T, "}");
       for B in Boards loop
