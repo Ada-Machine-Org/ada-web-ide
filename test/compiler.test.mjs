@@ -78,6 +78,11 @@ test('what programs use of the language links on every kit', async () => {
   const shapes = "package Shapes is\ntype Root is tagged record V : Integer := 1; end record;\nfunction Area (X : Root) return Integer is (X.V);\ntype Child is new Root with null record;\noverriding function Area (X : Child) return Integer is (X.V + 1);\nfunction Any (X : Root'Class) return Integer is (Area (X));\nend Shapes;\n"
   await Promise.all([['pico', 'light'], ['pico', 'light-tasking'], ['uno', 'light']].map(async ([t, r]) => { const p = blink({ 'main#body': m, 'shapes#spec': shapes }, t); assert.ok((await compile(p, t, r)).r.flash > 0) }))
 })
+test('without tasks the tasking runtime brings no kernel, and strings from functions get their stack', async () => {
+  const text = "function F (K : Integer) return String is (1 .. K => 'x'); N : Integer := 5 with Volatile;", use = "N := F (N)'Length;", ram = async (r, decl, code, withs) => (await compile(blink({ 'main#body': main(decl, code, withs) }, 'pico'), 'pico', r)).r
+  const [plain, none, real] = await Promise.all([ram('light', text, use), ram('light-tasking', text, use), ram('light-tasking', text + ' T : Ada.Real_Time.Time := Ada.Real_Time.Clock with Volatile;', use, 'with Ada.Real_Time;')])
+  assert.equal(none.ram, plain.ram); assert.equal(none.tasks, false); assert.equal(real.tasks, true); assert.ok(real.ram > none.ram)
+})
 test('images that cannot work on the board are called too large', async () => {
   const array = n => `type B is mod 256; type Arr is array (Integer range 1 .. ${n}) of B with Volatile_Components; A : Arr;`, use = 'for I in A\'Range loop A (I) := 1; end loop;'
   for (const [tid, n] of [['uno', 4000], ['pico', 300000], ['pico', 4000]]) { const { r } = await compile(blink({ 'main#body': main(array(n), use) }, tid), tid); assert.ok(r.frames[0].size >= n && r.frames[0].size < n + 100, JSON.stringify(r.frames[0])); assert.match(misfit(r, target(tid)), /start procedure needs .* bytes of stack/) }

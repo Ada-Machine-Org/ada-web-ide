@@ -116,14 +116,16 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   const bm = await tool('gnat1', compileArgs(b, ['-g', '-gnatA', '-gnatws', ...b.flags.slice(0, 2)], '/b__main.adb'), { ...inputs, ...bound.files }, ['/b__main.bc'])
   objects.set('/b__main.bc', bm.files['/b__main.bc']); times.bind = performance.now() - t1
 
+  // Without tasks, protected objects or Ada.Real_Time nothing starts the kernel. Its library would still replace the secondary stack by that of a task that does not exist.
+  const tasks = !!b.tasks && /^\s*--\s+system\.tasking%/m.test(dec.decode(bound.files['/b__main.ads'])), { link, libs } = b.tasks && !tasks ? PICO : b
   const used = new Set(['/b__main.bc']), use = n => { const base = '/' + n.slice(0, -4); if (used.has(base + '.bc') || !objects.has(base + '.bc')) return; used.add(base + '.bc'); needs(alis[base + '.ali']).forEach(use) }
   use(main + '.adb')
   // Sorted: units finish in any order, and the image must not depend on it.
   step('Link'); const t2 = performance.now()
   // GNAT LLVM numbers the alias tags of a type anew in every unit. Compared across units they say that a store and a load of one object are unrelated, and the store is lost.
-  const elf = (await blame(tool('ld.lld', ['--gc-sections', ...b.link, '--lto-O2', '-mllvm', '-enable-tbaa=false', '-mllvm', '-stack-size-section', `-plugin-opt=mcpu=${b.cpu}`, ...b.start, ...[...used].sort(), '--start-group', ...b.libs, '--end-group', '-o', '/main.elf'], Object.fromEntries([...objects].filter(([f]) => used.has(f))), ['/main.elf']))).files['/main.elf']
+  const elf = (await blame(tool('ld.lld', ['--gc-sections', ...link, '--lto-O2', '-mllvm', '-enable-tbaa=false', '-mllvm', '-stack-size-section', `-plugin-opt=mcpu=${b.cpu}`, ...b.start, ...[...used].sort(), '--start-group', ...libs, '--end-group', '-o', '/main.elf'], Object.fromEntries([...objects].filter(([f]) => used.has(f))), ['/main.elf']))).files['/main.elf']
   times.link = performance.now() - t2; times.all = performance.now() - t0
-  const segs = segments(elf), done = { elf, frames: stackFrames(elf), stack: b.stack ?? null, tasks: !!b.tasks, units: used.size, times, memory, problems }
+  const segs = segments(elf), done = { elf, frames: stackFrames(elf), stack: b.stack ?? null, tasks, units: used.size, times, memory, problems }
   if (board === 'esp32c3') { const image = (await load('esp')).exchange('image', null, elf).data; return { ...done, image, file: image, name: 'main.bin', flash: image.length, ram: segs.reduce((s, x) => s + x.memsz, 0) } }
   const image = flat(segs)
   if (board === 'pico' && !checkBoot2(image)) throw new Error('boot2 checksum is wrong: the Pico would not start this image')
