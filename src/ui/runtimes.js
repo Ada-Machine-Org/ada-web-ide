@@ -61,11 +61,13 @@ function statements(list, app, facts, id, show) {
 }
 
 function comparison(app, facts, from, to) {
-  const now = R.beyond(app.project, app.library, from), then = R.beyond(app.project, app.library, to), up = rank(to) > rank(from), title = i => R.statement(i).title
-  const need = [...(up ? now : then)].filter(([n]) => !(up ? then : now).has(n)), l = R.compare(facts, app.project.targets, from, to), names = need.map(([n, ids]) => [h('b', unitCase(n)), ` (${[...ids].map(title).join(', ')})`])
+  const up = rank(to) > rank(from), title = i => R.statement(i).title, { needed, lost, lacking, instead, unread } = R.needs(app.project, app.library, from, to), l = R.compare(facts, app.project.targets, from, to)
+  const named = (say, m) => m.size > 0 && h('p', say, [...m].map(([n, ids], i) => [i > 0 && ', ', h('b', unitCase(n)), ` (${[...ids].map(title).join(', ')})`]), '.'), all = unread.length ? 'the packages that can be read' : 'your packages'
   const row = (t, x) => x.length > 0 && h('div', h('dt', t), h('dd', x))
   return [h('h3', `Compared with ${from}, your current choice`),
-    need.length > 0 ? h('p', up ? 'Needed by ' : 'No longer enough for ', names.map((n, i) => [i > 0 && ', ', n]), '.') : h('p', up ? 'None of your packages needs it.' : 'Enough for all your packages.', h('span.dim', ' As far as the source shows before it is compiled.')),
+    named('Needed by ', needed), named('No longer enough for ', lost), named('Not enough for ', lacking),
+    !needed.size && !lost.size && (up || !lacking.size) && h('p', up ? `None of ${all} needs it${instead ? `: ${instead} is enough` : ''}.` : `Enough for all ${all}.`, h('span.dim', ' As far as the source shows before it is compiled.')),
+    unread.length > 0 && h('p.why', 'Not looked at because of syntax errors: ', unread.map((n, i) => [i > 0 && ', ', h('b', unitCase(n))]), '.'),
     l.map(({ t, gains, loses, packs, from: a, to: b }) => [app.project.targets.length > 1 && h('h4', t.short), h('dl.rt-facts', row('Gained', gains.map(title).join(', ')), row('Lost', loses.map(title).join(', ')), row('More packages', code(packs.gains)), row('Fewer packages', code(packs.loses)),
       h('div', h('dt', 'Empty program'), h('dd', a.empty.flash === b.empty.flash && a.empty.ram === b.empty.ram ? 'The same size.' : `${bytes(a.empty.flash)} of flash and ${bytes(a.empty.ram)} of RAM now, ${bytes(b.empty.flash)} and ${bytes(b.empty.ram)} then.`)))]),
     l.length < app.project.targets.length && h('p.dim', l.length ? 'For the other targets the IDE does not contain both runtimes.' : 'The IDE does not contain both runtimes for any of your targets, so there is nothing more to compare.')]

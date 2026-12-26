@@ -23,6 +23,7 @@
    },
    "protected": {
     "why": [
+     "s-taprob",
      "s-tpoben"
     ]
    },
@@ -353,6 +354,7 @@
    },
    "protected": {
     "why": [
+     "s-taprob",
      "s-tpoben"
     ]
    },
@@ -404,6 +406,8 @@
      "No_Enumeration_Maps",
      "s-imgflt",
      "s-imgint",
+     "s-imglli",
+     "s-valflt",
      "s-valint"
     ]
    },
@@ -493,6 +497,7 @@
    },
    "protected": {
     "why": [
+     "s-taprob",
      "s-tpoben"
     ]
    },

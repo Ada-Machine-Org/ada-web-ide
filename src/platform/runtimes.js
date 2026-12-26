@@ -35,7 +35,7 @@ export const STATEMENTS = [
   { id: 'containers', title: 'Ada.Containers.Vectors, Bounded_Vectors', code: true, yes: '', no: '' },
   { id: 'wide', title: 'Wide_Character', code: true, yes: '', no: '' },
 ]
-const REPORT = { probe: 'Goes to a debug probe, not to the serial monitor.', uart: 'Goes to UART0.' }
+const REPORT = { probe: 'Goes to a debug probe, not to the serial monitor. Without a probe the program stops there.', uart: 'Goes to UART0.' }
 export const statement = id => STATEMENTS.find(s => s.id === id)
 export const words = (s, f) => { const w = s[works(f, s.id) ? 'yes' : 'no']; return typeof w === 'function' ? w(f) : w }
 export const works = (f, id) => f.works[id] === true
@@ -50,7 +50,7 @@ const bytes = n => `${n.toLocaleString('en')} bytes`
 export const failure = ({ failure: { report, then }, works: w }) => [
   { probe: 'The runtime reports the place in the source to a debug probe', uart: 'The runtime sends the place in the source to UART0', null: 'Nothing is reported' }[report],
   { restart: 'and restarts the board. Without a probe the report itself stops the processor, until the next reset.', stop: 'and stops, until the next reset.', sleep: 'and the processor sleeps with interrupts off, until the next reset.' }[then],
-].join(report ? ' ' : ', ') + (w.checks === true ? '' : ' Only raise leads here, because checks are left out.')
+].join(report ? ' ' : ', ') + (w.checks === true ? '' : ' A value outside its range does not lead here, because checks are left out.')
 
 /** What the runtime takes for itself. */
 export const takes = f => [
@@ -82,6 +82,18 @@ export function beyond(project, library, profile) {
   const out = new Map()
   for (const [doc, l] of analyse({ ...project, profile }, library).problems) for (const p of l) if (p.code === 'runtime') { const n = docInfo(doc).name; if (!out.has(n)) out.set(n, new Set()); out.get(n).add(p.about) }
   return out
+}
+/** The entries of a that are not in b, statement by statement. */
+const minus = (a, b) => new Map([...a].map(([n, ids]) => [n, new Set([...ids].filter(i => !b.get(n)?.has(i)))]).filter(([, ids]) => ids.size))
+/**
+ * What switching means for the packages of the project, each a Map as from beyond:
+ * needed: only this runtime and higher ones are enough for them; lost: enough now, but no longer; lacking: not enough before and after.
+ * instead: a lower runtime that is enough where the current one is not; unread: names of packages with syntax errors, about which nothing is known.
+ */
+export function needs(project, library, from, to) {
+  const up = rank(to) > rank(from), now = beyond(project, library, from), then = beyond(project, library, to), lower = up && PROFILES[rank(to) - 1].id, below = up ? beyond(project, library, lower) : now
+  const lost = up ? new Map() : minus(then, now), unread = [...analyse(project, library).problems].filter(([, l]) => l.some(p => p.code === 'syntax')).map(([doc]) => docInfo(doc).name)
+  return { needed: up ? minus(below, then) : new Map(), lost, lacking: minus(then, lost), instead: now.size > 0 && !below.size && up ? lower : null, unread: [...new Set(unread)] }
 }
 /** The first runtime above this one that has what the statement says, on one of these targets. */
 export const higher = (facts, tids, profile, id) => PROFILES.slice(rank(profile) + 1).find(p => tids.some(t => { const f = on(facts, t, p.id).facts; return f && works(f, id) }))?.id || null
