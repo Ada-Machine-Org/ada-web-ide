@@ -71,8 +71,8 @@ A further board needs an entry in `targets.js`, an entry in `KITS` with a librar
 ```
 ada/           the logic in Ada, one folder per module         real
 wasm/          the same, compiled; loaded by src/core/ada.js
-src/ada/       refactorings; wrappers of ada/language/         real, no dependencies
-src/platform/  targets, runtimes, presets, project analysis    real
+src/ada/       wrappers of ada/language/                       real, no dependencies
+src/platform/  data about targets, runtimes, derived files     real
 src/compiler/  calls GNAT, binder and linker in workers        real
 compiler/      the compiler and one library per board and runtime
 src/device/    WebUSB and Web Serial for the three boards      real
@@ -86,17 +86,17 @@ data/          package specs from ada-machine, sample projects, facts about the 
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs` and 312 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
 | Part | Language | Today's prototype |
 |---|---|---|
 | Parser, formatter, symbol model | Ada, WebAssembly | Done: `ada/language/`, called through `src/ada/` |
-| Refactorings | Ada, WebAssembly | `src/ada/refactor.js`; to be ported together with the project analysis in `src/platform/project.js`, which they use |
+| Refactorings | Ada, WebAssembly | Done: `ada/language/` ([more](#projects-and-refactorings-in-ada)), called through `src/ada/refactor.js` |
 | Alire: manifests, version sets, solver, project files, checksums | Ada, WebAssembly | Done: `ada/alire/`, called through `src/platform/alire.js` |
 | Derived files, CI templates, storage and merging | Ada, WebAssembly | Done: `ada/delivery/`, `ada/storage/` |
-| Projects, targets, runtime limits | Ada, WebAssembly | `src/platform/` |
+| Projects, targets, runtime limits | Ada, WebAssembly | Done: `ada/language/`, called through `src/platform/project.js` and `targets.js`, which also holds the data about targets |
 | Upload protocols, the monitor's decoder | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | Done: `ada/devices/` and `ada/esp/`, called from `src/device/` |
 | Build plan | Ada, WebAssembly | `src/compiler/` |
 | Editor, tree, panels, dialogs, browser interfaces | TypeScript | `src/ui/` |
@@ -108,6 +108,16 @@ The JavaScript tests describe the expected behaviour and serve as acceptance tes
 - `Storage.open()`, `Storage.changes()` and `Storage.commit()`
 
 Compiler and analysis then run in workers, so that the source view never waits.
+
+### Projects and refactorings in Ada
+
+- **Where:** in the module `language`, which holds the syntax trees and worlds that they work on. A module of its own would need every text and tree a second time. `Targets` has the rules about boards and profiles, `Projects` finds what is wrong in a project, `References` finds names, `Plans` applies and checks a change, `Refactorings`, `Moves` and `Quick_Fixes` make them. `Project_Calls` lists the calls.
+- **What crosses the border:** a text is sent once, when it has changed, and has a number from then on. A typed letter sends the text it is in and no other; a refactoring gets back only the texts it changed. An analysis stays in the module until the page no longer refers to it.
+- **Compared** with the former JavaScript in `test/reference/` by `test/projects.test.mjs`: the analysis of all samples (five choices of boards, each profile) and crate specs, every refactoring at many positions of them, all quick fixes, and damaged and random projects. They are equal except for the corrections below, which `test/reference/projects.mjs` lists.
+- **Corrected** on the way, each with a test: names in comments end where a word ends, in any script, and new names may have letters beyond ASCII, except for packages, because files are named after them. Statements can be extracted where `begin` is not alone on its line. Comments between with clauses and arguments stay. Lines that end with CR LF are removed as a whole. "Create body" leaves out imported subprograms. Where the JavaScript stopped with an exception, there is a plan or a reason.
+- **Speed**, measured in Node: after a typed letter, analysis of the project and the meaning of the names in the text, garbage collection included, on a computer busy with other work, two runs each in turn: 1.4 and 2.3 ms for the largest sample project (JavaScript: 3.3 and 4.5 ms), 24 and 48 ms in a text of 3,009 lines (43 and 61 ms), 8 and 16 ms in a small text next to it (14 and 23 ms). Finding all places of a name takes about 1 ms in that long text (JavaScript: 0.5 ms).
+- **Cost:** `language.wasm` has 312 KB compressed instead of 173 KB. While somebody types, its memory grows until the browser collects what is no longer used: in Node to 54 to 87 MB with a text of 3,000 lines (JavaScript: 39 to 54 MB) and to 25 to 32 MB with the largest sample project (14 to 15 MB); it did not grow further.
+- **Not proved:** these packages keep their run-time checks. No proved unit was changed.
 
 ### Proof with GNATprove
 
@@ -150,14 +160,14 @@ The analysis after a keystroke is the same within the spread of the measurement:
 
 | Option | For | Against |
 |---|---|---|
-| **Own parser** (`ada/language/`) | Made for source that is being typed and for layout at any width; about 7,500 lines of Ada with formatter and symbol model | Covers what the IDE needs, not all of Ada |
+| **Own parser** (`ada/language/`) | Made for source that is being typed and for layout at any width; about 10,000 lines of Ada with formatter and symbol model | Covers what the IDE needs, not all of Ada |
 | [Libadalang](https://github.com/AdaCore/libadalang) (Apache-2.0 WITH LLVM-exception) | All of Ada with name resolution, recovers from errors, keeps comments and positions | About 756,000 lines, mostly generated. As WebAssembly a 2.4 MB download, 12 to 31 MB of memory, which grows with every edit, so it has to be started anew now and then |
 | [AdaDesigner](https://gitlab.com/adalabs/adadesigner) (GPL-3.0-or-later) | A model for a diagram of package dependencies | Has no parser: it calls Libadalang. Refactoring is a goal, not built yet |
 
 - **Editing and layout** run on every keystroke, so they use the own parser in any case.
 - **The experiment** succeeded: after an edit, all references of a name take at most 22 ms and all names of the edited unit at most 54 ms. In the crates Libadalang and the symbol model differ in 78 names, and Libadalang is right each time. Proposal: it takes over navigation and refactoring in its own worker, and the symbol model answers until it is loaded.
-- **State:** parser, formatter and symbol model are ported, the refactorings are not. The JavaScript version is kept in `test/reference/` and compared with the Ada version by `test/language.test.mjs`: when it was ported, there was no difference on 2,853 Ada files and several hundred thousand changed or random texts. Since then the Ada version knows more of Ada; `test/reference/differences.mjs` lists what may differ, one error of the JavaScript version is corrected in place, and `test/reference/programs.mjs` holds correct programs in which nothing may be called an error. Text nested deeper than 200 levels is an error.
-- **Speed**, measured in Node: laying out a file of 3,064 lines takes about 4 ms (JavaScript: 30 ms), analysing the project after a typed letter about 27 ms with that file and 2 ms for the largest sample project (JavaScript: about 50 ms and 2 ms).
+- **State:** parser, formatter, symbol model, project analysis and refactorings are ported. The JavaScript version is kept in `test/reference/` and compared with the Ada version by `test/language.test.mjs`: when it was ported, there was no difference on 2,853 Ada files and several hundred thousand changed or random texts. Since then the Ada version knows more of Ada; `test/reference/differences.mjs` lists what may differ, one error of the JavaScript version is corrected in place, and `test/reference/programs.mjs` holds correct programs in which nothing may be called an error. Text nested deeper than 200 levels is an error.
+- **Speed**, measured in Node: laying out a file of 3,064 lines takes about 4 ms (JavaScript: 30 ms), analysing the project after a typed letter: see [below](#projects-and-refactorings-in-ada).
 - **Errors:** GNAT in the browser has the last word either way.
 
 ## Compiler

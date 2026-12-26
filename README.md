@@ -20,7 +20,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # offline copy, formatter, analysis, refactorings, compiler messages, facts about the runtimes, upload, storage, crates, shared sessions, Ada modules, the rules for proved units, the language core against its former JavaScript
+npm test                  # offline copy, formatter, analysis, refactorings, compiler messages, facts about the runtimes, upload, storage, crates, shared sessions, Ada modules, the rules for proved units, the language core, project analysis and refactorings against their former JavaScript
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 node tools/serve.mjs 8137 --offline   # with an offline copy in the browser, as on the published site; changes to files then appear only after "Update"
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
