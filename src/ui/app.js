@@ -13,6 +13,8 @@ import { h, plural } from './dom.js'
 import { lines as costLines } from './costs.js'
 
 const STORE = 'ada-web-ide/1'
+/** All of a draft that another tab must not lose: everything but its mark and the shown document */
+const content = ({ project, wanted, storage, base, settings }) => JSON.stringify({ project, wanted, storage, base, settings })
 export const unitCase = n => n.replace(/(^|[._])([a-z])/g, (m, a, b) => a + b.toUpperCase())
 export const NAMES = { climate_station: 'Climate_Station', blink: 'Blink', two_tasks: 'Two_Tasks', spike1_pico: 'Spike1_Pico' }
 export const DEFAULTS = {
@@ -73,6 +75,7 @@ export class App {
     let raw = null, s = null
     try { raw = localStorage.getItem(STORE); s = JSON.parse(raw) } catch { /* blocked or damaged */ }
     if (!raw) return false
+    this.mark = s?.mark
     try {
       this.dropUnknown(s); if (!s?.project?.docs || !s.project.targets.length) throw new Error('not a project')
       this.load(s.project, s.storage, s.base, s.settings); this.wanted = s.wanted || s.project.profile
@@ -88,13 +91,26 @@ export class App {
     clearTimeout(this.saving)
     this.saving = setTimeout(() => this.flush(), 400)
   }
-  /** Write now; also called when the page is left. */
+  /**
+   * Write now; also called when the page is left. All tabs share one draft, and its mark changes with its content.
+   * If another tab has written since, nothing is overwritten: 'apart' asks for a decision, takeOther() or keepMine().
+   */
   flush() {
     if (!this.saving) return
     clearTimeout(this.saving); this.saving = null
-    try { localStorage.setItem(STORE, JSON.stringify({ project: this.canonicalProject(), wanted: this.wanted, storage: this.storage, base: this.base, settings: this.baseSettings, doc: this.doc })); this.saved = true } catch { this.saved = false }
-    this.emit('saved')
+    const now = { project: this.canonicalProject(), wanted: this.wanted, storage: this.storage, base: this.base, settings: this.baseSettings }
+    try {
+      const other = this.draft(), same = other && content(other) === content(now)
+      this.apart = !!other && !same && other.mark !== this.mark
+      if (!this.apart) { this.mark = same ? other.mark : `${Date.now()}-${Math.random()}`; localStorage.setItem(STORE, JSON.stringify({ mark: this.mark, ...now, doc: this.doc })) }
+      this.saved = !this.apart
+    } catch { this.saved = false }
+    this.emit('saved'); if (this.apart) this.emit('apart')
   }
+  /** The draft as this or another tab wrote it last, or null */
+  draft() { const raw = localStorage.getItem(STORE); try { return JSON.parse(raw) } catch { return null } }
+  takeOther() { this.apart = false; return this.restore() }
+  keepMine() { this.mark = this.draft()?.mark; this.save(); this.flush() }
   /** Width never reaches storage: what is kept is always laid out at 79 columns. */
   canonicalProject() { return { ...this.project, docs: Object.fromEntries(Object.entries(this.project.docs).map(([id, t]) => [id, format(t)])) } }
   mainDoc() { return ['main', this.project.name.toLowerCase()].map(n => docId(n, 'body')).find(d => this.project.docs[d]) || null }

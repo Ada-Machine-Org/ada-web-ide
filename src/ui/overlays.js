@@ -101,17 +101,17 @@ export function palette(start, sources) {
   document.body.append(dlg); dlg.showModal(); input.value = start; update(); input.focus(); return dlg
 }
 
-/** body(close) returns the content; buttons: [{ label, primary, run() -> false keeps it open, submit }] */
+/** body(close) returns the content; buttons: [{ label, primary, run(fail, signal) -> false keeps it open, submit }]. The signal is aborted once the dialog is closed. */
 export function dialog(title, body, buttons = [], { wide = false } = {}) {
-  closeAll(); const back = document.activeElement, dlg = h(`dialog.sheet${wide ? '.wide' : ''}`, { 'aria-labelledby': 'dlg-title' }), close = () => dlg.close()
+  closeAll(); const back = document.activeElement, dlg = h(`dialog.sheet${wide ? '.wide' : ''}`, { 'aria-labelledby': 'dlg-title' }), close = () => dlg.close(), closed = new AbortController()
   const err = h('p.bad', { role: 'alert', hidden: true }), fail = m => { err.textContent = m; err.hidden = !m; return false }
   let busy = false      // a button that asks a server must not be pressed twice
-  const press = async b => { if (busy) return; busy = true; form.setAttribute('aria-busy', 'true'); fail(''); try { if (await b.run?.(fail) !== false) close() } finally { busy = false; form.removeAttribute('aria-busy') } }
+  const press = async b => { if (!b.run) return close(); if (busy) return; busy = true; form.setAttribute('aria-busy', 'true'); fail(''); try { if (await b.run(fail, closed.signal) !== false) close() } finally { busy = false; form.removeAttribute('aria-busy') } }
   const form = h('form', { onsubmit: e => { e.preventDefault(); const b = buttons.find(x => x.primary); if (b) press(b) } },
     h('header', h('h2', { id: 'dlg-title' }, title), h('button.quiet', { type: 'button', 'aria-label': 'Close', onclick: close }, icon('close'))),
     h('div.body', body(close, dlg)), err,
     buttons.length > 0 && h('footer', buttons.map(b => h(`button${b.primary ? '.primary' : ''}`, { type: b.primary ? 'submit' : 'button', onclick: b.primary ? null : () => press(b) }, b.label))))
-  dlg.append(form); dlg.addEventListener('close', () => { dlg.remove(); if (!document.activeElement || document.activeElement === document.body) goBack(back) }); document.body.append(dlg); dlg.showModal()
+  dlg.append(form); dlg.addEventListener('close', () => { closed.abort(); dlg.remove(); if (!document.activeElement || document.activeElement === document.body) goBack(back) }); document.body.append(dlg); dlg.showModal()
   dlg.querySelector('.body input, .body button, .body select')?.focus(); return dlg
 }
 

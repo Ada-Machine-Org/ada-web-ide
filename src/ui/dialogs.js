@@ -22,6 +22,13 @@ export function guard(app, go) {
   dialog('Leave this project?', () => h('p', `In ${app.project.name}, ${n} changed since ${app.storage.kind === 'git' ? 'the last commit' : app.storage.kind === 'disk' ? 'the last save' : 'the start. The project is not stored anywhere yet'}. The draft in this browser is replaced when another project opens.`), [{ label: 'Stay' }, { label: 'Discard changes and continue', primary: true, run: () => { setTimeout(go) } }])
 }
 
+/** Two tabs, one draft: asked before this tab writes over what another one wrote. */
+export function apart(app, taken) {
+  const other = app.draft()?.project?.name
+  return dialog('Another tab changed the draft', () => [h('p', `This browser keeps one draft for all tabs of this page. Another tab has written a newer one${other && other !== app.project.name ? `, of the project ${other}` : ''}. Which version should go on?`), h('p', 'The version you do not choose is dropped from the draft. Until you choose, nothing from this tab is saved.')],
+    [{ label: 'Open the version of the other tab', run: () => { setTimeout(() => app.takeOther() && taken()) } }, { label: 'Keep the version of this tab', run: () => app.keepMine() }])
+}
+
 export const newProject = app => guard(app, () => {
   let dlg; const [name, field] = text('new-name', 'Project name', 'My_Station')
   dlg = dialog('New project', () => [field, cards('template', [

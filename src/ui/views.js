@@ -109,7 +109,7 @@ export function status(app) {
   fill($('st-problems'), e ? h('b.err', plural(e, 'error')) : 'No errors', w ? `, ${plural(w, 'warning')}` : '')
   $('st-layout').textContent = app.paused ? 'Layout waits for a syntax error' : `Laid out for ${app.editor.width} columns`
   fill($('st-storage'), icon(s.kind === 'git' ? 'branch' : 'folder', 15), s.kind === 'git' ? `${s.repo.replace(/^https:\/\//, '')} (${s.branch})` : s.kind === 'disk' ? s.folder + (app.away ? ', not connected' : '') : 'Not stored yet', n ? h('b', `${n} changed`) : h('span.dim', s.kind === 'browser' ? '' : 'up to date'))
-  $('st-saved').textContent = app.saved === false ? 'This browser blocks saving' : 'Draft kept in this browser'
+  $('st-saved').textContent = app.apart ? 'Not saved: another tab changed the draft' : app.saved === false ? 'This browser blocks saving' : 'Draft kept in this browser'
   $('commit').textContent = s.kind === 'git' ? 'Commit' : s.kind === 'disk' ? (app.away ? 'Reconnect' : 'Save') : 'Store'; const off = !n && s.kind !== 'browser' && !app.away; if (off && document.activeElement === $('commit')) $('st-storage').focus()
   $('commit').disabled = off
 }

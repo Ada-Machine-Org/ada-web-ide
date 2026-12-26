@@ -149,7 +149,7 @@ function saveImage(id, r) {
 /** The Pico being written now, also after its project was closed; and what to do with the next one that is plugged in. */
 let busy = false, waiting = null, espBusy = false
 pico.onPlugged(dev => waiting?.(dev))
-addEventListener('beforeunload', e => { if (busy || espBusy || boards.busy) e.preventDefault() })
+addEventListener('beforeunload', e => { if (busy || espBusy || boards.busy || app.apart) e.preventDefault() })
 const writing = () => busy || espBusy || boards.busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
@@ -298,13 +298,14 @@ addEventListener('pointerdown', e => { if (document.body.classList.contains('sid
 const tree = new Tree($('tree'), app, act), panel = new Panel(app, act)
 const boards = act.boards = new Boards(app, { rows: l => panel.push(...l.map(r => ({ ...r, time: since() }))), draw: () => { if (panel.tab === 'monitor' || panel.tab === 'build') panel.render() } })
 const draw = () => { tree.render(); header(app); editorHead(app, act); status(app); crates($('crates'), app, act); if (panel.tab !== 'monitor') panel.render() }
-let frame = 0
+let frame = 0, choosing = null
 setHome(el => { const r = el?.dataset?.key && [...$('tree').querySelectorAll('[role=treeitem]')].find(x => x.dataset.key === el.dataset.key); r ? r.focus() : app.editor.view.focus() })
 for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => { if (e === 'pagehide' || document.hidden) app.flush() })
 app.on(what => {
   if (what === 'load') { app.away = false; runNo++; boards.reset(); panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
   if (!app.project || !app.doc) return
   if (what === 'refs') return panel.show('refs')
+  if (what === 'apart') { if (!choosing?.open) choosing = D.apart(app, () => S.connect(app)); return }
   if (what === 'width' || what === 'saved') return status(app)
   if (what === 'cursor') { editorHead(app, act); return tree.render() }
   if (what === 'doc' && innerWidth <= 820) side(false, false)
