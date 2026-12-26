@@ -23,6 +23,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
 | Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works |
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
+| Runtimes explained on request | Each runtime in the menu keeps its one line; a detailed description opens when asked for ([plan](#descriptions-of-the-runtimes)) | Planned; today only the one line |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico and the Uno; the stack was compared with emulators, not with a board |
@@ -243,6 +244,18 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 - **Starting point:** ada-machine's own workflow, which builds with Alire and fails on GNATprove errors, not on unproved checks. Whether projects should be stricter is open.
 - **Data protection:** CI logs show commit authors to everyone who can read the repository. Templates need no access tokens beyond what the hoster provides to the job.
 
+## Descriptions of the runtimes
+
+The runtime menu shows one line per runtime. That is enough to choose if you know them, not if you don't. Planned, not started.
+
+- **On request:** each entry gets a "Details" button that opens the description in the menu, for mouse and keyboard. The short list stays as it is. The command palette has "Describe the runtime" for the selected one. Runtimes that a selected target rules out can be read about too.
+- **What it says:** what the runtime is for; which parts of Ada work and which do not (tasks, protected objects, delays, exceptions, finalization, heap, secondary stack), with the restrictions in force; what happens when a check fails or an exception is not handled; which standard packages exist; what it adds to flash and RAM.
+- **For each selected target:** crate, version and licence of the runtime, clock and interrupts it takes for itself, number of cores used, and whether the IDE can build for it or only simulates it.
+- **Compared with the current choice:** what the program gains or loses by switching, and which of its packages need the higher runtime.
+- **Where it comes from:** restrictions, packages and versions are read from the runtimes the IDE ships, when these are built, so that they cannot differ from what the compiler does. Sizes are measured with an empty program. Only the explanations are written by hand. The text is part of the page and works offline.
+- **Links from problems:** a message such as "needs light-tasking" opens the description at the restriction that caused it.
+- **Tests:** for each statement about what works, a small program that has to compile, or has to be refused, with that runtime.
+
 ## Offline web app
 
 The page becomes a web app that can be installed and works without a network. A service worker answers requests from a copy in the browser. Planned, not started.
@@ -279,6 +292,7 @@ The page becomes a web app that can be installed and works without a network. A 
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the proposal](#parser) is accepted, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([plan](#offline-web-app)) |
+| 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([plan](#descriptions-of-the-runtimes)) |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
 
 ## Licences
