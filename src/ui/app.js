@@ -122,7 +122,7 @@ export class App {
   canonicalProject() { return { ...this.project, docs: Object.fromEntries(Object.entries(this.project.docs).map(([id, t]) => [id, format(t)])) } }
   mainDoc() { return ['main', this.project.name.toLowerCase()].map(n => docId(n, 'body')).find(d => this.project.docs[d]) || null }
   isMain(id) { return id === this.mainDoc() }
-  readOnly(id) { return id.startsWith('crate:') }
+  readOnly(id) { return !!id?.startsWith('crate:') }
 
   changes() {                                    // against the last commit or save, per package
     const out = [], ids = new Set([...Object.keys(this.base), ...Object.keys(this.project.docs)])

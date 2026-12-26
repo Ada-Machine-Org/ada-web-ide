@@ -58,6 +58,7 @@ export class Shared {
     if (what === 'saved' && this.app.saved === false && this.copied) { this.uncopy(); this.app.save() }      // the draft needs the room
     if (what === 'load' && !this.applying && this.ready) this.forget()
     if (this.app.session !== this) return
+    if (what === 'saved' && this.copied) this.copy()       // another tab of this browser may have dropped it
     if (what === 'project' && !this.guest) this.project(null, false)
     if (what === 'doc') this.draw()
     if (what === 'load' && !this.applying) { const had = this.s && !this.over; this.close(); if (had) toast('The shared session has ended, because another project was opened.') }
@@ -163,7 +164,7 @@ export class Shared {
       h('p.dim.fine', 'This works within one network only, such as the same Wi-Fi: without a server in between, browsers do not find each other across the internet.')],
     [{ label: 'Cancel' }, { label: 'Start session', primary: true, run: async fail => {
       try { const m = await module(); app.editor.layout(); this.m = m; this.before = this.here(); this.s = Session.host(m, this.desk(), name.value, (w, d) => this.told(w, d)) } catch (e) { this.s = null; this.before = null; return fail(e instanceof LinkError ? e.message : `${e.message[0].toUpperCase()}${e.message.slice(1)}.`) }
-      try { localStorage.setItem(BEFORE, JSON.stringify(this.before)); this.copied = true } catch { /* full or blocked: it is kept as long as the page is open */ }
+      this.uncopy(); this.copy()
       myName = this.s.name; app.session = this; this.s.at(true); app.emit('width'); setTimeout(() => this.invite())
     } }])
   }
@@ -205,6 +206,7 @@ export class Shared {
     if (text({ ...before, docs }) === text(now)) return null
     return { title: 'Shared session', before: { ...before, docs, states: new Map(), doc: [app.doc, 'main#body', ...Object.keys(docs)].find(d => docs[d] !== undefined), tok: 0 }, after: { ...app.snapshot(), lock: now.lock }, docs: now.docs }
   }
+  copy() { try { if (!this.copied || localStorage.getItem(BEFORE) === null) localStorage.setItem(BEFORE, JSON.stringify(this.before)); this.copied = true } catch { this.copied = false /* full or blocked: it is kept as long as the page is open */ } }
   uncopy() { this.copied = false; try { localStorage.removeItem(BEFORE) } catch { /* blocked */ } }
   forget() { this.before = null; this.uncopy() }
   /** After the page was opened: is there a version from before a session? The person decides, once. */

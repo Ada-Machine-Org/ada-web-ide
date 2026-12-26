@@ -79,7 +79,7 @@ export class Session {
         return g.line.send({ t: 'state', epoch: ++g.epoch, state: this.call('state') })
       }
       this.send({ t: 'change', change: d.change }, g.who); this.pull(r)
-      g.work = Math.max(0, g.work - SPEED * (now - g.last) / 1000) + r.work + EACH; g.last = now; if (g.work > BURST) this.expel(g)
+      g.work = Math.max(0, g.work - SPEED * Math.max(0, now - g.last) / 1000) + r.work + EACH; g.last = now; if (g.work > BURST) this.expel(g)
     })
     else if (d.t === 'at') { const p = this.place(d); if (!p) return; this.later(() => { this.places.set(g.who, p); this.send({ t: 'at', who: g.who, ...p }, g.who); this.tell('at') }) }
     else if (d.t === 'bye') g.line.close()

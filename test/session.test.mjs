@@ -240,6 +240,11 @@ test('a session: a guest who floods the host is removed', async () => {
   const M = await meeting([79, 60]), { all, told } = M; for (let i = 0; i < 1200 && all[0].guests.size; i++) { const c = all[1].call('undo', { redo: false })?.change || all[1].call('edit', { docs: [{ doc: all[1].stamps().get('climate#spec'), atoms: plain('a b c') }] }); all[1].send({ t: 'change', epoch: 0, change: c }); M.lines.forEach(l => l.step()) }
   assert.equal(all[0].guests.size, 0); assert.ok(told[0].some(([w, d]) => w === 'problem' && /Guest 1.*removed/.test(d))); M.end()
 })
+test('a session: a guest is not taken for one who floods because the clock of the host was set back', async () => {
+  const M = await meeting([79, 60]), now = Date.now; type(M, 1, 'main#body', t => t.replace('Board.Setup;', 'Board.Setup; null;')); M.sync()
+  try { Date.now = () => now() - 60000; type(M, 1, 'main#body', t => t.replace('null;', 'null; null;')); M.sync() } finally { Date.now = now }
+  assert.equal(M.all[0].guests.size, 1); M.same(); M.end()
+})
 test('a message is not cut inside a character', async () => {
   const { Line } = await import('../src/session/link.js'), got = [], pc = { addEventListener() {}, close() {} }, b = new Line(pc, 1e6), a = new Line(pc, 1e6); b.onmessage = v => got.push(v)
   a.channel = { readyState: 'open', bufferedAmount: 0, send: s => b.take(new TextDecoder().decode(new TextEncoder().encode(s))) }      // what the browser does with it
