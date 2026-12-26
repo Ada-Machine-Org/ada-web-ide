@@ -9,6 +9,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 **Storage:** folders on this computer (Chrome and Edge) and repositories on github.com and gitlab.com. Committing has only been tried against imitations of these hosts.
 **Alire:** search over the community index, a solver, and crates in pure Ada hosted on GitHub, compiled with the project.
 **Building elsewhere:** derived files that Alire builds, and CI templates for GitHub, GitLab, Forgejo and Gitea, which have not run at a hoster yet.
+**Shared sessions:** up to four guests edit the same project, browser to browser, within one network. So far only tried on one computer.
 **Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them.
 
 **Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
@@ -17,7 +18,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, crates, Ada modules
+npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, crates, shared sessions, Ada modules
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
@@ -35,7 +36,8 @@ The first Check or Upload loads the compiler, about 16 MB for one board. Drafts 
 7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
 8. Press Store and choose an empty folder, or open a public repository with Open from Git.
 9. Press + next to Crates, search for `cobs` and add it. Its sources come from GitHub. Write `with COBS;` and press Check.
-10. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
+10. Open the menu, choose Share session and open the link in a second browser window. Paste its reply code into the first one. The others see your IP address, the name you enter, the source and your cursor.
+11. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
 
 ## Upload to the ESP32-C3
 
@@ -79,7 +81,7 @@ npm test
 
 ## Privacy
 
-Your source is compiled in the browser and stays there until you store the project elsewhere. GitHub or GitLab are contacted only when you open or commit something there. They then see your IP address, and commits show your name and e-mail address. Access tokens are kept in memory until the page is closed. Searching for crates asks nobody. When you add a crate from Alire, its manifest and sources are loaded from raw.githubusercontent.com and api.github.com: GitHub then sees your IP address and which crate it is. The sources are kept in this browser. The site is hosted on GitHub Pages: GitHub [logs the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection), under [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+Your source is compiled in the browser and stays there until you store the project elsewhere. GitHub or GitLab are contacted only when you open or commit something there. They then see your IP address, and commits show your name and e-mail address. Access tokens are kept in memory until the page is closed. Searching for crates asks nobody. When you add a crate from Alire, its manifest and sources are loaded from raw.githubusercontent.com and api.github.com: GitHub then sees your IP address and which crate it is. The sources are kept in this browser. In a shared session the source goes to the guests, encrypted and without a server; host and guests see each other's IP address, name and cursor. The site is hosted on GitHub Pages: GitHub [logs the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection), under [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Licences
 
