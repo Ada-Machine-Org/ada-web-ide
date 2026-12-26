@@ -1,18 +1,24 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
---  What each subprogram of a linked program costs: stack, instructions, bytes.
---  src/platform/costs.js calls it after a build, for the hover and the list of costs.
+--  What each subprogram of a linked program costs: stack, instructions, bytes; and what its instructions are.
+--  src/platform/costs.js calls it after a build, for the hover and the list of costs, src/platform/disassembly.js for
+--  the disassembly view.
 --
 --  How the figures come about: Program_Image reads code and symbols of the ELF file. Stack_Flow follows the
 --  instructions of one subprogram and finds its frame and its calls. The body of this package adds these up along the
 --  calls, and with Debug_Lines finds what became of each declaration in the source.
+--  For the instructions, Decoder turns code into text; Listings puts them under their source lines and finds names for
+--  the addresses in them, those of the chip's registers with Chip_Registers. Ada_Names makes names readable.
 --
---  There is one call (package Bridge):
+--  The calls (package Bridge):
 --
---    Name     Arguments       Bytes          Answer
---    analyse  { declared,     the ELF file   { subprograms, declared, start }
---               room }
+--    Name         Arguments                 Bytes          Answer
+--    analyse      { declared, room }        the ELF file   { subprograms, declared, start }
+--    disassemble  { first, last, specs }    the ELF file   { rows, places, files }
+--    decode       { processor, address }    machine code   null, and as bytes one line for each instruction:
+--                                                          "2 name operands", with its length in front. For tests
 --
+--  analyse:
 --  declared, which may be left out: [{ name, places: [{ file, first, last }], instance, task }], the subprograms of the
 --  project by expanded Ada name in lower case, with the lines where their declaration and body start, from 1 on. file
 --  is the name the compiler was given. instance: it comes from an instance of a generic and is found by its name alone,
@@ -49,6 +55,25 @@
 --  All stack figures are in bytes. With "recursion", path ends where the circle closes.
 --  Interrupts are not part of any figure, except those of tasks. The source position needs debug information (gnat1
 --  -g), all else does not.
+--
+--  disassemble: the instructions from address first to address last, which should be those of a whole subprogram.
+--  specs, which may be left out: [text] of the chip's register packages. All indices count from 0.
+--    rows: { at: address, bytes: "80 b5", name, operands, data, cycles, to, note, sub, file, line, place }:
+--                   name and operands as llvm-objdump writes them, or ".word" or ".short" with data: true.
+--                   The rest is left out if there is nothing to say.
+--                   cycles: clock cycles, where the manual has one number,
+--                   to: the address it leads to or reads its constant from,
+--                   note: the name of that, of a variable or register it uses, or the constant itself,
+--                   sub: index in the subprograms of analyse, if note names one,
+--                   file, line: where the variable in note is declared,
+--                   place: index in places of the source line it comes from
+--    places: { file, line, who, from }: file: index in files, or no file and line if there is no single line.
+--                   who: the inlined subprogram the line belongs to, for people; from: the place of its call
+--    files: [name], as the compiler was given them, with folders
+--  Only units compiled with -g have places. In a subprogram with a jump through a register that is no return, names
+--  come only from single instructions, because values cannot be followed there.
+--
+--  decode: processor is "thumb", "avr" or "risc_v", address that of the first byte.
 --
 --  Errors: Program_Image.Not_Supported with a message for what is no ELF file or for another processor; other
 --  exceptions if the file is damaged. Nothing is kept from one call to the next.

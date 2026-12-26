@@ -23,11 +23,11 @@ package Program_Image with SPARK_Mode => Off is
    --  Not a 32-bit little-endian ELF file, or for another processor
    Not_Supported : exception;
 
-   --  Copies Data and fills Subprograms. Raises Not_Supported, or Constraint_Error if the file is damaged; Unload has
-   --  to be called then too.
+   --  Copies Data and fills Subprograms and Objects. Raises Not_Supported, or Constraint_Error if the file is damaged;
+   --  Unload has to be called then too.
    procedure Load (Data : Bridge.Bytes);
 
-   --  Frees the file and empties Subprograms; harmless if nothing is loaded
+   --  Frees the file and empties Subprograms and Objects; harmless if nothing is loaded
    procedure Unload;
 
    function Processor return Processors;
@@ -75,6 +75,9 @@ package Program_Image with SPARK_Mode => Off is
    --  stays valid.
    Subprograms : Subprogram_Vectors.Vector;
 
+   --  Variables and constants of the symbol table, by address; several may start at one address.
+   Objects : Subprogram_Vectors.Vector;
+
    None : constant Integer := -1;
 
    --  These three return an index in Subprograms, or None. Holder and Starting only know those of the symbol table.
@@ -86,5 +89,8 @@ package Program_Image with SPARK_Mode => Off is
    function Holder (Address : Word) return Integer;
    function Starting (Address : Word) return Integer;
    function Entry_At (Address : Word) return Integer;
+
+   --  An index in Objects: the one whose bytes include the address, or None
+   function Object_At (Address : Word) return Integer;
 
 end Program_Image;

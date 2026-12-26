@@ -23,6 +23,7 @@ package body Debug_Lines with SPARK_Mode => Off is
    At_Name                : constant := 16#03#;
    At_Statements          : constant := 16#10#;
    At_Low_PC              : constant := 16#11#;
+   At_High_PC             : constant := 16#12#;
    At_Folder              : constant := 16#1B#;
    At_Abstract_Origin     : constant := 16#31#;
    At_Lower_Bound         : constant := 16#22#;
@@ -32,6 +33,9 @@ package body Debug_Lines with SPARK_Mode => Off is
    At_File                : constant := 16#3A#;
    At_Line                : constant := 16#3B#;
    At_Specification       : constant := 16#47#;
+   At_Ranges              : constant := 16#55#;
+   At_Call_File           : constant := 16#58#;
+   At_Call_Line           : constant := 16#59#;
    At_Linkage_Name        : constant := 16#6E#;
 
    --  An entry as it stands in the file; an entry may refer to another one for its name. Origin is the offset of that
@@ -65,21 +69,26 @@ package body Debug_Lines with SPARK_Mode => Off is
       Into   : Word;
    end record;
    package Early_Vectors is new Ada.Containers.Vectors (Positive, Early_Copy);
-   package Name_Vectors is new Ada.Containers.Vectors (Positive, Unbounded_String);
+
+   function "<" (A, B : Span) return Boolean is (A.First < B.First);
+   package Span_Sorting is new Span_Vectors.Generic_Sorting;
+   package Name_Maps is new Ada.Containers.Ordered_Maps (Unbounded_String, Positive);
 
    --  .debug_info is a tree of entries for each unit. What attributes an entry has, and in what form, is in
    --  .debug_abbrev, under the number the entry starts with. Attributes have no length of their own, so each one has to
    --  be read to get to the next; that is why an unknown form ends it all.
    --  First all units are read into Items and Early, then these are turned into Entities and Copies, when every offset
    --  can be looked up.
-   procedure Load is
+   procedure Load (Lines : Boolean := False) is
       Info    : constant Section := Find (".debug_info");
       Abbrev  : constant Section := Find (".debug_abbrev");
       Strings : constant Section := Find (".debug_str");
       Table   : constant Section := Find (".debug_line");
+      Ranges  : constant Section := Find (".debug_ranges");
       Items   : Item_Maps.Map;
       Early   : Early_Vectors.Vector;
       Shapes  : Shape_Maps.Map;
+      Numbers : Name_Maps.Map;                              --  of Debug_Lines.Files
 
       --  In the functions from here to Line_Text, P is a position in the file and moves on.
       function Byte (P : in out Natural) return Natural is
@@ -130,7 +139,7 @@ package body Debug_Lines with SPARK_Mode => Off is
 
       --  Names of the files of a unit, with folders, from the header of its line number table at At_Offset in
       --  .debug_line. Home is the folder of the compilation. Empty for a table in another version.
-      function Files (At_Offset : Natural; Home : String) return Name_Vectors.Vector is
+      function Files_Of (At_Offset : Natural; Home : String) return Name_Vectors.Vector is
          P       : Natural := Table.Offset + At_Offset;
          Lengths : Natural;
          Folders : Name_Vectors.Vector;
@@ -165,7 +174,116 @@ package body Debug_Lines with SPARK_Mode => Off is
                end;
             end loop;
          end return;
-      end Files;
+      end Files_Of;
+
+      --  The index of a file name in Files, where it is put if it is new
+      function File_Number (Known : Name_Vectors.Vector; File : Natural) return Natural is
+      begin
+         if File not in 1 .. Known.Last_Index then
+            return 0;
+         elsif not Numbers.Contains (Known (File)) then
+            Files.Append (Known (File));
+            Numbers.Include (Known (File), Files.Last_Index);
+         end if;
+         return Numbers (Known (File));
+      end File_Number;
+
+      --  Fills Spans from the line number program behind the header at At_Offset. The program is run as the standard
+      --  describes it; each row it makes holds up to the next one of the sequence.
+      procedure Read_Lines (At_Offset : Natural; Known : Name_Vectors.Vector) is
+         P       : Natural := Table.Offset + At_Offset;
+         Last    : constant Natural := P + 4 + Natural (U32 (P));
+         Version : constant Natural := U16 (P + 4);
+         Lengths : Natural;                                 --  where those of the standard opcodes are
+         Step, Base, Width, First_Special, Code, Next : Natural;
+         Address : Word := 0;
+         File    : Natural := 1;
+         Line    : Integer := 1;
+         Open    : Boolean := False;                        --  there is a row before this one
+         Row     : Span;
+
+         procedure Add_Row is
+         begin
+            if Open and then Address > Row.First then
+               Row.Next := Address;
+               Spans.Append (Row);
+            end if;
+            if not Open or else Address > Row.First or else Line > 0 then
+               Row := (Address, Address, File_Number (Known, File), Integer'Max (0, Line));
+            end if;
+            Open := True;
+         end Add_Row;
+
+         function Signed (B : Natural) return Integer is (if B > 127 then B - 256 else B);
+
+         function Signed_Number return Integer is
+            R     : Word := 0;
+            Shift : Natural := 0;
+            B     : Natural;
+         begin
+            loop
+               B := Byte (P);
+               if Shift < 32 then
+                  R := R or Shift_Left (Word (B mod 128), Shift);
+               end if;
+               Shift := Shift + 7;
+               exit when B < 128;
+            end loop;
+            if B >= 64 and then Shift < 32 then
+               R := R or Shift_Left (Word'Last, Shift);
+            end if;
+            return (if R < 2 ** 31 then Integer (R) else -Integer (not R) - 1);
+         end Signed_Number;
+      begin
+         if Version not in 2 .. 4 then
+            return;
+         end if;
+         Next := P + 10 + Natural (U32 (P + 6));            --  the program
+         P := P + 10;
+         Step := Byte (P);
+         P := P + (if Version >= 4 then 2 else 1);          --  operations per instruction; default_is_stmt
+         Base := Byte (P);
+         Width := Byte (P);
+         First_Special := Byte (P);
+         Lengths := P;
+         P := Next;
+         while P < Last loop
+            Code := Byte (P);
+            if Code >= First_Special then
+               Address := Address + Word (Step * ((Code - First_Special) / Width));
+               Line := Line + Signed (Base) + (Code - First_Special) mod Width;
+               Add_Row;
+            else
+               case Code is
+                  when 0 =>
+                     Next := Count (P);
+                     Next := P + Next;
+                     case Byte (P) is
+                        when 1 =>                           --  end of a sequence
+                           Line := 0;
+                           Add_Row;
+                           Open := False;
+                           Address := 0;
+                           File := 1;
+                           Line := 1;
+                        when 2      => Address := (if Next - P = 2 then Word (U16 (P)) else U32 (P));
+                        when others => null;
+                     end case;
+                     P := Next;
+                  when 1 => Add_Row;
+                  when 2 => Address := Address + Word (Step) * Number (P);
+                  when 3 => Line := Line + Signed_Number;
+                  when 4 => File := Count (P);
+                  when 8 => Address := Address + Word (Step * ((255 - First_Special) / Width));
+                  when 9 => Address := Address + Word (Word_16 (P));
+                  when others =>
+                     for I in 1 .. U8 (Lengths + Code - 1) loop
+                        Skip (P);
+                     end loop;
+               end case;
+            end if;
+         end loop;
+      end Read_Lines;
 
       type Datum is record
          --  a number, an address, a file position of a text or an offset in .debug_info
@@ -232,6 +350,45 @@ package body Debug_Lines with SPARK_Mode => Off is
          Parents : Holders.Vector;                          --  the same: the entry they belong to
          Q, Code : Natural;
          No_Code : constant Word := Word'Last;
+         Start   : Word := 0;                               --  of the unit's code
+
+         --  Pieces of an inlined copy, from the attributes of its entry. What is an offset in .debug_info for now.
+         procedure Add_Pieces (It : Item; High : Word; High_Is_Size : Boolean; At_Ranges, File, Line : Natural) is
+            P    : Natural;
+            A, B : Word;
+            One  : Piece := (It.Origin, 0, 0, File_Number (Known, File), Line, Natural (Around.Length));
+            Home : Word := Start;
+
+            procedure Add (First, Next : Word) is
+            begin
+               if Next > First then
+                  One.First := First;
+                  One.Next := Next;
+                  Pieces.Append (One);
+               end if;
+            end Add;
+         begin
+            if It.Placed then
+               Add (It.Address, (if High_Is_Size then It.Address + High else High));
+            elsif At_Ranges < Ranges.Size then
+               P := Ranges.Offset + At_Ranges;
+               loop
+                  if Address_Size = 2 then
+                     A := Word (Word_16 (P));
+                     B := Word (Word_16 (P));
+                  else
+                     A := Word_32 (P);
+                     B := Word_32 (P);
+                  end if;
+                  exit when A = 0 and then B = 0;
+                  if A = (if Address_Size = 2 then 16#FFFF# else Word'Last) then
+                     Home := B;
+                  else
+                     Add (Home + A, Home + B);
+                  end if;
+               end loop;
+            end if;
+         end Add_Pieces;
       begin
          Q := Abbrev.Offset + Codes;
          loop
@@ -252,6 +409,10 @@ package body Debug_Lines with SPARK_Mode => Off is
                A, Tag   : Natural;
                Children : Boolean;
                Name, Form, Statements, File : Natural := 0;
+               Call_File, Call_Line : Natural := 0;
+               At_Range : Natural := Natural'Last;
+               High     : Word := 0;
+               Is_Size  : Boolean := False;                 --  High is
                Has_Statements : Boolean := False;
                D        : Datum;
                It       : Item;
@@ -304,13 +465,23 @@ package body Debug_Lines with SPARK_Mode => Off is
                            when At_Low_PC =>
                               It.Placed := True;
                               It.Address := D.Value;
+                           when At_High_PC =>
+                              High := D.Value;
+                              Is_Size := Form /= 16#01#;
+                           when At_Ranges => At_Range := Natural (D.Value);
+                           when At_Call_File => Call_File := Natural (D.Value);
+                           when At_Call_Line => Call_Line := Natural (D.Value);
                            when At_Abstract_Origin | At_Specification => It.Origin := Natural (D.Value);
                            when others => null;
                         end case;
                      end if;
                   end loop;
                   if Around.Is_Empty and then Has_Statements then          --  the unit itself
-                     Known := Files (Statements, To_String (Folder));
+                     Known := Files_Of (Statements, To_String (Folder));
+                     Start := It.Address;
+                     if Lines then
+                        Read_Lines (Statements, Known);
+                     end if;
                   end if;
                   if Tag = Tag_Subprogram then
                      if File in 1 .. Known.Last_Index then
@@ -331,6 +502,9 @@ package body Debug_Lines with SPARK_Mode => Off is
                   elsif Tag = Tag_Inlined_Subroutine and then not Around.Is_Empty
                     and then Around.Last_Element /= No_Code then
                      Early.Append (Early_Copy'(It.Origin, Around.Last_Element));
+                     if Lines then
+                        Add_Pieces (It, High, Is_Size, At_Range, Call_File, Call_Line);
+                     end if;
                   end if;
                   if Children then
                      Parents.Append (Word (Here));
@@ -462,8 +636,15 @@ package body Debug_Lines with SPARK_Mode => Off is
             end if;
          end if;
       end loop;
+      for X of Pieces loop
+         X.What := (if Index.Contains (X.What) then Index (X.What) else 0);
+      end loop;
+      Span_Sorting.Sort (Spans);
       for C in Shapes.Iterate loop
          if Shapes (C).Tag = Tag_Variable and then Shapes (C).Placed and then Shapes (C).Address > 0 then
+            if Lines and then Length (Shapes (C).File) > 0 then
+               Variables.Append (Variable'(Shapes (C).Address, File_Number ([Shapes (C).File], 1), Shapes (C).Line));
+            end if;
             Look (Shapes (C).Of_Type, To_String (Shapes (C).Name), Shapes (C).Address, 1);
          end if;
       end loop;
@@ -477,6 +658,10 @@ package body Debug_Lines with SPARK_Mode => Off is
       Entities.Clear;
       Copies.Clear;
       Stacks.Clear;
+      Files.Clear;
+      Spans.Clear;
+      Pieces.Clear;
+      Variables.Clear;
    end Unload;
 
 end Debug_Lines;

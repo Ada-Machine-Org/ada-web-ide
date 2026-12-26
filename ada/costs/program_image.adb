@@ -190,8 +190,24 @@ package body Program_Image with SPARK_Mode => Off is
       return Subprograms.Last_Index;
    end Entry_At;
 
-   --  Fills Marks and Subprograms from the symbol table, whose entries have 16 bytes: name, value, size (4 bytes each),
-   --  type and binding, visibility (1 each), section (2). The first entry is empty.
+   function Object_At (Address : Word) return Integer is
+      Low, Mid : Integer := 0;
+      High     : Integer := Objects.Last_Index;
+   begin
+      while Low <= High loop
+         Mid := (Low + High) / 2;
+         if Objects (Mid).Address <= Address then
+            Low := Mid + 1;
+         else
+            High := Mid - 1;
+         end if;
+      end loop;
+      return (if High >= 0 and then Address - Objects (High).Address < Word (Integer'Max (1, Objects (High).Size))
+              then High else None);
+   end Object_At;
+
+   --  Fills Marks, Objects and Subprograms from the symbol table, whose entries have 16 bytes: name, value, size (4
+   --  bytes each), type and binding, visibility (1 each), section (2). The first entry is empty.
    procedure Read_Symbols (Table : Part) is
       Strings : constant Natural := Parts (Table.Link).Offset;
       Found   : Subprogram_Vectors.Vector;
@@ -220,17 +236,36 @@ package body Program_Image with SPARK_Mode => Off is
             Home      : constant Natural := U16 (At_Symbol + 14);
             Address   : constant Word := (if Kind = Thumb and then Info mod 16 = 2 then Value and not 1 else Value);
          begin
-            if Home = 0 or else Home > Parts.Last_Index or else not Holds_Code (Parts (Home)) then
+            if Home = 0 or else Home > Parts.Last_Index then
+               null;
+            elsif Info mod 16 = 1 and then (Parts (Home).Flags and Loaded) /= 0 then          --  STT_OBJECT
+               Objects.Append (Subprogram'(To_Unbounded_String (Name), Address, Size, True));
+
+               --  There are no marks for data on AVR. A table of the compiler's library has no size: it ends at the next
+               --  symbol.
+               if Kind = AVR and then Holds_Code (Parts (Home)) then
+                  Marks.Append (Mark'(Address, True));
+                  if Size > 0 then
+                     Marks.Append (Mark'(Address + Word (Size), False));
+                  end if;
+               end if;
+            elsif not Holds_Code (Parts (Home)) then
                null;
             elsif Is_Mark (Name) then
                Marks.Append (Mark'(Address, Name (2) = 'd'));
-            elsif Is_Subprogram (Name, Info mod 16, Info / 16, Size) and then Place (Address, 2) > 0 then
-               Found.Append (Subprogram'(To_Unbounded_String (Name), Address, Size, Size > 0));
+            else
+               if Kind = AVR and then Info mod 16 in 0 | 2 then
+                  Marks.Append (Mark'(Address, False));
+               end if;
+               if Is_Subprogram (Name, Info mod 16, Info / 16, Size) and then Place (Address, 2) > 0 then
+                  Found.Append (Subprogram'(To_Unbounded_String (Name), Address, Size, Size > 0));
+               end if;
             end if;
          end;
       end loop;
       Mark_Sorting.Sort (Marks);
       Subprogram_Sorting.Sort (Found);
+      Subprogram_Sorting.Sort (Objects);
       for S of Found loop
          if Subprograms.Is_Empty or else Subprograms.Last_Element.Address /= S.Address then
             Subprograms.Append (S);
@@ -303,6 +338,7 @@ package body Program_Image with SPARK_Mode => Off is
       Parts.Clear;
       Marks.Clear;
       Subprograms.Clear;
+      Objects.Clear;
       Listed := -1;
    end Unload;
 

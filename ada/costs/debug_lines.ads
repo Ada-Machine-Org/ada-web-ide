@@ -5,9 +5,10 @@ with Ada.Strings.Unbounded;
 with Program_Image;
 
 --  What the debug information (DWARF 2 to 4, as GNAT-LLVM writes it) says about subprograms: where each is in the
---  source, and which ones were merged into others; and about tasks: how large their stacks are. Units in another
---  version are passed over. Costs uses it to find the declarations of the project in the program. The format is
---  described in "DWARF Debugging Information Format", version 4 (dwarfstd.org).
+--  source, and which ones were merged into others; about tasks: how large their stacks are; and, if asked for, which
+--  line each instruction comes from. Units in another version are passed over. Costs uses it to find the declarations
+--  of the project in the program, Listings to put instructions under their lines. The format is described in "DWARF
+--  Debugging Information Format", version 4 (dwarfstd.org).
 package Debug_Lines with SPARK_Mode => Off is
 
    use Ada.Strings.Unbounded;
@@ -26,7 +27,7 @@ package Debug_Lines with SPARK_Mode => Off is
    --  What was inlined into Into; each pair once, however many copies there are
    type Copy is record
       What : Positive;                                      --  index in Entities
-      Into : Program_Image.Word;                                   --  Address of the subprogram that holds it
+      Into : Program_Image.Word;                            --  Address of the subprogram that holds it
    end record;
    package Copy_Vectors is new Ada.Containers.Vectors (Positive, Copy);
 
@@ -43,6 +44,38 @@ package Debug_Lines with SPARK_Mode => Off is
    end record;
    package Stack_Vectors is new Ada.Containers.Vectors (Positive, Task_Stack);
 
+   --  From here to Variables: only with Load (Lines => True).
+   --  The instructions from First up to, not including, Next come from Line of a file, or from no single line if it
+   --  is 0. File is an index in Files, which has names with folders.
+   type Span is record
+      First, Next : Program_Image.Word := 0;
+      File, Line  : Natural := 0;
+   end record;
+   package Span_Vectors is new Ada.Containers.Vectors (Positive, Span);
+   package Name_Vectors is new Ada.Containers.Vectors (Positive, Unbounded_String);
+
+   --  The instructions of one inlined copy of What, or some of them, as such a copy may be in several pieces. File and
+   --  Line: where it is called. A copy within a copy comes later in Pieces and has a higher Level.
+   type Piece is record
+      What        : Natural := 0;                           --  index in Entities; 0 if it has no name
+      First, Next : Program_Image.Word := 0;
+      File, Line  : Natural := 0;
+      Level       : Natural := 0;
+   end record;
+   package Piece_Vectors is new Ada.Containers.Vectors (Positive, Piece);
+
+   --  Where a variable with a fixed address is declared
+   type Variable is record
+      Address    : Program_Image.Word := 0;
+      File, Line : Natural := 0;
+   end record;
+   package Variable_Vectors is new Ada.Containers.Vectors (Positive, Variable);
+
+   Files     : Name_Vectors.Vector;
+   Spans     : Span_Vectors.Vector;                         --  by address
+   Pieces    : Piece_Vectors.Vector;
+   Variables : Variable_Vectors.Vector;
+
    Entities : Entity_Vectors.Vector;
    Copies   : Copy_Vectors.Vector;
 
@@ -50,11 +83,11 @@ package Debug_Lines with SPARK_Mode => Off is
    --  in no way that could be read here.
    Stacks   : Stack_Vectors.Vector;
 
-   --  Fills Entities, Copies and Stacks from the file in Program_Image. All stay empty if there is no debug information
-   --  or if it has a form of data that is not known here.
-   procedure Load;
+   --  Fills Entities, Copies and Stacks from the file in Program_Image, with Lines also the others. All stay empty if
+   --  there is no debug information or if it has a form of data that is not known here.
+   procedure Load (Lines : Boolean := False);
 
-   --  Empties Entities and Copies
+   --  Empties them all
    procedure Unload;
 
 end Debug_Lines;
