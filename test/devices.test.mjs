@@ -62,8 +62,10 @@ test('names, numbers and rates come from the source', () => {
   const a = analyse(project('climate_station'), library), e = events(a, 'uno'); assert.deepEqual([...e].map(([n, l]) => [n, l.map(s => `${s.unit.name}.${s.name}`).join()]), [[0x1000, 'Events.Measured'], [0x1001, 'Events.Sensor_Lost'], [0x1002, 'Events.Alarm_Raised'], [0x1003, 'Events.Alarm_Cleared']])
   assert.equal(baudOf(a, 'uno'), 9600); assert.equal(baudOf(a, 'pico'), 115200); assert.equal(baudOf(analyse(project('blink'), library), 'uno'), null)
 })
+/** Waits for something to happen, however busy the machine is. */
+const until = async f => { for (let i = 0; i < 500 && !f(); i++) await wait(10) }
 test('a monitor reads a port, says when it is gone, and gives it back', async () => {
-  const p = new FakePort(), rows = []; let over = null; const m = new Monitor(p, { baud: 9600, known, rows: l => rows.push(...l), ended: e => { over = e } }); await m.open(); p.say(event(0x1000, 1)); p.say(65); await wait(150); assert.deepEqual(rows.map(r => r.kind), ['event', 'text'])
-  m.show('hex'); p.say(event(0x1000, 1)); await wait(150); assert.equal(rows.at(-1).text, '02 10 00 00 00 00 01'); await m.close(); assert.equal(p.isOpen, false); assert.equal(over, null)
-  await m.open(); p.unplug(); await wait(20); assert.match(over.title, /broke off/); await m.close()
+  const p = new FakePort(), rows = []; let over = null; const m = new Monitor(p, { baud: 9600, known, rows: l => rows.push(...l), ended: e => { over = e } }); await m.open(); p.say(event(0x1000, 1)); p.say(65); await until(() => rows.length > 1); assert.deepEqual(rows.map(r => r.kind), ['event', 'text'])
+  m.show('hex'); const n = rows.length; p.say(event(0x1000, 1)); await until(() => rows.length > n); assert.equal(rows.at(-1).text, '02 10 00 00 00 00 01'); await m.close(); assert.equal(p.isOpen, false); assert.equal(over, null)
+  await m.open(); p.unplug(); await until(() => over); assert.match(over.title, /broke off/); await m.close()
 })

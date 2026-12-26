@@ -17,11 +17,11 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
 | Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking) and the Uno (light); its messages appear among the problems. ESP32-C3 and embedded are simulated |
 | Git or disk | Git over the hosts' APIs or a proxy; folders over the File System Access API | **Simulated** |
-| WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB); Uno, ESP32-C3 and the monitor are simulated |
+| WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **The Uno** (Web Serial) and the monitor of both work in emulators, not yet tried on boards. ESP32-C3 is simulated |
 | Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
 | One procedure outside packages | Exactly one library-level procedure, called `Main` or like the project. A second one is refused in the package dialog and reported if typed or pasted | Works |
 | Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
-| Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works; flashing is real for the Pico, else simulated |
+| Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works; flashing is real for the Pico and the Uno, else simulated |
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
@@ -50,7 +50,7 @@ A runtime that was lowered because of a target returns when that target is desel
 
 **Refactoring.** Every refactoring is computed, applied to a copy and analysed again for all variants of `Board`, including those of targets that are not selected. If that introduces an error or makes a name mean something else, it is refused with the reason. One Undo takes it back in every package.
 
-**Serial monitor.** Ada Machine logs numbers, not text. The monitor translates them into the names declared in the source (`Events.Alarm_Raised`), and a click leads to the declaration.
+**Serial monitor.** Ada Machine logs numbers, not text. The monitor translates them into the names declared in the source (`Events.Alarm_Raised`), and a click leads to the declaration. An event is 7 bytes without a mark where it begins: level, number, value. The monitor takes pauses and the numbers declared in the source as boundaries. The rate comes from `Baud_Hz` in package `Board`.
 
 **Keys.** Chrome does not hand over Ctrl+N, Ctrl+T or Ctrl+W, so nothing depends on them. Ctrl+Alt is avoided because it is AltGr on many European keyboards.
 
@@ -71,8 +71,8 @@ src/ada/       parser, formatter, symbol model, refactorings   real, no dependen
 src/platform/  targets, runtimes, presets, project analysis    real
 src/compiler/  calls GNAT, binder and linker in workers        real
 compiler/      the compiler and one library per board and runtime
-src/device/    upload to the Pico over WebUSB                  real
-src/sim/       other uploads, monitor, missing compilers       simulated
+src/device/    WebUSB and Web Serial for Pico and Uno          real
+src/sim/       ESP32-C3 upload and readings, missing compilers simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects
 ```
@@ -87,7 +87,8 @@ The page is plain ES modules without a build step. Its logic in JavaScript is a 
 |---|---|---|
 | Parser, formatter, symbol model, refactorings | Ada, WebAssembly | `src/ada/` |
 | Projects, targets, runtime limits, Alire manifests and solver, CI templates | Ada, WebAssembly | `src/platform/` |
-| Build plan, upload protocols | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | `src/compiler/`, `src/device/`, `src/sim/` |
+| Upload protocols, the monitor's decoder | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | Done: `ada/devices/`, called from `src/device/` |
+| Build plan | Ada, WebAssembly | `src/compiler/` |
 | Editor, tree, panels, dialogs, browser interfaces | TypeScript | `src/ui/` |
 
 The JavaScript tests describe the expected behaviour and serve as acceptance tests for the Ada version. The product replaces `src/sim` with three interfaces:
@@ -137,14 +138,16 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 
 | Target | Path | State |
 |---|---|---|
-| Pico | WebUSB, PICOBOOT (`2e8a:0003`). **Implemented** in `src/device/pico.js` after pico-sdk's `picoboot.h` and the source of the boot ROM | Windows needs a WinUSB driver installed by hand, Linux a udev rule. Fallback: save a UF2 file to the Pico's drive |
-| Uno | Web Serial, STK500v1 at 115200 baud ([webserial-flasher](https://github.com/vielang/webserial-flasher)) | Straightforward. Clones use other USB ids, so the dialog must not filter strictly |
+| Pico | WebUSB, PICOBOOT (`2e8a:0003`). **Implemented** in `ada/devices/` (protocol) and `src/device/pico.js` (transfers), after pico-sdk's `picoboot.h` and the source of the boot ROM | Windows needs a WinUSB driver installed by hand, Linux a udev rule. Fallback: save a UF2 file to the Pico's drive |
+| Uno | Web Serial, STK500v1. **Implemented** in `ada/devices/` and `src/device/uno.js`, at 115200 baud and at 57600 for the older bootloader | Tested against optiboot and ATmegaBOOT in simavr ([experiment 3](experiments/serial/README.md)), not on a board yet. The dialog shows all ports, because clones use other USB ids |
 | ESP32-C3 | Web Serial, [esptool-js](https://github.com/espressif/esptool-js) | Official library. The Ada runtime is the experimental part |
 
 - **Permission:** Chrome asks once per device, not once per kind of board. It recognises a device again only if that reports a USB serial number; others have to be picked again after they are plugged in.
+- **Uno, broken-off uploads:** the first page holds only a jump to itself until all others are compared, so half a program never runs.
+- **One user per port:** an upload takes the port from the monitor and gives it back.
 - **Pico, broken-off uploads:** the first sector is erased first and written last. The boot ROM starts nothing without it, so the Pico shows up in bootloader mode again. Everything else is compared with the image before that sector is written.
 - **Pico, several boards:** the bootloader's serial number is the same for all Picos of one chip revision, so Chrome's permission covers them all. While an upload waits, the next Pico plugged in with BOOTSEL held is written.
-- **Pico:** PICOBOOT exists only in the bootloader, so BOOTSEL has to be held for every upload until Ada Machine programs can restart into it by themselves. Its monitor needs a USB-serial adapter on GP0/GP1, because the programs do not speak USB yet.
+- **Pico:** PICOBOOT exists only in the bootloader, so BOOTSEL has to be held for every upload until Ada Machine programs can restart into it by themselves. Its monitor needs a 3.3 V USB-serial adapter on GP0/GP1, because the programs do not speak USB yet.
 
 ## Storage
 
@@ -213,7 +216,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators; these native images were not tried on boards** ([results](experiments/native-compiler/README.md)) |
 | 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: the Uno, UART and I2C on real boards, ESP32-C3, moving the build logic from JavaScript to Ada |
-| 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico is implemented and tested against the real boot ROM in an emulator; a real board and Chrome's USB access are the next test** |
+| 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators. Open: the Uno, the monitor, and Chrome's USB and serial access with real boards** |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
@@ -240,3 +243,4 @@ Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-e
 1. Ada Machine gets [its own Alire index](https://github.com/RREE/ada-machine-index), so crate names may repeat those of the community index. With both indexes active, though, alr 2.1.0 takes the highest version from either: `rp2040_hal` then means the community's 2.7.1. Which version ranges keep the two apart?
 2. The repository has no written formatting rules. Are the ones derived from its sources acceptable as the standard?
 3. For shared sessions: who would run the relay and the STUN server, and where?
+4. The log has no mark where an event begins. Could `Machine.Blocking.Log_Sink` send one, so that a reader connected in the middle, or after a lost byte, finds the next event without a pause?
