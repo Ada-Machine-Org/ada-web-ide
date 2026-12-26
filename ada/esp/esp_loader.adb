@@ -125,6 +125,14 @@ package body Esp_Loader is
       end return;
    end Failure;
 
+   --  A board that will never take the program, so that the page can ask for another one
+   function Unfit (Title, Text : String) return JSON.Value is
+   begin
+      return R : constant JSON.Value := Failure (Title, Text & " Nothing was written.") do
+         R.Set ("unfit", True);
+      end return;
+   end Unfit;
+
    By_Hand : constant String :=
      "Hold BOOT, press and let go of RESET, then let go of BOOT, and try again.";
 
@@ -285,15 +293,15 @@ package body Esp_Loader is
          declare
             Number : constant Natural := (if Info'Length < 20 then 2 else Natural (Info (Info'First + 12)));
          begin
-            return Failure ("This is not an ESP32-C3",
-                            "The board reports " & (case Number is
-                                                       when 2      => "an ESP32-S2",
-                                                       when 9      => "an ESP32-S3",
-                                                       when 12     => "an ESP32-C2",
-                                                       when 13     => "an ESP32-C6",
-                                                       when 16     => "an ESP32-H2",
-                                                       when others => "another chip (number" & Number'Image & ")")
-                            & ". Nothing was written.");
+            return Unfit ("This is not an ESP32-C3",
+                          "The board reports " & (case Number is
+                                                     when 2      => "an ESP32-S2",
+                                                     when 9      => "an ESP32-S3",
+                                                     when 12     => "an ESP32-C2",
+                                                     when 13     => "an ESP32-C6",
+                                                     when 16     => "an ESP32-H2",
+                                                     when others => "another chip (number" & Number'Image & ")")
+                          & ".");
          end;
       end if;
       for I in 0 .. 7 loop
@@ -301,8 +309,7 @@ package body Esp_Loader is
       end loop;
       --  Bit 0: signed programs only. Bit 2: hardly any commands. An odd number of ones: encrypted programs only.
       if (Info (Info'First) and 5) /= 0 or else Ones mod 2 = 1 then
-         return Failure ("This board is locked",
-                         "Its fuses are set so that it takes only signed or encrypted programs. Nothing was written.");
+         return Unfit ("This board is locked", "Its fuses are set so that it takes only signed or encrypted programs.");
       end if;
       return Go_To (Calm_Watchdogs);
    end Identified;
@@ -349,7 +356,7 @@ package body Esp_Loader is
    function Refused (Code : Byte) return JSON.Value is
    begin
       if Phase = Identify then                             --  older chips do not know the question
-         return Failure ("This is not an ESP32-C3", "The board does not say which chip it has. Nothing was written.");
+         return Unfit ("This is not an ESP32-C3", "The board does not say which chip it has.");
       elsif Phase in Write_Rest | Write_First and then Tries < Data_Tries then
          Tries := Tries + 1;
          return Send;

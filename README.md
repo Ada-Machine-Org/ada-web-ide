@@ -28,7 +28,7 @@ The first Check or Upload loads the compiler, about 16 MB for one board. Drafts 
 3. Open Targets, add ESP32-C3 and remove Uno. Runtime now offers light-tasking. Choose it, add Uno again, and the runtime drops back to light.
 4. In `Main`, change `Healthy : Boolean;` to `Healthy : Boolean := 3;` and press Check. The compiler's message appears at its place.
 5. Undo it, press Check and save the UF2 file for the Pico.
-6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes on the Pico and the Uno. There are no costs for the ESP32-C3 yet. The command Costs lists them all.
+6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes on the Pico and the Uno. The command Costs lists them all. There are no costs for the ESP32-C3 yet.
 7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
 8. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
 

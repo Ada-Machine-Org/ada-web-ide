@@ -53,7 +53,7 @@ export async function write(port, image, progress = () => {}) {
       } catch (e) { console.info('The port:', e.message); line.gone = true }
       r = esp.exchange('next', { ms, gone: line.gone && !got.length }, got)
     }
-    if (r.value.state === 'failed') { try { await signal(r.value.lines ?? []) } catch (e) { console.info('The port:', e.message) } throw new UploadError(r.value.title, r.value.text) }
+    if (r.value.state === 'failed') { try { await signal(r.value.lines ?? []) } catch (e) { console.info('The port:', e.message) } throw Object.assign(new UploadError(r.value.title, r.value.text), { unfit: !!r.value.unfit }) }
     progress('Start', 1); return { started: r.value.started, text: r.value.text ?? null }
   } finally { await Promise.race([(async () => line ? line.close() : port.close())().catch(() => {}), sleep(1000)]) }
 }
