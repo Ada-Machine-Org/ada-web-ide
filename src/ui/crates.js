@@ -24,9 +24,9 @@ function install(app, crates) {
 }
 /** After a project was opened: crates that were loaded earlier are still in this browser. Nothing is fetched. */
 export async function restore(app) {
-  const project = app.project, all = project.lock?.crates || [], l = app.library.crates, fits = l.filter(c => !c.index || all.some(r => isOf(c, r)))
+  const project = app.project, plan = planned(project), l = app.library.crates, fits = l.filter(c => !c.index || plan.some(r => isOf(c, r)))
   if (fits.length !== l.length) { l.splice(0, l.length, ...fits); app.dirty = true; if (app.doc) app.refresh() }
-  const plan = planned(project); if (!plan.length || loaded(project, app.library).length === plan.length) return
+  if (!plan.length || loaded(project, app.library).length === plan.length) return
   try { const crates = await alire(app).sources(plan, reserved(app), { online: false }); if (app.project === project && samePlan(plan, planned(project))) { install(app, crates); app.refresh() } } catch (e) { if (e.kind !== 'missing') console.warn(e) }
 }
 /** A crate comes as a step that Undo takes back together with its versions. */
@@ -63,7 +63,7 @@ export function addCrate(app) {
     notes.set(c.name, { text: 'Looking for versions that fit' }); draw()
     const said = lock => { const also = planned({ crates: [...app.project.crates, c.name], lock }, [c.name]).length - 1; return `${c.name} added${also ? `, with ${plural(also, 'crate')} it needs` : ''}. Write "with" and it completes.` }
     try { if (await bring(app, c.name, text => { notes.set(c.name, { text }); draw() }, said)) notes.delete(c.name) }
-    catch (e) { notes.set(c.name, { text: say(e), bad: true, byName: true }) }
+    catch (e) { notes.set(c.name, { text: say(e), bad: true, byName: true }); if (!list.isConnected) toast(notes.get(c.name).text, 'error') }      // the dialog was closed meanwhile
     draw()
   }
   const byName = c => { if (join(app, c.name, `${c.name} added by name only. Its names are accepted unchecked, and programs that use it cannot be built here.`)) notes.delete(c.name); draw() }

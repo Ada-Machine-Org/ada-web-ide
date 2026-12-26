@@ -270,6 +270,18 @@ const scenes = [
     // The project's own package would take the place of the crate's.
     await blink({ docs: { 'bits#spec': 'package Bits is\n   X : constant Integer := 1;\nend Bits;\n' } }); assert.match(await add('littlefs', null), /This project has a package Bits, and so has crate bits\. Rename yours first\./); assert.deepEqual(await now(), none)
   }],
+  ['a crate that arrives while somebody types leaves the text and the cursor alone', { quiet: /ERR_FAILED/ }, async (t, p) => {
+    const g = await fakeGitHub(p); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); const crates = () => t.app(() => adaIde.app.project.crates.join()), has = async w => (await t.text()).includes(w)
+    const start = async n => { await p.click('#add-crate'); await p.locator('#crate-q').fill(n); await adding(p, n).click(); await t.wait(50); await t.key('Escape') }, word = 'Counter_Of_Everything_That_Was_Typed_While_It_Was_Loading'
+    await t.cursor('main#body', 'Period_Ms'); await p.locator('.cm-content').focus(); await p.keyboard.type('Early_'); g.slow = 200; await start('littlefs'); await t.cursor(null, 'begin'); await p.keyboard.type(word, { delay: 60 }); await t.wait(700); assert.equal(await crates(), 'littlefs'); assert.ok(await has(word + 'begin')); assert.ok(await has('Early_Period_Ms'))
+    // Undo takes back what was typed since, then the crate, then what was typed before it; Redo the other way round.
+    const back = async (key, done) => { for (let i = 0; i < 40 && !await done(); i++) await t.key(key); assert.ok(await done(), key) }
+    await t.app(() => adaIde.app.editor.select(0, 0, true)); await t.wait(600); await p.keyboard.type('--  late'); await t.key('Control+z'); assert.ok(!await has('late')); assert.equal(await crates(), 'littlefs'); await back('Control+z', async () => await crates() === ''); assert.ok(await has('Early_Period_Ms')); await back('Control+z', async () => !await has('Early_')); assert.equal(await crates(), ''); await back('Control+y', async () => await crates() === 'littlefs'); assert.ok(await has('Early_Period_Ms'))
+    // Reading a crate goes on when another one comes, and ends when this one goes.
+    g.slow = 0; await t.app(() => adaIde.app.open('crate:littlefs/littlefs.ads')); await start('streamer'); await p.locator('#toast', { hasText: 'streamer added' }).waitFor(); assert.equal(await t.doc(), 'crate:littlefs/littlefs.ads'); await t.key('Control+z'); assert.equal(await crates(), 'littlefs'); await p.locator('#crates button', { hasText: 'littlefs' }).click(); await p.locator('.menu >> text=Remove crate').click(); await t.wait(200); assert.equal(await t.doc(), 'main#body')
+    // The names of a crate that is gone are free, and a crate that fails says so when its dialog is closed.
+    assert.equal(await t.app(() => adaIde.app.newPackage('Bits')), null); g.slow = 300; await start('old_friend'); await p.locator('#toast', { hasText: 'This project has a package Bits, and so has crate bits.' }).waitFor()
+  }],
   ['crates that cannot be used say why', { quiet: /ERR_FAILED/ }, async (t, p) => {
     const g = await fakeGitHub(p); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['pico']; a.load(P, { kind: 'browser' }) }); await p.click('#add-crate'); g.down = true
     await p.locator('#crate-q').fill('with_c'); await adding(p, 'with_c').click(); await p.locator('text=GitHub cannot be reached').waitFor(); g.down = false; await p.locator('.card button', { hasText: 'Try again' }).or(adding(p, 'with_c')).first().click(); await p.locator('text=parts in C or assembler').waitFor(); await t.shot('crate-refused')
