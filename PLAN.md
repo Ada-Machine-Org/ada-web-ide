@@ -16,7 +16,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml` and file names are derived and never edited | Works |
 | Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
 | Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks, so far only in an emulator); its messages appear among the problems. ESP32-C3 with tasks and embedded are simulated |
-| Git or disk | Git over the hosts' APIs or a proxy; folders over the File System Access API | **Simulated** |
+| Git or disk | Git over the REST APIs of github.com and gitlab.com, without a proxy; folders over the File System Access API | **Works.** Committing has only been tried against imitations of both hosts |
 | WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **Uno and ESP32-C3** (Web Serial) and the monitor work in emulators, not yet tried on boards |
 | Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
 | One procedure outside packages | Exactly one library-level procedure, called `Main` or like the project. A second one is refused in the package dialog and reported if typed or pasted | Works |
@@ -72,6 +72,7 @@ src/platform/  targets, runtimes, presets, project analysis    real
 src/compiler/  calls GNAT, binder and linker in workers        real
 compiler/      the compiler and one library per board and runtime
 src/device/    WebUSB and Web Serial for the three boards      real
+src/storage/   folders, GitHub and GitLab                      real
 src/sim/       builds without a compiler and their uploads     simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects
@@ -151,8 +152,10 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 
 ## Storage
 
-- **Disk:** Chrome's folder access, Chromium only. The IDE keeps the folder handle and offers "Reconnect" after a restart. Installed as an app, the permission can persist. Recent Chrome versions block writing to `.git`, so Git data stays in browser storage and only the sources are mirrored to the folder.
-- **Git:** github.com and gitlab.com do not allow Git transfers directly from web pages. Either use their REST APIs or run a small proxy. GitLab sign-in works without a server; GitHub needs a small service for the token exchange, or a personal access token.
+- **Files:** `alire.toml` at the root, packages in `src/`, one variant of `Board` in `boards/<target>/`. Targets and runtime stand in comments of `alire.toml`, because Alire refuses keys it does not know; crates are its dependencies. In a manifest that somebody edited, only these change. Other derived files are updated unless they were edited by hand. The Ada module `storage` decides what belongs to a project, what has to be written and how versions are merged.
+- **Disk:** Chrome's folder access, Chromium only. The IDE keeps the folder handle and offers Reconnect after a reload. It writes only the project's own files, compares them before writing, and never opens `.git`. Changes by other programs are noticed when the page gets the focus.
+- **Git:** the REST APIs of github.com and gitlab.com, directly from the page. Public repositories open without a token. Committing needs a personal access token, which is kept in memory only: on GitHub Contents: Read and write for the one repository, on GitLab the scope `api`. Sign-in without a token would need a small service for GitHub.
+- **Conflicts:** versions are merged by declaration, statements by lines. Where both sides changed the same place, the person chooses. Nothing is pushed by force.
 - **Alire:** the index can be read from the browser. Crate archives on GitHub cannot, but single files can, from `raw.githubusercontent.com` at the commit the index pins. That covers crates hosted on GitHub without a proxy; others need one or a mirror. The Ada Machine crates are not in the index yet. Its `rp2040_hal` and `bme280` are different crates with the same names, which needs a decision before Ada Machine publishes.
 
 ## Costs of each subprogram
@@ -207,7 +210,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 ## Data protection (GDPR / DSGVO)
 
 - Git commits contain names and e-mail addresses. In a public repository they are visible to everyone and practically permanent. The commit dialog says so.
-- Access tokens and USB serial numbers can be personal data. Keep tokens in memory by default, and do not send serial numbers anywhere.
+- Access tokens and USB serial numbers can be personal data. Keep tokens in memory by default, and do not send serial numbers anywhere. Opening or committing shows the host the person's IP address; the dialog says so.
 - A Git or crate proxy processes addresses, tokens and source code. Whoever runs it needs a legal basis, a privacy notice and a deletion period, and usually a processing agreement with the hosting company. Prefer the hosts' APIs without a proxy, and do not log request contents.
 - **Shared sessions:** the participants, the relay and the STUN server can see IP addresses, and source, names and cursor positions can be personal data. Before a session starts, the IDE says so and asks. Names are free to choose and need not be real. Whoever runs the relay needs a legal basis and a privacy notice, and should log nothing. The sentence that source stays in this browser then holds only outside a session.
 - Fonts and editor are part of the page, so opening it contacts no third party. Keep it that way.
@@ -219,7 +222,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators; these native images were not tried on boards** ([results](experiments/native-compiler/README.md)) |
 | 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: the Uno, UART and I2C on real boards, moving the build logic from JavaScript to Ada |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators. Open: the Uno, the monitor, and Chrome's USB and serial access with real boards** |
-| 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
+| 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts. **Works; reading was checked against the real hosts, committing only against imitations. Next: a commit to a real test repository, and a real folder on Windows, macOS and Linux** |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the experiment](#parser) succeeds, else the symbol model |

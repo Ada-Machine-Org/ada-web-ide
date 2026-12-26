@@ -6,7 +6,8 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 **Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico; everything else has only been run in emulators so far.
 **Upload** goes to the Pico over WebUSB and to the Uno and the ESP32-C3 over Web Serial, and the **serial monitor** shows what they report, in Chrome and Edge. Uno, ESP32-C3 and the monitor have been tested with the real bootloaders in emulators, not with boards.
-**Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them; Git, folder access.
+**Storage:** folders on this computer (Chrome and Edge) and repositories on github.com and gitlab.com. Committing has only been tried against imitations of these hosts.
+**Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them.
 
 **Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
 
@@ -14,7 +15,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages, upload, Ada modules
+npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, Ada modules
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
@@ -30,7 +31,8 @@ The first Check or Upload loads the compiler, about 16 MB for one board. Drafts 
 5. Undo it, press Check and save the UF2 file for the Pico.
 6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes on the Pico and the Uno. The command Costs lists them all. There are no costs for the ESP32-C3 yet.
 7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
-8. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
+8. Press Store and choose an empty folder, or open a public repository with Open from Git.
+9. With a real Pico: open the project Blink, press Upload, hold BOOTSEL while plugging in the Pico and press Connect Pico. The next time, plugging it in with BOOTSEL held is enough.
 
 ## Upload to the ESP32-C3
 
@@ -73,7 +75,7 @@ npm test
 
 ## Privacy
 
-Your source is compiled in the browser and stays there. The site is hosted on GitHub Pages: GitHub [logs the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection), under [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+Your source is compiled in the browser and stays there until you store the project elsewhere. GitHub or GitLab are contacted only when you open or commit something there. They then see your IP address, and commits show your name and e-mail address. Access tokens are kept in memory until the page is closed. The site is hosted on GitHub Pages: GitHub [logs the IP addresses of visitors](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection), under [its privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 ## Licences
 
