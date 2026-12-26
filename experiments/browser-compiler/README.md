@@ -13,7 +13,7 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 | Pico: runtime, HAL, crates, C library | 1.8 |
 | Uno: the same | 0.4 |
 | Pico with tasking | 2.1 |
-| ESP32-C3, see [experiment 3](../esp32c3/README.md) | 1.8 |
+| ESP32-C3, see [experiment 4](../esp32c3/README.md) | 1.8 |
 | **Everything, once** | **20.2** |
 
 - **Time** in headless Chromium on 4 cores, files from this computer: 2.7 s for the first program including loading, then 0.4 to 1.3 s per program. A first visit also needs the time to download.

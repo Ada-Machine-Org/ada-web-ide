@@ -1,4 +1,4 @@
-# Experiment 3: ESP32-C3
+# Experiment 4: ESP32-C3
 
 Question from [PLAN.md](../../PLAN.md): can the IDE build a program for the ESP32-C3 and upload it from Chrome?
 

@@ -15,13 +15,13 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Simple like Arduino IDE | One window, one source view, no tabs. Check, Upload, Targets, Runtime. Results open below only when needed | Works |
 | Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml` and file names are derived and never edited | Works |
 | Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target, a sketch of the manifests. No solver, no crate sources, nothing run through `alr` |
-| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking) and the Uno (light); its messages appear among the problems. ESP32-C3 and embedded are simulated |
+| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks, so far only in an emulator); its messages appear among the problems. ESP32-C3 with tasks and embedded are simulated |
 | Git or disk | Git over the hosts' APIs or a proxy; folders over the File System Access API | **Simulated** |
-| WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **The Uno** (Web Serial) and the monitor of both work in emulators, not yet tried on boards. ESP32-C3 is simulated |
+| WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **Uno and ESP32-C3** (Web Serial) and the monitor work in emulators, not yet tried on boards |
 | Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
 | One procedure outside packages | Exactly one library-level procedure, called `Main` or like the project. A second one is refused in the package dialog and reported if typed or pasted | Works |
 | Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
-| Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works; flashing is real for the Pico and the Uno, else simulated |
+| Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works |
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
@@ -41,10 +41,10 @@ Decided on 2026-12-25: a project has exactly one start procedure, package `Board
 | Target | light | light-tasking | embedded | Why it stops |
 |---|---|---|---|---|
 | Raspberry Pi Pico (RP2040) | yes | yes | yes | |
-| ESP32-C3 | experimental | experimental | no | Its only runtime is Jorvik on ESP-IDF, used for light too |
+| ESP32-C3 | experimental | experimental | no | Programs without tasks use light-rv32im on the bare chip. With tasks: Jorvik on ESP-IDF, still simulated |
 | Arduino Uno R3 | yes | no | no | AVR has no tasking runtime |
 
-For the ESP32-C3, ada-machine has not linked a program yet, so both entries are intentions.
+For the ESP32-C3 the IDE links programs without tasks, and they run in Espressif's QEMU ([experiment 4](experiments/esp32c3/README.md)). The entry for tasking is an intention.
 
 A runtime that was lowered because of a target returns when that target is deselected.
 
@@ -58,7 +58,7 @@ A runtime that was lowered because of a target returns when that target is desel
 
 - **IDE:** the parser, formatter, refactorings and interface contain no code for a particular board. What the IDE knows about a board is one entry in `src/platform/targets.js`: HAL, memory, runtimes, compiler, USB connection. How to compile for it is one entry in `KITS` in `src/compiler/driver.js`. Which targets a template starts with is in `src/ui/app.js`.
 - **Projects:** only package `Board`, with one variant per target.
-- **Product:** each upload protocol needs its own flasher (PICOBOOT, STK500v1, esptool), and each architecture its compiler back end and runtime. These stay behind `Flasher` and `CompilerBackend`.
+- **Product:** each upload protocol needs its own flasher (PICOBOOT, STK500v1, the ESP32's ROM loader), and each architecture its compiler back end and runtime. These stay behind `Flasher` and `CompilerBackend`.
 
 A further board needs an entry in `targets.js`, an entry in `KITS` with a library that `experiments/browser-compiler/pack.mjs` builds (without it, its builds are simulated), its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
 
@@ -71,8 +71,8 @@ src/ada/       parser, formatter, symbol model, refactorings   real, no dependen
 src/platform/  targets, runtimes, presets, project analysis    real
 src/compiler/  calls GNAT, binder and linker in workers        real
 compiler/      the compiler and one library per board and runtime
-src/device/    WebUSB and Web Serial for Pico and Uno          real
-src/sim/       ESP32-C3 upload and readings, missing compilers simulated
+src/device/    WebUSB and Web Serial for the three boards      real
+src/sim/       builds without a compiler and their uploads     simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects
 ```
@@ -87,7 +87,7 @@ The page is plain ES modules without a build step. Its logic in JavaScript is a 
 |---|---|---|
 | Parser, formatter, symbol model, refactorings | Ada, WebAssembly | `src/ada/` |
 | Projects, targets, runtime limits, Alire manifests and solver, CI templates | Ada, WebAssembly | `src/platform/` |
-| Upload protocols, the monitor's decoder | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | Done: `ada/devices/`, called from `src/device/` |
+| Upload protocols, the monitor's decoder | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | Done: `ada/devices/` and `ada/esp/`, called from `src/device/` |
 | Build plan | Ada, WebAssembly | `src/compiler/` |
 | Editor, tree, panels, dialogs, browser interfaces | TypeScript | `src/ui/` |
 
@@ -121,9 +121,9 @@ Compiler and analysis then run in workers, so that the source view never waits.
 | GCC's `gnat1` as WebAssembly | Same compiler as today's native builds | Three compilers to port and load |
 | Build on a server | Works today | Breaks the requirement and sends source code away. Possible only as an explicit fallback |
 
-**State:** it works in Chrome for the Pico and the Uno ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size. A third error concerns every board: GNAT-LLVM numbers its alias tags anew in each unit, so linking units together could lose stores. The link step switches that analysis off (`-enable-tbaa=false`). Not reported upstream yet; images saved before this change should be built again.
+**State:** it works in Chrome for the Pico, the Uno and, without tasks, the ESP32-C3 ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size. A third error concerns every board: GNAT-LLVM numbers its alias tags anew in each unit, so linking units together could lose stores. The link step switches that analysis off (`-enable-tbaa=false`). Not reported upstream yet; images saved before this change should be built again.
 
-Measured download: 12.3 MB compressed for compiler, binder and linker, plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 43 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of it for RISC-V), plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 43 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
 
 ## Alire and several targets
 
@@ -140,7 +140,7 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 |---|---|---|
 | Pico | WebUSB, PICOBOOT (`2e8a:0003`). **Implemented** in `ada/devices/` (protocol) and `src/device/pico.js` (transfers), after pico-sdk's `picoboot.h` and the source of the boot ROM | Windows needs a WinUSB driver installed by hand, Linux a udev rule. Fallback: save a UF2 file to the Pico's drive |
 | Uno | Web Serial, STK500v1. **Implemented** in `ada/devices/` and `src/device/uno.js`, at 115200 baud and at 57600 for the older bootloader | Tested against optiboot and ATmegaBOOT in simavr ([experiment 3](experiments/serial/README.md)), not on a board yet. The dialog shows all ports, because clones use other USB ids |
-| ESP32-C3 | Web Serial, [esptool-js](https://github.com/espressif/esptool-js) | Official library. The Ada runtime is the experimental part |
+| ESP32-C3 | Web Serial, our own implementation of the ROM loader's protocol in Ada (`ada/esp/`) | Written from Espressif's documentation, checked against the ROM loader in QEMU, not on a board yet |
 
 - **Permission:** Chrome asks once per device, not once per kind of board. It recognises a device again only if that reports a USB serial number; others have to be picked again after they are plugged in.
 - **Uno, broken-off uploads:** the first page holds only a jump to itself until all others are compared, so half a program never runs.
@@ -216,11 +216,11 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | Step | Result that ends it |
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators; these native images were not tried on boards** ([results](experiments/native-compiler/README.md)) |
-| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: the Uno, UART and I2C on real boards, ESP32-C3, moving the build logic from JavaScript to Ada |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: the Uno, UART and I2C on real boards, moving the build logic from JavaScript to Ada |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators. Open: the Uno, the monitor, and Chrome's USB and serial access with real boards** |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
-| 6. ESP32-C3 | Upload from Chrome, or the documented fallback |
+| 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the experiment](#parser) succeeds, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it |
@@ -230,7 +230,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-exception for generated Ada code that ends up on targets. [LICENSING.md](LICENSING.md) draws the line. For the product this means:
 
 - **Compiler:** GNAT is under GPL version 3, which the AGPL version 3 allows to be combined with it (section 13 of both). Its source has to be offered along with the IDE.
-- **Uploader for ESP32-C3:** esptool-js is under Apache 2.0, which is compatible with version 3 of the AGPL. The licences of the other uploaders need the same check before they are used.
+- **Uploader for ESP32-C3:** our own code, no third-party library.
 - **Runtimes:** they are linked into the firmware and keep their own licence. The Uno's `avrada_rts` declares GPL-2.0-or-later WITH GCC-exception-3.1. The exception is meant to leave the user's own firmware free of the GPL; check it for each runtime that is shipped.
 
 ## Known limits of the analysis
