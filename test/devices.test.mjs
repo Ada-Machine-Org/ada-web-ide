@@ -51,6 +51,11 @@ test('the monitor finds the events of Machine.Blocking.Log_Sink in the bytes', a
     f = await decoder(); const all = [...event(0x1000, 2508).slice(cut), ...event(0x1000, 2509), ...event(0x1002)], a = 7 - cut, r = gap ? [...f(all.slice(0, a)), ...f(all.slice(a, a + 7), gap), ...f(all.slice(a + 7), gap)] : f(all)
     assert.deepEqual(r.slice(-2), [['Info', 0x1000, 2509], ['Info', 0x1002, 0]], `from byte ${cut}, pause ${gap}`); assert.ok(r.slice(0, -2).every(x => x[0] === 'bytes'), JSON.stringify(r))
   }
+  for (let cut = 1; cut < 7; cut++) for (const size of [1, 2, 3, 7, 99]) {                                    // the same in pieces of any size
+    f = await decoder({ known: [0x1000] }); const all = Array(6).fill(event(0x1000, 2508)).flat().slice(cut), r = []; for (let i = 0; i < all.length; i += size) r.push(...f(all.slice(i, i + size)))
+    assert.deepEqual(r.filter(x => x[0] !== 'bytes'), Array(5).fill(['Info', 0x1000, 2508]), `from byte ${cut}, ${size} at a time`)
+  }
+  f = await decoder(); assert.deepEqual([...f(event(0x7fff, 1)), ...f(null, 60)], [['Info', 0x7fff, 1]], 'a first event that is not declared')
   f = await decoder(); f(event(0x1000)); assert.deepEqual(f(event(0x1000, 5).slice(0, 4)), []); assert.deepEqual(f(event(0x1000, 5).slice(4), 100), [['Info', 0x1000, 5]], 'a page that was busy loses no event'); f(event(0x1000).slice(0, 5)); assert.deepEqual(f(event(0x1002), 500), [['bytes', '02 10 00 00 00'], ['Info', 0x1002, 0]])
 })
 test('after a lost byte in a stream without pauses, the events are found again', async () => {
@@ -65,6 +70,9 @@ test('events that the source does not declare are not taken for damage', async (
     const f = await decoder({ known: [1, 2], crates: [] }), all = [[1, 5], ...Array(20).fill([9, value]), [2, 1], [9, value]], s = all.flatMap(([e, v]) => event(e, v, level)), rows = []; for (let i = 0; i < s.length; i += size) rows.push(...f(s.slice(i, i + size)))
     assert.deepEqual(rows, all.map(([e, v]) => [level ? 'Info' : 'Error', e, v]), `value ${value}, ${size} at a time`)
   }
+})
+test('what has ended is no longer there', async () => {
+  const m = await load('devices'); for (const [kind, args] of [['monitor', {}], ['stk500', null], ['picoboot', { room: 4096 }]]) { const id = m.call(kind + '.start', args); m.call(kind + '.end', { id }); assert.throws(() => m.call(kind + '.end', { id }), /no session/, kind) }
 })
 test('text and other bytes are shown as they are', async () => {
   const text = s => [...new TextEncoder().encode(s)]; let f = await decoder()

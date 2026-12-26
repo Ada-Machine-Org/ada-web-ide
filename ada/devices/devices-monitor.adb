@@ -207,6 +207,10 @@ package body Devices.Monitor is
       return 0;
    end Skip;
 
+   --  Bytes needed to tell what begins here. Without a border, Skip has to see the number of an event that begins later.
+   function Needed (S : Session) return Positive is
+     (if S.At_Border or else Known_At (S, S.First) then Record_Size else Record_Size + 2);
+
    --  A byte may have been lost in a stream without pauses. Then events are read in the wrong place from there on: their
    --  numbers are unknown, while known ones begin the same few bytes later each time. Once that has happened often enough,
    --  the answer is how many bytes to skip, else 0. One match proves nothing: a value may contain a small known number.
@@ -256,7 +260,7 @@ package body Devices.Monitor is
                end if;
             end if;
          else
-            exit when S.Last - S.First + 1 < Record_Size;
+            exit when S.Last - S.First + 1 < Needed (S);
             Ahead := Skip (S);
             if Ahead > 0 then
                Add_Run (S, Rows, Ahead);
@@ -290,6 +294,9 @@ package body Devices.Monitor is
       Count : Natural;
    begin
       if Quiet >= (if S.Mode = Events and then S.Run = 0 and then Known_At (S, S.First) then Long_Pause else Pause) then
+         if S.Run = 0 and then S.Last - S.First + 1 = Record_Size then
+            Add_Event (S, Rows);                --  whole, and only waited for what might follow
+         end if;
          Flush (S, Rows);
          Forget_Before (S);
          S.At_Border := True;

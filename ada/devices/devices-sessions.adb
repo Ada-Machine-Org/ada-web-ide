@@ -21,13 +21,10 @@ package body Devices.Sessions is
    end Get;
 
    procedure Forget (Id : Natural) is
-      S : Session_Access;
+      S : Session_Access := Get (Id);
    begin
-      if Id > 0 and then All_Sessions.Contains (Id) then
-         S := All_Sessions (Id);
-         All_Sessions.Delete (Id);
-         Free (S);
-      end if;
+      All_Sessions.Delete (Id);
+      Free (S);
    end Forget;
 
 end Devices.Sessions;

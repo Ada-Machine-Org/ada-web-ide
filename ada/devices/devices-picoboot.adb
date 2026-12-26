@@ -37,7 +37,7 @@ package body Devices.Picoboot is
       Token     : Unsigned_32 := 1;
       Done      : Natural := 0;                 --  sectors of all phases
       Differs   : Boolean := False;             --  what was read is not what was written
-      Undo      : Boolean := False;             --  erasing a first sector that is damaged; Title and Text say why
+      Undo      : Boolean := False;             --  erasing a first sector that may be damaged; Title and Text say why
       Title     : Unbounded_String;
       Text      : Unbounded_String;
    end record;
@@ -178,13 +178,18 @@ package body Devices.Picoboot is
       return Begin_Phase (S);
    end Go_On;
 
-   --  The upload ends here. A first sector that may be damaged is erased before that.
-   function Give_Up (S : in out Session; Title, Message : String) return JSON.Value is
+   --  The upload ends here. A first sector that was not found to be right is erased before that.
+   --  Stuck: a command did not end, so the Pico takes no other one until its interface is reset.
+   function Give_Up (S : in out Session; Title, Message : String; Stuck : Boolean) return JSON.Value is
    begin
-      if S.Phase = Compare_First then
+      if S.Phase in Write_First | Compare_First then
          S.Undo := True;
          S.Title := To_Unbounded_String (Title);
          S.Text := To_Unbounded_String (Message);
+         if Stuck then
+            S.Stage := Preparing;
+            return Transfer ("reclaim");
+         end if;
          return Send (S, Erase);
       end if;
       return Failed (Title, Message);
@@ -209,7 +214,7 @@ package body Devices.Picoboot is
                               & "Unplug it and plug it in again without BOOTSEL."));
       end if;
       return Give_Up (S, "The upload stopped", "At """ & Step_Name (S.Phase) & """: " & Why (Why'First .. Last)
-                      & ". Hold BOOTSEL and plug in the Pico again.");
+                      & ". Hold BOOTSEL and plug in the Pico again.", Stuck => Reason /= Gone);
    end Trouble;
 
    function Status_Text (Data : Bytes) return String is
@@ -266,9 +271,14 @@ package body Devices.Picoboot is
             if S.Command = Read and then S.Differs then
                S.Differs := False;
                return Give_Up (S, "The program did not arrive intact", "What the Pico holds differs from what was sent, "
-                               & "so it was not started. Try again. If it stays like this, its flash memory may be worn out or too small.");
+                               & "so it was not started. Try again. If it stays like this, its flash memory may be worn out or too small.",
+                               Stuck => False);
             elsif S.Undo then
-               return Failed (To_String (S.Title), To_String (S.Text));
+               --  after a reset, what comes before an erase in every upload
+               return (case S.Command is
+                          when Exclusive => Send (S, Exit_XIP),
+                          when Exit_XIP  => Send (S, Erase),
+                          when others    => Failed (To_String (S.Title), To_String (S.Text)));
             end if;
             return Go_On (S);
          when Asking_Why =>

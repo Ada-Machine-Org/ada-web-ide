@@ -20,7 +20,8 @@ test('an upload that is broken off leaves no start sector behind, and the next o
   }
   const small = image(5000), one = new FakePico(); await write(one, small)
   await Promise.all(Array.from({ length: one.count }, async (_, k) => {                                     // stopped at any transfer, then again without unplugging
-    const d = new FakePico({ hangAt: k }); await write(d, small, undefined, { patience: 40 }).catch(e => assert.ok(e instanceof UploadError)); d.trouble = {}
+    const d = new FakePico({ hangAt: k }); let why; await write(d, small, undefined, { patience: 40 }).catch(e => { assert.ok(e instanceof UploadError); why = e.title }); d.trouble = {}
+    if (why === 'The upload stopped') assert.ok(d.flash.slice(0, 4096).every((x, i, a) => x === a[0]) && [0xff, 0x5a].includes(d.flash[0]), `stopped at ${k}: the first sector is erased, or was not touched yet`)
     if (!d.rebooted) { const t = Date.now(); await write(d, small); assert.ok(Date.now() - t < 1000, 'without waiting for the old one') } assert.deepEqual(d.flash.slice(0, 5000), small)
   }))
 })
@@ -34,4 +35,6 @@ test('what goes wrong is said in plain words', async () => {
 test('the reason comes from the Pico', async () => {
   const d = new FakePico(), out = d.transferOut.bind(d); d.transferOut = (n, x) => { if (x.byteLength === 32 && new DataView(x).getUint8(8) === 5) new DataView(x).setUint8(9, 4); return out(n, x) }
   await assert.rejects(write(d, image(600)), e => e.title === 'The upload stopped' && /At "Write": wrong command length/.test(e.message))
+  const c = new FakePico(), send = c.transferOut.bind(c); c.transferOut = (n, x) => { if (x.byteLength === 32 && new DataView(x).getUint8(8) === 0x84) new DataView(x).setUint8(9, 4); return send(n, x) }
+  await assert.rejects(write(c, image(600)), e => e.title === 'The upload stopped' && /At "Compare": wrong command length/.test(e.message)); assert.ok(c.flash.slice(0, 4096).every(x => x === 255), 'what was not compared is erased')
 })

@@ -9,7 +9,7 @@ package Devices.Sessions is
 
    function Add (S : not null Session_Access) return Positive;
    function Get (Id : Natural) return not null Session_Access;    --  Constraint_Error if there is none
-   procedure Forget (Id : Natural);
+   procedure Forget (Id : Natural);                               --  likewise
 
 private
 
