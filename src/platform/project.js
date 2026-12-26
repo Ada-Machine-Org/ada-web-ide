@@ -202,16 +202,3 @@ function unusedDecls(units, worlds, add) {
     }
   }
 }
-
-/** Crates that every target of the project shares. */
-const shared = p => [...new Set([...presetCrates(p.targets, p.profile), ...p.crates])].filter(c => !TARGETS.some(t => t.hal === c))
-/** The shared crate: what the packages need, without a word about boards. */
-export function manifest(p) {
-  const name = p.name.toLowerCase()
-  return `name = "${name}"\nversion = "0.1.0-dev"\ndescription = "${p.name.replace(/_/g, ' ')}, an Ada Machine project"\n\n[configuration]\ngenerate_c = false\n\n[[depends-on]]\n${shared(p).map(d => `${d} = "*"\n`).join('')}\n# Read by the IDE only\n# targets = ${JSON.stringify(p.targets)}\n# runtime = "${p.profile}"\n`
-}
-/** One derived crate per target: Alire cannot make a dependency depend on the board. */
-export function boardManifest(p, tid) {
-  const t = target(tid), name = `${p.name.toLowerCase()}_${tid}`, [compiler, version] = t.compiler.split(' '), rt = (t.runtimes[p.profile] || '').split(' '), out = p.crates.filter(c => INDEX.find(x => x.name === c)?.only?.includes(tid) === false)
-  return `name = "${name}"\nversion = "0.1.0-dev"\ndescription = "${p.name.replace(/_/g, ' ')} on ${t.name}"\nexecutables = ["${name}"]\n\n[[depends-on]]\n${p.name.toLowerCase()} = "*"\n${t.hal} = "*"\n${compiler} = "=${version}"\n${/^\d/.test(rt[1] || '') ? `${rt[0]} = "=${rt[1]}"\n` : `${rt[0]} = "*"\n`}\n[[pins]]\n${p.name.toLowerCase()} = { path = "../.." }\n${/^\d/.test(rt[1] || '') ? '' : `${rt[0]} = { path = "../../${rt[0]}" }  # not in the Alire index\n`}${out.length ? `\n# Not supported here: ${out.join(', ')}\n` : ''}`
-}

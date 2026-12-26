@@ -102,9 +102,30 @@ package body Storage is
             end loop;
             return To_JSON (R);
          end List;
+
+         --  { path : text }. The IDE changes these files only to follow the settings, so what somebody else wrote wins.
+         function Entries (Name : String) return JSON.Value is
+            B : constant JSON.Value := (if Base.Get (Name).Is_Null then JSON.New_Object else Base.Get (Name));
+            O : constant JSON.Value := (if Ours.Get (Name).Is_Null then JSON.New_Object else Ours.Get (Name));
+            T : constant JSON.Value := (if Other.Get (Name).Is_Null then JSON.New_Object else Other.Get (Name));
+            R : constant JSON.Value := JSON.New_Object;
+         begin
+            for I in 1 .. O.Length loop
+               if JSON.Image (T.Get (O.Name (I))) = JSON.Image (B.Get (O.Name (I))) then
+                  R.Set (O.Name (I), O.Item (I));
+               end if;
+            end loop;
+            for I in 1 .. T.Length loop
+               if JSON.Image (T.Item (I)) /= JSON.Image (B.Get (T.Name (I))) then
+                  R.Set (T.Name (I), T.Item (I));
+               end if;
+            end loop;
+            return R;
+         end Entries;
       begin
          Settings.Set ("targets", (if List ("targets").Length = 0 then Ours.Get ("targets") else List ("targets")));
          Settings.Set ("crates", List ("crates"));
+         Settings.Set ("ci", Entries ("ci"));
          if Ours.Str ("runtime") = Other.Str ("runtime") or else Base.Str ("runtime") = Other.Str ("runtime") then
             Settings.Set ("runtime", Ours.Get ("runtime"));
          elsif Base.Str ("runtime") = Ours.Str ("runtime") then

@@ -60,7 +60,8 @@ export class GitHub extends Host {
   async info() { const { data } = await this.ask(this.at); this.repo = data.full_name || this.repo; return { branch: data.default_branch, private: !!data.private } }
   branches() { return this.pages(`${this.at}/branches`, b => b.name) }
   repositories() { return this.pages('/user/repos?sort=pushed', r => ({ repo: r.full_name, private: !!r.private, note: r.description || '' })) }
-  async list(root = '') {
+  /** also: files outside of root that matter too */
+  async list(root = '', also = []) {
     const r = await this.ask(`${this.at}/git/ref/heads/${pathEnc(this.branch)}`, { expect: [404, 409] })
     if (r.status === 409) return { head: null, paths: [], ids: {}, modes: {} }                      // a repository without a commit
     if (r.status === 404) { await this.info(); throw new StoreProblem('missing', `${this.repo} has no branch ${this.branch}.`) }
@@ -69,7 +70,8 @@ export class GitHub extends Host {
     if (data.truncated && root) { under = root + '/'; data = (await this.ask(`${this.at}/git/trees/${head}:${pathEnc(root)}?recursive=1`)).data }
     if (data.truncated) throw new StoreProblem('other', `${this.repo} has too many files to be listed in one go.${root ? '' : ' Add the folder of the project to the address: /tree/branch/folder.'}`)
     const blobs = data.tree.filter(x => x.type === 'blob' && x.mode !== '120000')
-    return { head, tree, paths: blobs.map(x => under + x.path), ids: Object.fromEntries(blobs.map(x => [under + x.path, x.sha])), modes: Object.fromEntries(blobs.map(x => [under + x.path, x.mode])) }
+    const more = under ? await pooled(also, async path => { const r = await this.ask(`${this.at}/contents/${pathEnc(path)}?ref=${head}`, { expect: [404] }); return r.status !== 404 && { path, sha: r.data.sha, mode: '100644' } }) : [], all = [...blobs.map(x => ({ ...x, path: under + x.path })), ...more.filter(Boolean)]
+    return { head, tree, paths: all.map(x => x.path), ids: Object.fromEntries(all.map(x => [x.path, x.sha])), modes: Object.fromEntries(all.map(x => [x.path, x.mode])) }
   }
   async bytes(path, id) { return bytesOf((await this.ask(`${this.at}/git/blobs/${id}`)).data.content) }
   async write(files, { message, branch = this.branch }, seen) {
@@ -105,11 +107,12 @@ export class GitLab extends Host {
   async info() { const { data } = await this.ask(this.at); this.repo = data.path_with_namespace || this.repo; return { branch: data.default_branch || null, private: data.visibility !== 'public' } }
   branches() { return this.pages(`${this.at}/repository/branches`, b => b.name) }
   repositories() { return this.pages('/projects?membership=true&simple=true&order_by=last_activity_at', r => ({ repo: r.path_with_namespace, private: r.visibility ? r.visibility !== 'public' : false, note: r.description || '' })) }
-  async list(root = '') {
+  async list(root = '', also = []) {
     const r = await this.ask(`${this.at}/repository/branches/${enc(this.branch)}`, { expect: [404] })
     if (r.status === 404) { if ((await this.info()).branch === null) return { head: null, paths: [], ids: {} }; throw new StoreProblem('missing', `${this.repo} has no branch ${this.branch}.`) }
     const head = r.data.commit.id, blobs = (await this.pages(`${this.at}/repository/tree?recursive=true&ref=${head}${root ? `&path=${enc(root)}` : ''}`, x => x)).filter(x => x.type === 'blob' && x.mode !== '120000')
     if (blobs.length > PAGE * PAGES * 0.95) throw new StoreProblem('other', `${this.repo} has too many files to be listed.${root ? '' : ' Add the folder of the project to the address: /-/tree/branch/folder.'}`)
+    if (root) for (const x of await pooled(also, async path => { const r = await this.ask(`${this.at}/repository/files/${enc(path)}?ref=${enc(head)}`, { expect: [404] }); return r.status !== 404 && { path, id: r.data.blob_id } })) if (x) blobs.push(x)
     return { head, paths: blobs.map(x => x.path), ids: Object.fromEntries(blobs.map(x => [x.path, x.id])) }
   }
   async file(path, ref) { return (await this.ask(`${this.at}/repository/files/${enc(path)}?ref=${enc(ref)}`)).data }

@@ -27,7 +27,7 @@ Modified versions must remove the logo and use a different name.
 
 Some Ada code is part of the IDE's own source files, for example the skeleton of a new package, a body stub or a completion. As an additional permission under section 7 of the AGPL, version 3:
 
-> Ada source text, project files and Alire manifests that the IDE writes into a user's project, and the parts of the IDE's source files that are copied or adapted into them, may be used under Apache-2.0 WITH LLVM-exception instead of the AGPL.
+> Ada source text, project files, Alire manifests, build scripts and CI files that the IDE writes into a user's project, and the parts of the IDE's source files that are copied or adapted into them, may be used under Apache-2.0 WITH LLVM-exception instead of the AGPL.
 
 So neither a project made with the IDE nor the firmware built from it falls under the AGPL for that reason. Code that users write stays theirs, under the licence they choose.
 

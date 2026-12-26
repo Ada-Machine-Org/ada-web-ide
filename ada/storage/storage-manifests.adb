@@ -64,6 +64,50 @@ package body Storage.Manifests is
       return "";
    end Named;
 
+   function Title (Text : String) return String is
+      Crate : constant String := Crate_Name (Text);
+
+      --  The rules are those of Projects.Unit in ada/delivery.
+      function Fits (S : String) return Boolean is
+         Last : Natural := Natural'Min (S'Last, S'First + 47);
+      begin
+         if S = "" or else S (S'First) not in 'A' .. 'Z' | 'a' .. 'z'
+           or else (for some C of S => C not in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_')
+           or else Find (S, "__", S'First) > 0 or else S (S'Last) = '_'
+         then
+            return False;
+         end if;
+         while S (Last) = '_' loop
+            Last := Last - 1;
+         end loop;
+         return Crate in Lower (S (S'First .. Last)) | Lower (S (S'First .. Last)) & "_app";
+      end Fits;
+
+      Written : constant String := Unquoted (Named (Text, "project"));
+   begin
+      if Fits (Written) then
+         return Written;
+      end if;
+      for Line of Split (Text, LF) loop
+         exit when Is_Table (Line);
+         if Key (Line) = "description" then
+            declare
+               V : constant String := Value (Line);
+               E : constant Natural := Find (V, ", an Ada", V'First);
+            begin
+               return (if E > V'First + 1 and then Fits (V (V'First + 1 .. E - 1)) then V (V'First + 1 .. E - 1) else "");
+            end;
+         end if;
+      end loop;
+      return "";
+   end Title;
+
+   function Without_Title (Text : String) return String is
+      Start : constant Natural := Find (Text, "# project = ", Text'First);
+   begin
+      return (if Start = 0 then Text else Text (Text'First .. Start - 1) & Text (Find (Text & LF, [1 => LF], Start) + 1 .. Text'Last));
+   end Without_Title;
+
    function Targets (Text : String) return String_Vectors.Vector is
       V : constant String := Named (Text, "targets");
    begin
@@ -88,24 +132,46 @@ package body Storage.Manifests is
       return R;
    end Dependencies;
 
+   function Is_Pins (Line : String) return Boolean is (Starts (Trimmed (Line), "[[pins]]") or else Starts (Trimmed (Line), "[pins]"));
+
+   --  The line that says something about Name in the tables of dependencies or pins, or ""
+   function Line_For (Text, Name : String; Pins : Boolean) return String is
+      Inside : Boolean := False;
+   begin
+      for Line of Split (Text, LF) loop
+         if Is_Table (Line) then
+            Inside := (if Pins then Is_Pins (Line) else Is_Dependencies (Line));
+         elsif Inside and then Key (Line & " ") = Name then
+            return Without (Line, [1 => CR]);
+         end if;
+      end loop;
+      return "";
+   end Line_For;
+
    function Changed
-     (Text : String; Targets : String_Vectors.Vector; Runtime : String; Add, Remove : String_Vectors.Vector) return String
+     (Text : String; Targets : String_Vectors.Vector; Runtime : String; Add, Remove : String_Vectors.Vector; Like : String := "") return String
    is
       New_Line        : constant String := (if Find (Text, CR & LF, Text'First) > 0 then CR & LF else [1 => LF]);
       Lines           : String_Vectors.Vector := Split (Text, LF);
       Have            : constant String_Sets.Set := To_Set (Dependencies (Text));
-      Missing         : String_Vectors.Vector;
+      Missing         : String_Vectors.Vector;              --  the lines to add
+      Pins            : String_Vectors.Vector;
       Target_Line     : constant String := "# targets = " & JSON.Image (To_JSON (Targets));
       Runtime_Line    : constant String := "# runtime = """ & Runtime & """";
       Target_Done     : Boolean := False;
       Runtime_Done    : Boolean := False;
       Inside          : Boolean := False;
+      Pinned          : Boolean := False;                   --  inside the pins
       Last_Dependency : Natural := 0;                       --  the line after which another one goes
+      Last_Pin        : Natural := 0;
       R               : Unbounded_String;
    begin
       for Name of Add loop
          if not Have.Contains (Name) then
-            Missing.Append (Name);
+            Missing.Append (if Line_For (Like, Name, Pins => False) = "" then Name & " = ""*""" else Line_For (Like, Name, Pins => False));
+            if Line_For (Like, Name, Pins => True) /= "" and then Line_For (Text, Name, Pins => True) = "" then
+               Pins.Append (Line_For (Like, Name, Pins => True));
+            end if;
          end if;
       end loop;
       while not Lines.Is_Empty and then Trimmed (Lines.Last_Element) = "" loop
@@ -114,14 +180,18 @@ package body Storage.Manifests is
       for I in 1 .. Lines.Last_Index loop
          if Is_Table (Lines (I)) then
             Inside := Is_Dependencies (Lines (I));
+            Pinned := Is_Pins (Lines (I));
+         end if;
+         if Is_Table (Lines (I)) or else Key (Lines (I) & " ") /= "" then
             if Inside then
                Last_Dependency := I;
+            elsif Pinned then
+               Last_Pin := I;
             end if;
-         elsif Inside and then Key (Lines (I) & " ") /= "" then
-            Last_Dependency := I;
          end if;
       end loop;
       Inside := False;
+      Pinned := False;
       for I in 1 .. Lines.Last_Index loop
          declare
             Line : constant String := Without (Lines (I), [1 => CR]);
@@ -129,6 +199,7 @@ package body Storage.Manifests is
          begin
             if Is_Table (Line) then
                Inside := Is_Dependencies (Line);
+               Pinned := Is_Pins (Line);
             end if;
             if Name = "targets" then
                Append (R, Target_Line & New_Line);
@@ -136,20 +207,32 @@ package body Storage.Manifests is
             elsif Name = "runtime" then
                Append (R, Runtime_Line & New_Line);
                Runtime_Done := True;
-            elsif not (Inside and then Key (Line & " ") /= "" and then Remove.Contains (Key (Line))) then
+            elsif not ((Inside or else (Pinned and then Trimmed (Line) = Trimmed (Line_For (Like, Key (Line), Pins => True))))
+                       and then Key (Line & " ") /= "" and then Remove.Contains (Key (Line)))
+            then
                Append (R, Line & New_Line);
             end if;
             if I = Last_Dependency then
-               for Name of Missing loop
-                  Append (R, Name & " = ""*""" & New_Line);
+               for Line of Missing loop
+                  Append (R, Line & New_Line);
+               end loop;
+            elsif I = Last_Pin then
+               for Line of Pins loop
+                  Append (R, Line & New_Line);
                end loop;
             end if;
          end;
       end loop;
       if Last_Dependency = 0 and then not Missing.Is_Empty then
          Append (R, New_Line & "[[depends-on]]" & New_Line);
-         for Name of Missing loop
-            Append (R, Name & " = ""*""" & New_Line);
+         for Line of Missing loop
+            Append (R, Line & New_Line);
+         end loop;
+      end if;
+      if Last_Pin = 0 and then not Pins.Is_Empty then
+         Append (R, New_Line & "[[pins]]" & New_Line);
+         for Line of Pins loop
+            Append (R, Line & New_Line);
          end loop;
       end if;
       if not (Target_Done or else Runtime_Done) then

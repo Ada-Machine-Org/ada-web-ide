@@ -6,7 +6,6 @@ import { project, problems, library, at } from './helpers.mjs'
 import * as R from '../src/ada/refactor.js'
 import { parse } from '../src/ada/syntax.js'
 import { format } from '../src/ada/format.js'
-import { boardManifest } from '../src/platform/project.js'
 
 const make = (main, packs = {}) => ({ ...project('blink', ['pico']), docs: { ...Object.fromEntries(Object.entries(project('blink').docs).filter(([k]) => /^board@pico/.test(k))), 'main#body': format(main), ...Object.fromEntries(Object.entries(packs).map(([k, v]) => [k, format(v)])) } })
 const span = (p, d, a, b) => { const i = at(p, d, a), j = p.docs[d].indexOf(b, i) + b.length; return [i, j] }
@@ -65,7 +64,7 @@ test('a broken Board variant concerns its own target, while that is selected', (
   assert.ok(problems(p).length && problems(p).every(x => x.targets.join() === 'uno')); assert.deepEqual(problems({ ...p, targets: ['pico'] }), [])
 })
 test('crates and finalization are checked against targets and runtime', () => {
-  const p = project('blink', ['pico', 'uno']); p.crates = ['cortex_m']; const l = problems(p).filter(x => x.code === 'crate-target'); assert.equal(l.length, 1); assert.deepEqual(l[0].targets, ['uno']); assert.match(boardManifest(p, 'uno'), /Not supported here: cortex_m/)
+  const p = project('blink', ['pico', 'uno']); p.crates = ['cortex_m']; const l = problems(p).filter(x => x.code === 'crate-target'); assert.equal(l.length, 1); assert.deepEqual(l[0].targets, ['uno'])
   assert.match(errors(make('with Ada.Finalization;\nprocedure Main is\n   X : Ada.Finalization.Controlled;\nbegin\n   null;\nend Main;\n')).join(), /embedded runtime/)
   assert.deepEqual(errors(make('with Machine.Async;\nprocedure Main is\nbegin\n   null;\nend Main;\n')), [])
 })
