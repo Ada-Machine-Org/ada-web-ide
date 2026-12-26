@@ -2264,9 +2264,6 @@ package body Worlds is
       end Walk;
 
    begin
-      Mark_Lists.Reserve (Mark, Count);
-      Ref_Lists.Reserve (Refs, Count);
-      Number_Lists.Reserve (Known, Count);
       for K in 0 .. Count - 1 loop
          Mark_Lists.Append (Mark, (others => <>));
          Ref_Lists.Append (Refs, Nothing);

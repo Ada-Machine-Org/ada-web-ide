@@ -4,7 +4,11 @@ with Ada.Unchecked_Deallocation;
 with Unicode_Text;
 use Unicode_Text;
 
-package body Tokens is
+package body Tokens with SPARK_Mode is
+
+   pragma Unevaluated_Use_Of_Old (Allow);
+
+   pragma Suppress (All_Checks);  --  proved to be free of errors
 
    procedure Free is new Ada.Unchecked_Deallocation (String, Text_Access);
 
@@ -20,32 +24,61 @@ package body Tokens is
    --  Keywords --
    --------------
 
-   Max_Word : constant := 12;  --  synchronized
-   type Spelling is record
-      Text   : String (1 .. Max_Word);
-      Length : Natural := 0;
-   end record;
-   Spellings : array (Keywords) of Spelling;
+   subtype Spelling is String (1 .. 12);  --  with blanks behind the word
+   Spellings : constant array (Keywords) of Spelling :=
+     [K_Abort => "abort       ", K_Abs => "abs         ", K_Abstract => "abstract    ", K_Accept => "accept      ",
+      K_Access => "access      ", K_Aliased => "aliased     ", K_All => "all         ", K_And => "and         ",
+      K_Array => "array       ", K_At => "at          ", K_Begin => "begin       ", K_Body => "body        ",
+      K_Case => "case        ", K_Constant => "constant    ", K_Declare => "declare     ", K_Delay => "delay       ",
+      K_Delta => "delta       ", K_Digits => "digits      ", K_Do => "do          ", K_Else => "else        ",
+      K_Elsif => "elsif       ", K_End => "end         ", K_Entry => "entry       ", K_Exception => "exception   ",
+      K_Exit => "exit        ", K_For => "for         ", K_Function => "function    ", K_Generic => "generic     ",
+      K_Goto => "goto        ", K_If => "if          ", K_In => "in          ", K_Interface => "interface   ",
+      K_Is => "is          ", K_Limited => "limited     ", K_Loop => "loop        ", K_Mod => "mod         ",
+      K_New => "new         ", K_Not => "not         ", K_Null => "null        ", K_Of => "of          ",
+      K_Or => "or          ", K_Others => "others      ", K_Out => "out         ", K_Overriding => "overriding  ",
+      K_Package => "package     ", K_Parallel => "parallel    ", K_Pragma => "pragma      ",
+      K_Private => "private     ", K_Procedure => "procedure   ", K_Protected => "protected   ",
+      K_Raise => "raise       ", K_Range => "range       ", K_Record => "record      ", K_Rem => "rem         ",
+      K_Renames => "renames     ", K_Requeue => "requeue     ", K_Return => "return      ",
+      K_Reverse => "reverse     ", K_Select => "select      ", K_Separate => "separate    ",
+      K_Some => "some        ", K_Subtype => "subtype     ", K_Synchronized => "synchronized",
+      K_Tagged => "tagged      ", K_Task => "task        ", K_Terminate => "terminate   ", K_Then => "then        ",
+      K_Type => "type        ", K_Until => "until       ", K_Use => "use         ", K_When => "when        ",
+      K_While => "while       ", K_With => "with        ", K_Xor => "xor         "];
+
+   function Image (W : Keywords) return String is
+      Last : Positive := Spelling'Last;
+   begin
+      while Last > 1 and then Spellings (W) (Last) = ' ' loop
+         pragma Loop_Invariant (Last in Spelling'Range);
+         pragma Loop_Variant (Decreases => Last);
+         Last := Last - 1;
+      end loop;
+      return Spellings (W) (1 .. Last);
+   end Image;
 
    type Hash is mod 512;
-   Places : array (Hash) of Words := [others => No_Word];
+   Places : array (Hash) of Words range No_Word .. K_Xor := [others => No_Word];  --  a keyword is at its hash or behind
 
-   function Hash_Of (S : String) return Hash is
+   function Hash_Of (S : Spelling) return Hash is
       H : Hash := 0;
    begin
       for C of S loop
+         exit when C = ' ';
          H := H * 7 + Character'Pos (C);
       end loop;
       return H;
    end Hash_Of;
 
-   function Image (W : Keywords) return String is (Spellings (W).Text (1 .. Spellings (W).Length));
-
-   function Word_Of (Lower : String) return Words is
+   function Word_Of (Lower : Spelling) return Words  --  the keyword of this spelling, or No_Word
+   with Global => Places
+   is
       H : Hash := Hash_Of (Lower);
    begin
-      while Places (H) /= No_Word loop
-         if Image (Places (H)) = Lower then
+      for Unused in Hash loop
+         exit when Places (H) = No_Word;
+         if Spellings (Places (H)) = Lower then
             return Places (H);
          end if;
          H := H + 1;
@@ -55,16 +88,20 @@ package body Tokens is
 
    --  ASCII letters in lower case, and the Kelvin sign, whose lower case is an ordinary
    --  k
-   function Keyword_Of (S : String) return Words is
-      L : String (1 .. Max_Word);
+   function Keyword_Of (S : String) return Words
+   with Pre => S /= "" and then S'Last <= Max_Length
+   is
+      L : Spelling := [others => ' '];
       N : Natural := 0;
       I : Positive := S'First;
    begin
-      if S'Length not in 2 .. Max_Word + 2 then
+      if S'Length not in 2 .. Spelling'Last + 2 then
          return No_Word;
       end if;
       while I <= S'Last loop
-         if N = Max_Word then
+         pragma Loop_Invariant (I >= S'First and then N <= Spelling'Last);
+         pragma Loop_Variant (Increases => I);
+         if N = Spelling'Last then
             return No_Word;
          end if;
          N := N + 1;
@@ -88,7 +125,7 @@ package body Tokens is
          end case;
          I := I + 1;
       end loop;
-      return Word_Of (L (1 .. N));
+      return Word_Of (L);
    end Keyword_Of;
 
    --------------
@@ -97,21 +134,26 @@ package body Tokens is
 
    --  After the two dashes: nothing, no blank, at least three blanks, or a line of
    --  dashes at the end
-   function Is_Verbatim (T : String) return Boolean is
+   function Is_Verbatim (T : String) return Boolean
+   with Pre => T /= "" and then T'Last <= Max_Length
+   is
       I : Integer := T'First + 2;
       N : Natural := 0;
 
       function Ends_Line (K : Positive) return Boolean is
         (T (K) in ASCII.LF | ASCII.CR
-           or else (K + 2 <= T'Last
+           or else (K <= T'Last - 2
                       and then T (K) = Character'Val (16#E2#)
                       and then T (K + 1) = Character'Val (16#80#)
-                      and then Character'Pos (T (K + 2)) in 16#A8# | 16#A9#));
+                      and then Character'Pos (T (K + 2)) in 16#A8# | 16#A9#))
+      with Pre => K in T'Range;
    begin
       if I > T'Last or else T (I) /= ' ' then
          return True;
       end if;
       while N < 3 loop
+         pragma Loop_Invariant (I in T'First + 2 .. T'Last + 1);
+         pragma Loop_Variant (Increases => N);
          exit when Space_At (T, I) = 0;
          I := I + Space_At (T, I);
          N := N + 1;
@@ -125,10 +167,14 @@ package body Tokens is
 
    --  The end of a line of code: a semicolon or one of these words, perhaps with a
    --  comment behind it
-   function Is_Code (T : String) return Boolean is
+   function Is_Code (T : String) return Boolean
+   with Pre => T'Last <= Max_Length
+   is
 
       function Starts (I : Positive; Word : String) return Boolean is
-        (I + Word'Length - 1 <= T'Last and then Ada.Characters.Handling.To_Lower (T (I .. I + Word'Length - 1)) = Word);
+        (Word'Length - 1 <= T'Last - I
+           and then Ada.Characters.Handling.To_Lower (T (I .. I + (Word'Length - 1))) = Word)
+      with Pre => I in T'Range and then Word'Length <= 10;
 
       function Head (I : Positive) return Natural is  --  length of what may end the code at I
         (if T (I) = ';'
@@ -145,12 +191,17 @@ package body Tokens is
          then 6
          elsif Starts (I, "declare")
          then 7
-         else 0);
+         else 0)
+      with Pre => I in T'Range;
 
-      function Is_End (From : Positive) return Boolean is
+      function Is_End (From : Positive) return Boolean
+      with Pre => T'Last <= Max_Length and then From in T'First .. T'Last + 1
+      is
          I : Positive := From;
       begin
          while Space_At (T, I) > 0 loop
+            pragma Loop_Invariant (I in T'Range);
+            pragma Loop_Variant (Increases => I);
             I := I + Space_At (T, I);
          end loop;
          return
@@ -160,7 +211,7 @@ package body Tokens is
                         and then (for all K in I .. T'Last =>
                                     T (K) not in ASCII.LF | ASCII.CR
                                       and then not
-                                        (K + 2 <= T'Last
+                                        (K <= T'Last - 2
                                            and then T (K) = Character'Val (16#E2#)
                                            and then T (K + 1) = Character'Val (16#80#)
                                            and then Character'Pos (T (K + 2)) in 16#A8# | 16#A9#)));
@@ -171,12 +222,20 @@ package body Tokens is
 
    --  Commented-out code ("-- " and a statement) keeps its lines; prose ("-- ") is
    --  refilled.
-   procedure Mark_Code (S : in out Source; L : Slice) is
-      Data : Comment_Lists.Elements renames S.Comments.Data.all;
+   procedure Mark_Code (S : in out Source; L : Slice)
+   with
+     Always_Terminates,
+     Pre  => Is_Read (S) and then Is_Slice (L, S.Comments.Count),
+     Post =>
+       Is_Read (S) and then S.List.Count = S.List.Count'Old and then S.Comments.Count = S.Comments.Count'Old
+   is
+      function Image (I : Natural) return String is
+        (S.Text (S.Comments.Data (I).From + 1 .. S.Comments.Data (I).To))
+      with Pre => Is_Read (S) and then I < S.Comments.Count;
 
-      function Image (I : Natural) return String is (S.Text (Data (I).From + 1 .. Data (I).To));
-
-      function Starts_Code (I : Natural) return Boolean is
+      function Starts_Code (I : Natural) return Boolean
+      with Pre => Is_Read (S) and then I < S.Comments.Count
+      is
          T : constant String := Image (I);
       begin
          return T'Length > 3 and then T (T'First + 2) = ' ' and then Space_At (T, T'First + 3) = 0;
@@ -186,11 +245,17 @@ package body Tokens is
       J : Natural;
    begin
       while I < L.Last loop
+         pragma Loop_Invariant (Is_Read (S));
+         pragma Loop_Invariant (S.List.Count = S.List.Count'Loop_Entry);
+         pragma Loop_Invariant (S.Comments.Count = S.Comments.Count'Loop_Entry);
+         pragma Loop_Variant (Increases => I);
          J := I;
          while J < L.Last
-                 and then (Starts_Code (J) or else (J > I and then Data (J).Verbatim))
-                 and then (J = I or else not Data (J).Blank)
+                 and then (Starts_Code (J) or else (J > I and then S.Comments.Data (J).Verbatim))
+                 and then (J = I or else not S.Comments.Data (J).Blank)
          loop
+            pragma Loop_Invariant (J in I .. L.Last - 1);
+            pragma Loop_Variant (Increases => J);
             J := J + 1;
          end loop;
          if J = I then
@@ -198,7 +263,10 @@ package body Tokens is
          else
             if (for some K in I .. J - 1 => Is_Code (Image (K))) then
                for K in I .. J - 1 loop
-                  Data (K).Verbatim := True;
+                  S.Comments.Data (K).Verbatim := True;
+                  pragma Loop_Invariant (Is_Read (S));
+                  pragma Loop_Invariant (S.List.Count = S.List.Count'Loop_Entry);
+                  pragma Loop_Invariant (S.Comments.Count = S.Comments.Count'Loop_Entry);
                end loop;
             end if;
             I := J;
@@ -210,56 +278,87 @@ package body Tokens is
    --  Read --
    ----------
 
-   procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False) is
+   procedure Report
+     (Problems : in out Problem_Lists.List; From, To : Natural; Message : String; After, By_Parser : Boolean := False)
+   with
+     Always_Terminates,
+     Pre  => Problem_Lists.Is_Valid (Problems) and then Problems.Count < Problem_Lists.Max_Count,
+     Post => Problem_Lists.Is_Valid (Problems) and then Problems.Count = Problems.Count'Old + 1
+   is
    begin
       Problem_Lists.Append
-        (S.Problems, (From, To, After, By_Parser, Ada.Strings.Unbounded.To_Unbounded_String (Message)));
+        (Problems, (From, To, After, By_Parser, Ada.Strings.Unbounded.To_Unbounded_String (Message)));
    end Report;
 
-   procedure Match_Parentheses (S : in out Source) is
-      T : Token_Lists.Elements renames S.List.Data.all;
+   procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False) is
+   begin
+      Report (S.Problems, From, To, Message, After, By_Parser);
+   end Report;
 
-      procedure Pair (Open, Close : Words) is
-         Top   : Integer := -1;  --  a stack within Match: each opening one names the one around it
-         Depth : Natural := 0;
-         Up    : Integer;
+   procedure Match_Parentheses (S : in out Source)
+   with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
+   is
+
+      type Stack is record  --  of open parentheses of one kind, within Match: each names the one around it
+         Top      : Integer := -1;
+         Depth    : Integer := 0;
+         Too_Deep : Integer := -1;
+      end record;
+      Round, Square : Stack;
+
+      procedure Set_Match (K, To : Natural)
+      with
+        Always_Terminates,
+        Pre  => Is_Read (S) and then K < S.List.Count and then To < S.List.Count,
+        Post =>
+          Is_Read (S)
+            and then S.List.Count = S.List.Count'Old
+            and then (for all I in 0 .. S.List.Count - 1 =>
+                        S.List.Data (I).Match = (if I = K then To else Token_Lists.Model (S.List)'Old (I).Match))
+      is
       begin
-         for K in 0 .. S.List.Count - 1 loop
-            if T (K).Word = Open then
-               T (K).Match := Top + 1;
-               Top := K;
-               Depth := Depth + 1;
-               if Depth > Max_Depth and then S.Too_Deep < 0 then
-                  S.Too_Deep := K;
-               end if;
-            elsif T (K).Word = Close and then Top >= 0 then
-               Up := T (Top).Match - 1;
-               T (Top).Match := K;
-               Top := Up;
-               Depth := Depth - 1;
-            end if;
-         end loop;
-         while Top >= 0 loop
-            Up := T (Top).Match - 1;
-            T (Top).Match := S.List.Count - 1;
-            Top := Up;
-         end loop;
-      end Pair;
+         S.List.Data (K).Match := To;
+      end Set_Match;
+
+      procedure Open (Around : in out Stack; K : Natural) is
+      begin
+         Set_Match (K, Around.Top + 1);
+         Around.Top := K;
+         Around.Depth := Around.Depth + 1;
+         if Around.Depth > Max_Depth and then Around.Too_Deep < 0 then
+            Around.Too_Deep := K;
+         end if;
+      end Open;
+
+      procedure Close (Around : in out Stack; K : Natural) is
+         Up : Integer;
+      begin
+         if Around.Top >= 0 then
+            Up := S.List.Data (Around.Top).Match - 1;
+            Set_Match (Around.Top, K);
+            Around.Top := Up;
+            Around.Depth := Around.Depth - 1;
+         end if;
+      end Close;
 
       --  Each kind is paired for itself, so ( [ ) ] needs a look of its own.
-      procedure Find_Unpaired is
-         Opened : array (1 .. Max_Depth) of Natural;
+      procedure Find_Unpaired
+      with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
+      is
+         Opened : array (1 .. Max_Depth) of Natural := [others => 0];
          Top    : Natural := 0;
       begin
          S.Unpaired := -1;
          for K in 0 .. S.List.Count - 1 loop
-            if T (K).Word in Open_Paren | Open_Bracket then
+            pragma Loop_Invariant (Top <= Max_Depth and then (for all I in 1 .. Top => Opened (I) < K));
+            if S.List.Data (K).Word in Open_Paren | Open_Bracket then
                exit when Top = Max_Depth;
                Top := Top + 1;
                Opened (Top) := K;
-            elsif T (K).Word in Close_Paren | Close_Bracket then
+            elsif S.List.Data (K).Word in Close_Paren | Close_Bracket then
                if Top = 0
-                    or else T (Opened (Top)).Word /= (if T (K).Word = Close_Paren then Open_Paren else Open_Bracket)
+                    or else S.List.Data (Opened (Top)).Word
+                            /= (if S.List.Data (K).Word = Close_Paren then Open_Paren else Open_Bracket)
                then
                   S.Unpaired := K;
                   return;
@@ -272,9 +371,29 @@ package body Tokens is
          end if;
       end Find_Unpaired;
    begin
-      S.Too_Deep := -1;
-      Pair (Open_Paren, Close_Paren);
-      Pair (Open_Bracket, Close_Bracket);
+      for K in 0 .. S.List.Count - 1 loop
+         pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
+         pragma Loop_Invariant (for all I in 0 .. K - 1 => S.List.Data (I).Match <= K);
+         pragma Loop_Invariant (Round.Top in -1 .. K - 1 and then Round.Depth in -K .. K and then Round.Too_Deep < K);
+         pragma Loop_Invariant
+           (Square.Top in -1 .. K - 1 and then Square.Depth in -K .. K and then Square.Too_Deep < K);
+         Set_Match (K, 0);
+         case S.List.Data (K).Word is
+            when Open_Paren    => Open (Round, K);
+            when Close_Paren   => Close (Round, K);
+            when Open_Bracket  => Open (Square, K);
+            when Close_Bracket => Close (Square, K);
+            when others        => null;
+         end case;
+      end loop;
+      S.Too_Deep := (if Round.Too_Deep >= 0 then Round.Too_Deep else Square.Too_Deep);
+      --  One that was never closed names none behind it.
+      for K in 0 .. S.List.Count - 1 loop
+         pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
+         if S.List.Data (K).Word in Open_Paren | Open_Bracket and then S.List.Data (K).Match <= K then
+            Set_Match (K, S.List.Count - 1);
+         end if;
+      end loop;
       Find_Unpaired;
    end Match_Parentheses;
 
@@ -290,10 +409,34 @@ package body Tokens is
       Line_Has_Code : Boolean := False;
       Lead          : Slice;  --  comments that wait for their token
 
+      --  Between two tokens. There are at most as many tokens, comments and problems as bytes.
+      function Is_Between return Boolean is
+        (Is_Read (S)
+           and then S.Text'Last = N
+           and then Text'First = 1
+           and then Text'Last = N
+           and then I <= N
+           and then U <= 2 * I
+           and then Lines <= I
+           and then Line_Start <= U
+           and then Code_Column <= U
+           and then S.List.Count <= I
+           and then S.Comments.Count <= I
+           and then S.Problems.Count <= I
+           and then (S.List.Count = 0 or else S.List.Data (S.List.Count - 1).To <= I)
+           and then Is_Slice (Lead, S.Comments.Count)
+           and then Lead.Last = S.Comments.Count)
+      with Ghost;
+
       function At_Offset (K : Natural) return Character is (if K < N then Text (Text'First + K) else ASCII.NUL)
         with Inline;
 
-      procedure Push (Kind : Kinds; Word : Words; To, Length : Natural) is
+      procedure Push (Kind : Kinds; Word : Words; To, Length : Natural)
+      with
+        Always_Terminates,
+        Pre  => Is_Between and then To in I + 1 .. N and then Length <= 2 * (To - I),
+        Post => Is_Between and then I = To and then S.Problems.Count = S.Problems.Count'Old
+      is
          Column : constant Natural := U - Line_Start;
       begin
          if not Line_Has_Code then
@@ -320,21 +463,39 @@ package body Tokens is
          U := U + Length;
       end Push;
 
-      procedure Read_Comment is
-         E, To  : Natural := I;
+      procedure Read_Comment
+      with
+        Always_Terminates,
+        Pre  => Is_Between and then At_Offset (I) = '-' and then At_Offset (I + 1) = '-',
+        Post => Is_Between and then I > I'Old
+      is
+         E      : Natural := I;
+         To     : Natural;
          Column : constant Natural := U - Line_Start;
          Next   : Natural;
       begin
          while E < N and then Text (Text'First + E) /= ASCII.LF loop
             E := E + 1;
+            pragma Loop_Invariant (E in I + 1 .. N and then (E > I + 1 or else At_Offset (E) = '-'));
+            pragma Loop_Variant (Increases => E);
          end loop;
          Next := Units (Text (Text'First + I .. Text'First + E - 1));
          To := E;
-         while To > I and then Space_Before (Text, Text'First + To) > 0 loop
-            To := To - Space_Before (Text, Text'First + To);
-         end loop;
          declare
-            T        : String renames Text (Text'First + I .. Text'First + To - 1);
+            First : constant Positive := Text'First + I + 2;  --  behind the dashes
+            Last  : constant Natural := Text'First + E - 1;
+            Line  : String renames Text (First .. Last);
+         begin
+            while To > I + 2 and then Space_Before (Line, Text'First + To) > 0 loop
+               pragma Loop_Invariant (To in I + 3 .. E);
+               pragma Loop_Variant (Decreases => To);
+               To := To - Space_Before (Line, Text'First + To);
+            end loop;
+         end;
+         declare
+            First    : constant Positive := Text'First + I;
+            Last     : constant Natural := Text'First + To - 1;
+            T        : String renames Text (First .. Last);
             Attached : constant Boolean :=
               S.List.Count > 0
                 and then Is_Empty (Lead)
@@ -362,7 +523,12 @@ package body Tokens is
          U := U + Next;
       end Read_Comment;
 
-      procedure Read_Word is
+      procedure Read_Word
+      with
+        Always_Terminates,
+        Pre  => Is_Between and then I < N and then (Is_Word (At_Offset (I)) or else Is_Wide (At_Offset (I))),
+        Post => Is_Between and then I > I'Old
+      is
          E : Natural := I;
          L : Natural := 0;
       begin
@@ -370,11 +536,15 @@ package body Tokens is
             declare
                C : constant Character := Text (Text'First + E);
             begin
+               pragma Loop_Invariant (E in I .. N - 1 and then L <= 2 * (E - I));
+               pragma Loop_Variant (Increases => E);
                exit when not (Is_Word (C) or else Is_Wide (C));
                L := L + Units (C);
                E := E + 1;
                if Is_Wide (C) then
                   while E < N and then Text (Text'First + E) in Continuation loop
+                     pragma Loop_Invariant (E in E'Loop_Entry .. N - 1);
+                     pragma Loop_Variant (Increases => E);
                      E := E + 1;
                   end loop;
                end if;
@@ -390,28 +560,44 @@ package body Tokens is
          end;
       end Read_Word;
 
-      procedure Read_Number is
+      procedure Read_Number
+      with
+        Always_Terminates,
+        Pre  => Is_Between and then I < N and then At_Offset (I) in Digit,
+        Post => Is_Between and then I > I'Old
+      is
          Limit : constant Natural := Natural'Min (N, I + 80);
-         E, F  : Natural := I;
+         E     : Natural := I;
+         F     : Natural;
 
          function Is_In (K : Natural; Hex, Low_Line, Point : Boolean) return Boolean is
            (K < Limit
-              and then (Text (Text'First + K) in Digit
-                          or else (Hex and then Text (Text'First + K) in 'a' .. 'f' | 'A' .. 'F')
-                          or else (Low_Line and then Text (Text'First + K) = '_')
-                          or else (Point and then Text (Text'First + K) = '.')));
+              and then (At_Offset (K) in Digit
+                          or else (Hex and then At_Offset (K) in 'a' .. 'f' | 'A' .. 'F')
+                          or else (Low_Line and then At_Offset (K) = '_')
+                          or else (Point and then At_Offset (K) = '.')));
 
-         procedure Digits_From (K : in out Natural; Hex, Low_Line, Point : Boolean) is
+         procedure Digits_From (K : in out Natural; Hex, Low_Line, Point : Boolean)
+         with
+           Always_Terminates,
+           Post =>
+             K in K'Old .. Integer'Max (K'Old, Limit) and then (if Is_In (K'Old, Hex, Low_Line, Point) then K > K'Old)
+         is
          begin
             while Is_In (K, Hex, Low_Line, Point) loop
+               pragma Loop_Invariant (K in K'Loop_Entry .. Limit - 1);
+               pragma Loop_Variant (Increases => K);
                K := K + 1;
             end loop;
          end Digits_From;
 
-         procedure Exponent (K : in out Natural) is
-            X : Natural := K + 1;
+         procedure Exponent (K : in out Natural)
+         with Always_Terminates, Pre => K <= Limit, Post => K in K'Old .. Limit
+         is
+            X : Natural;
          begin
             if K < Limit and then At_Offset (K) in 'e' | 'E' then
+               X := K + 1;
                if X < Limit and then At_Offset (X) in '+' | '-' then
                   X := X + 1;
                end if;
@@ -437,37 +623,40 @@ package body Tokens is
          Push (Number, No_Word, E, E - I);
       end Read_Number;
 
-      procedure Read_String is
-         E, L : Natural;
+      procedure Read_String
+      with Always_Terminates, Pre => Is_Between and then I < N, Post => Is_Between and then I > I'Old
+      is
+         Start     : constant Natural := U;
+         E         : Natural := I + 1;
+         Is_Closed : Boolean := False;
       begin
-         E := I + 1;
-         loop
-            if E >= N or else At_Offset (E) = ASCII.LF then
-               L := Units (Text (Text'First + I .. Text'First + E - 1));
-               Report (S, U, U + L, "missing string quote");
-               exit;
-            elsif At_Offset (E) = '"' then
-               if At_Offset (E + 1) = '"' then
-                  E := E + 2;
-               else
-                  E := E + 1;
-                  L := Units (Text (Text'First + I .. Text'First + E - 1));
-                  exit;
-               end if;
+         while not Is_Closed and then E < N and then At_Offset (E) /= ASCII.LF loop
+            pragma Loop_Invariant (E > I);
+            pragma Loop_Variant (Increases => E);
+            if At_Offset (E) = '"' and then At_Offset (E + 1) = '"' then
+               E := E + 2;
             else
+               Is_Closed := At_Offset (E) = '"';
                E := E + 1;
             end if;
          end loop;
-         Push (Tokens.Text, No_Word, E, L);
+         Push (Tokens.Text, No_Word, E, Units (Text (Text'First + I .. Text'First + E - 1)));
+         if not Is_Closed then
+            Report (S.Problems, Start, U, "missing string quote");
+         end if;
       end Read_String;
 
-      procedure Read_Tick is
+      procedure Read_Tick
+      with Always_Terminates, Pre => Is_Between and then I < N, Post => Is_Between and then I > I'Old
+      is
          Last : constant Integer := S.List.Count - 1;
          Size : Natural := 0;  --  bytes of the character between two quotes; only one UTF-16 unit counts
       begin
          if I + 1 < N then
             Size := 1;
             while I + 1 + Size < N and then At_Offset (I + 1 + Size) in Continuation loop
+               pragma Loop_Invariant (I + 1 + Size < N);
+               pragma Loop_Variant (Increases => Size);
                Size := Size + 1;
             end loop;
          end if;
@@ -483,7 +672,9 @@ package body Tokens is
          end if;
       end Read_Tick;
 
-      procedure Read_Operator is
+      procedure Read_Operator
+      with Always_Terminates, Pre => Is_Between and then I < N, Post => Is_Between and then I > I'Old
+      is
          C    : constant Character := At_Offset (I);
          D    : constant Character := At_Offset (I + 1);
          Two  : constant Words :=
@@ -525,23 +716,32 @@ package body Tokens is
             Push (Operator, One, I + 1, 1);
          else
             while At_Offset (I + Size) in Continuation loop
+               pragma Loop_Invariant (I + Size < N);
+               pragma Loop_Variant (Increases => Size);
                Size := Size + 1;
             end loop;
-            Report (S, U, U + 1, "illegal character """ & Text (Text'First + I .. Text'First + I + Size - 1) & """");
+            Report
+              (S.Problems,
+               U,
+               U + 1,
+               "illegal character """ & Text (Text'First + I .. Text'First + I + Size - 1) & """");
             I := I + Size;
             U := U + 1;
          end if;
       end Read_Operator;
 
+      Before : Text_Access := S.Text;  --  freed last, because Text may be a part of it
    begin
-      Free (S.Text);
       Token_Lists.Clear (S.List);
       Comment_Lists.Clear (S.Comments);
       Problem_Lists.Clear (S.Problems);
       S.Tail := (0, 0);
-      S.Text := new String (1 .. N);
-      S.Text.all := Text;
+      S.Text := new String'(Text);
+      S.Too_Deep := -1;
+      S.Unpaired := -1;
       while I < N loop
+         pragma Loop_Invariant (Is_Between);
+         pragma Loop_Variant (Increases => I);
          case Text (Text'First + I) is
             when ASCII.LF =>
                Lines := Lines + 1;
@@ -573,10 +773,17 @@ package body Tokens is
       S.Units := U;
       S.Tail := Lead;
       for K in 0 .. S.List.Count - 1 loop
-         Mark_Code (S, S.List.Data (K).Lead);
+         pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
+         pragma Loop_Invariant (S.Comments.Count = S.Comments.Count'Loop_Entry);
+         declare
+            Before : constant Slice := S.List.Data (K).Lead;
+         begin
+            Mark_Code (S, Before);
+         end;
       end loop;
-      Mark_Code (S, S.Tail);
+      Mark_Code (S, Lead);
       Match_Parentheses (S);
+      Free (Before);
    end Read;
 
    procedure Free (S : in out Source) is
@@ -588,33 +795,40 @@ package body Tokens is
    end Free;
 
    function Joined (S : Source; A, B : Integer) return String is
-      R : String (1 .. (if A < B then S.List.Data (B - 1).To - S.List.Data (A).From else 0));
-      N : Natural := 0;
    begin
-      for K in A .. B - 1 loop
-         declare
-            T : constant String := Image (S, K);
-         begin
-            R (N + 1 .. N + T'Length) := T;
-            N := N + T'Length;
-         end;
-      end loop;
-      return R (1 .. N);
+      if A >= B then
+         return "";
+      end if;
+      declare
+         First : constant Natural := S.List.Data (A).From;
+         R     : String (1 .. S.List.Data (B - 1).To - First) := [others => ' '];
+         N     : Natural := 0;
+      begin
+         for K in A .. B - 1 loop
+            pragma Loop_Invariant (N <= S.List.Data (K).From - First);
+            declare
+               T : constant String := Image (S, K);
+            begin
+               R (N + 1 .. N + T'Length) := T;
+               N := N + T'Length;
+            end;
+         end loop;
+         return R (1 .. N);
+      end;
    end Joined;
 
 begin
    for W in Keywords loop
       declare
-         T : constant String := Ada.Characters.Handling.To_Lower (W'Image);
-         H : Hash;
+         H : Hash := Hash_Of (Spellings (W));
       begin
-         Spellings (W).Length := T'Length - 2;
-         Spellings (W).Text (1 .. T'Length - 2) := T (T'First + 2 .. T'Last);
-         H := Hash_Of (Image (W));
-         while Places (H) /= No_Word loop
+         for Unused in Hash loop
+            if Places (H) = No_Word then
+               Places (H) := W;
+               exit;
+            end if;
             H := H + 1;
          end loop;
-         Places (H) := W;
       end;
    end loop;
 end Tokens;

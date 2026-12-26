@@ -81,7 +81,7 @@ data/          package specs from ada-machine, sample projects
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime for a small one, 226 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on; an Ada exception becomes a JavaScript error.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime for a small one, 226 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
@@ -103,6 +103,29 @@ The JavaScript tests describe the expected behaviour and serve as acceptance tes
 - `Storage.open()`, `Storage.changes()` and `Storage.commit()`
 
 Compiler and analysis then run in workers, so that the source view never waits.
+
+### Proof with GNATprove
+
+Range and overflow checks cost size and time in the code that runs on every keystroke. They are switched off only where GNATprove shows that none of them can fail.
+
+- **Proved** in `ada/language/`: `Growing` (lists), `Unicode_Text` with `Unicode_Tables`, `Numerals` and `Tokens` (the lexer). For any text up to 128 MB, including broken Ada and invalid UTF-8, they have no run-time error: no index or value out of range, no overflow, no division by zero, no use of a null pointer or of a variable without a value. 981 checks, all proved. `Growing` is generic and is proved in its three instances within the lexer. Its checks are off for the element types of other units too, which are not proved; only its preconditions are checked there.
+- **At the border:** callers that are not proved could break a precondition. So preconditions of these units are still checked at run time, with `pragma Assertion_Policy (Pre => Check)`.
+- **Not proved:** that heap and stack suffice; that the results are right, for which there are the tests against the former JavaScript; the parser, the formatter, name resolution and all other modules, which keep their run-time checks; the compiler and GNAT's runtime, whose contracts are trusted.
+- **Rule:** `pragma Suppress` stands only in the body of a unit that is SPARK as a whole and proved. No `pragma Assume`, no `pragma Annotate (GNATprove, ...)`, no part of such a unit outside SPARK, and no use of a unit of ours that is not marked, because GNATprove would believe its contracts. `tools/prove-ada.sh` refuses anything else, and also checks that GNATprove really analysed each unit and assumed nothing about missing bodies. `npm test` checks the rules for the sources; the workflow runs the whole script, and the site is published only if it succeeds.
+- **Effect:** `wasm/language.wasm` 469 KB instead of 481 KB (166 instead of 173 KB compressed), the lexer 1.4 ms instead of 1.6 ms for 2,974 lines in Chromium. The proof takes about 6 minutes with three jobs.
+
+Step (1) is the units above. The next steps, in this order: (2) parser and formatter; (3) code that reads untrusted data: the loader for the ESP32-C3, the board protocols, and the values that JavaScript passes, which change from JSON to CBOR first; (4) name resolution, last or in part.
+
+**CBOR instead of JSON between JavaScript and Ada.** CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) is a binary form of the same values. A prototype gave identical values with these results:
+
+| | JSON | CBOR |
+|---|---|---|
+| Round trip of a small call, language core | 4.5 µs | 4.0 µs |
+| Round trip, shared session | 73 µs | 56 µs |
+| Round trip, storage | 188 µs | 93 µs |
+| Ada lines to prove | about 240 | about 150 |
+
+Each module gets about 9 KB smaller (compressed), because reading and writing of decimal numbers drops out. JavaScript has no CBOR of its own, so the page needs about 35 lines for it. Files that people or other programs read stay JSON.
 
 ### Parser
 
@@ -220,6 +243,19 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 - **Starting point:** ada-machine's own workflow, which builds with Alire and fails on GNATprove errors, not on unproved checks. Whether projects should be stricter is open.
 - **Data protection:** CI logs show commit authors to everyone who can read the repository. Templates need no access tokens beyond what the hoster provides to the job.
 
+## Offline web app
+
+The page becomes a web app that can be installed and works without a network. A service worker answers requests from a copy in the browser. Planned, not started.
+
+- **Installing:** a manifest with name, icons and colours. Chrome and Edge then open the IDE in its own window.
+- **Kept after the first visit:** the page, the Ada modules, the fonts and the crate list, about 6 MB.
+- **Kept after first use, or with "Make available offline":** the compiler, about 14 MB, and the files of each chip family, 0.4 to 2.1 MB. The size is shown first. The browser may delete the copy when space runs out, so the IDE asks it for lasting storage and shows what is there.
+- **Works offline:** editing, analysis, refactoring, building, uploading, the monitor, folders on disk, and crates that were already fetched.
+- **Needs a network, and says so:** Git hosts, new crates and shared sessions. Changes to a project from a Git host stay in the browser until they can be committed.
+- **Updates:** a new version is loaded as a whole next to the old one, with a checksum for each file, so that page, Ada modules and compiler never come from different versions. It takes over only when the person agrees, never during a build, an upload or a session.
+- **No third party:** the service worker fetches only from the IDE's own address and never keeps answers of Git hosts or tokens.
+- **Tests:** the browser tests run once more without a network; one test updates between two versions with a changed project open.
+
 ## Data protection (GDPR / DSGVO)
 
 - Git commits contain names and e-mail addresses. In a public repository they are visible to everyone and practically permanent. The commit dialog says so.
@@ -227,6 +263,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 - A Git or crate proxy processes addresses, tokens and source code. Whoever runs it needs a legal basis, a privacy notice and a deletion period, and usually a processing agreement with the hosting company. Prefer the hosts' APIs without a proxy, and do not log request contents.
 - **Shared sessions:** the participants, the relay and the STUN server can see IP addresses, and source, names and cursor positions can be personal data. Before a session starts, the IDE says so and asks. Names are free to choose and need not be real. Whoever runs the relay needs a legal basis and a privacy notice, and should log nothing. The sentence that source stays in this browser then holds only outside a session.
 - **Crates:** adding one tells GitHub the IP address and which crate it is. The dialog says so before anything is sent. Manifests contain names and e-mail addresses of maintainers; they are left out of the search list and are not stored.
+- **Offline copy:** the service worker keeps only files of the IDE, no personal data. Projects kept in the browser can contain names and e-mail addresses. The IDE says what is stored in the browser and has a button that deletes it.
 - Fonts and editor are part of the page, so opening it contacts no third party. Keep it that way.
 
 ## Order of work
@@ -241,6 +278,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the proposal](#parser) is accepted, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
+| 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([plan](#offline-web-app)) |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
 
 ## Licences

@@ -7,7 +7,9 @@
 with Ada.Strings.Unbounded;
 with Growing;
 
-package Tokens is
+package Tokens with SPARK_Mode is
+
+   pragma Assertion_Policy (Pre => Check);  --  the body has no run-time checks, and not every caller is proved
 
    type Kinds is (Keyword, Identifier, Number, Text, Char, Operator, None);
 
@@ -79,26 +81,91 @@ package Tokens is
 
    Max_Depth : constant := 200;  --  of blocks and of parentheses; protects the stack
 
-   procedure Read (S : in out Source; Text : String);  --  replaces what S held
-   procedure Free (S : in out Source);
-   procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False);
+   Max_Length : constant := 2**27;  --  of a text, in bytes
+
+   function Is_Valid (S : Source) return Boolean is
+     (Token_Lists.Is_Valid (S.List)
+        and then Comment_Lists.Is_Valid (S.Comments)
+        and then Problem_Lists.Is_Valid (S.Problems));
+
+   function Is_Token (S : Source; K : Integer) return Boolean is  --  one with a place in the text
+     (Token_Lists.Has (S.List, K)
+        and then S.Text /= null
+        and then S.Text'First = 1
+        and then S.Text'Last <= Max_Length
+        and then S.List.Data (K).From <= S.List.Data (K).To
+        and then S.List.Data (K).To <= S.Text'Last);
+
+   --  Tokens A .. B - 1, each behind the one before it
+   function Is_Row (S : Source; A, B : Integer) return Boolean is
+     (A >= B
+        or else (Token_Lists.Is_Valid (S.List)
+                   and then A >= 0
+                   and then Is_Token (S, B - 1)
+                   and then (for all K in A .. B - 1 =>
+                               Is_Token (S, K)
+                                 and then S.List.Data (K).To <= S.List.Data (B - 1).To
+                                 and then (K = A or else S.List.Data (K - 1).To <= S.List.Data (K).From))));
+
+   function Is_Slice (L : Slice; Count : Natural) return Boolean is (L.First <= L.Last and then L.Last <= Count)
+   with Ghost;
+
+   --  What the lexer promises for any text: each token satisfies Is_Token, any tokens in a
+   --  row satisfy Is_Row, and no index leads out of its list.
+   function Is_Read (S : Source) return Boolean is
+     (Is_Valid (S)
+        and then S.Text /= null
+        and then S.Text'First = 1
+        and then S.Text'Last <= Max_Length
+        and then (for all K in 0 .. S.List.Count - 1 =>
+                    S.List.Data (K).From <= S.List.Data (K).To
+                      and then S.List.Data (K).To <= S.Text'Last
+                      and then Is_Slice (S.List.Data (K).Lead, S.Comments.Count)
+                      and then Is_Slice (S.List.Data (K).Trail, S.Comments.Count)
+                      and then S.List.Data (K).Match < S.List.Count)
+        and then (for all K in 0 .. S.List.Count - 1 =>
+                    (for all Before in 0 .. K - 1 => S.List.Data (Before).To <= S.List.Data (K).From))
+        and then (for all K in 0 .. S.Comments.Count - 1 =>
+                    S.Comments.Data (K).From <= S.Comments.Data (K).To
+                      and then S.Comments.Data (K).To <= S.Text'Last)
+        and then Is_Slice (S.Tail, S.Comments.Count)
+        and then S.Too_Deep < S.List.Count
+        and then S.Unpaired < S.List.Count)
+   with Ghost;
+
+   procedure Read (S : in out Source; Text : String)  --  replaces what S held
+   with
+     Always_Terminates,
+     Pre  => Text'First = 1 and then Text'Length <= Max_Length and then Is_Valid (S),
+     Post => Is_Read (S);
+
+   procedure Free (S : in out Source)
+   with Always_Terminates, Post => Is_Valid (S) and then S.List.Count = 0;
+
+   procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False)
+   with
+     Always_Terminates,
+     Pre  => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count < Problem_Lists.Max_Count,
+     Post => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count = S.Problems.Count'Old + 1;
 
    function Count (S : Source) return Natural is (S.List.Count) with Inline;
 
    --  Outside the text there are only tokens of kind None
    function Word_At (S : Source; K : Integer) return Words is
-     (if K in 0 .. S.List.Count - 1 then S.List.Data (K).Word else No_Word)
+     (if Token_Lists.Has (S.List, K) then S.List.Data (K).Word else No_Word)
      with Inline;
    function Kind_At (S : Source; K : Integer) return Kinds is
-     (if K in 0 .. S.List.Count - 1 then S.List.Data (K).Kind else None)
+     (if Token_Lists.Has (S.List, K) then S.List.Data (K).Kind else None)
      with Inline;
    function Is_Keyword (S : Source; K : Integer; W : Keywords) return Boolean is
-     (K in 0 .. S.List.Count - 1 and then S.List.Data (K).Word = W and then S.List.Data (K).Kind = Keyword)
+     (Token_Lists.Has (S.List, K) and then S.List.Data (K).Word = W and then S.List.Data (K).Kind = Keyword)
      with Inline;
 
-   function Image (S : Source; K : Natural) return String is (S.Text (S.List.Data (K).From + 1 .. S.List.Data (K).To));
-   function Joined (S : Source; A, B : Integer) return String;  --  tokens A .. B - 1 without anything between them
+   function Image (S : Source; K : Natural) return String is
+     (S.Text (S.List.Data (K).From + 1 .. S.List.Data (K).To))
+     with Pre => Is_Token (S, K), Post => Image'Result'Length = S.List.Data (K).To - S.List.Data (K).From;
 
-   function Word_Of (Lower : String) return Words;  --  the keyword of this spelling, or No_Word
+   function Joined (S : Source; A, B : Integer) return String  --  tokens A .. B - 1 without anything between them
+   with Pre => Is_Row (S, A, B);
 
 end Tokens;

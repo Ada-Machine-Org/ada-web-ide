@@ -2,7 +2,7 @@
 
 --  Numeric literals of the program that is being edited, with the precision of
 --  JavaScript.
-package Numerals is
+package Numerals with SPARK_Mode is
 
    type Number is new Long_Float;
 

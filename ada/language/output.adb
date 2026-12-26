@@ -18,7 +18,6 @@ package body Output is
 
    procedure Put (S : Source) is
    begin
-      Integer_Lists.Reserve (Numbers, Numbers.Count + 4 * S.Comments.Count + 6 * S.List.Count + 4);
       Put (S.Comments.Count);
       for I in 0 .. S.Comments.Count - 1 loop
          declare
@@ -129,7 +128,10 @@ package body Output is
    procedure Put (T : Tree) is
    begin
       Put (T.Source);
-      Integer_Lists.Reserve (Order, T.Items.Count);
+      Integer_Lists.Clear (Order);
+      for I in 0 .. T.Items.Count - 1 loop
+         Integer_Lists.Append (Order, 0);
+      end loop;
       Sent := 0;
       Put_Items (T, T.First);
    end Put;
@@ -231,9 +233,16 @@ package body Output is
    end Put;
 
    procedure Send is
-      Data : Bridge.Bytes (1 .. 4 * Numbers.Count) with Import, Address => Numbers.Data (0)'Address;
    begin
-      Bridge.Answer (Data);
+      if Numbers.Count = 0 then
+         Bridge.Answer (Bridge.No_Bytes);
+         return;
+      end if;
+      declare
+         Data : Bridge.Bytes (1 .. 4 * Numbers.Count) with Import, Address => Numbers.Data (0)'Address;
+      begin
+         Bridge.Answer (Data);
+      end;
       Integer_Lists.Clear (Numbers);
    end Send;
 

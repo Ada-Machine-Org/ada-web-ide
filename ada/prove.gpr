@@ -1,0 +1,9 @@
+--  SPDX-License-Identifier: AGPL-3.0-or-later
+--  One module of ada/ for GNATprove. Used by tools/prove-ada.sh; the modules are compiled by tools/build-ada.sh.
+project Prove is
+   for Source_Dirs use ("common", external ("MODULE"));
+   for Object_Dir use external ("OBJ");
+   package Compiler is
+      for Default_Switches ("Ada") use ("-gnat2022", "-gnatW8");
+   end Compiler;
+end Prove;
