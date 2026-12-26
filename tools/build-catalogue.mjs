@@ -25,7 +25,7 @@ for (const [x, dir] of dirs.entries()) {
     const tags = (/^\s*tags\s*=\s*\[([^\]]*)\]/m.exec(fs.readFileSync(path.join(at, top.version ? `${name}-${top.version}.toml` : `${name}-external.toml`), 'utf8'))?.[1] || '').match(/[\w.+-]+/g) || []
     const w = top.system ? 'it is a library or program of a computer’s operating system' : top.origin.refuse || (top.action && `it runs a script of its own before it can be compiled (${top.action})`)
     const p = [...new Set(real.flatMap(r => r.provides.map(q => q.name)))].filter(n => n !== name)
-    crates.set(name, { n: name, d: top.description, ...(tags.length && { t: tags }), ...(top.licenses && { l: top.licenses }), v: real.map(r => r.version), ...(w && { w }), ...(p.length && { p }), ...(x && { x }) })
+    crates.set(name, { n: name, d: top.description, ...(tags.length && { t: tags }), ...(top.licenses && { l: top.licenses }), v: real.map(r => r.version), ...(w ? { w } : top.origin.host === 'gitlab.com' && { h: 'gitlab.com' }), ...(p.length && { p }), ...(x && { x }) })
   }
 }
 const out = path.join(import.meta.dirname, '../data/crates.json'), list = [...crates.values()].sort((a, b) => a.n < b.n ? -1 : 1)

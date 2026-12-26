@@ -96,7 +96,7 @@ export class Shared {
     if (l && ed.dirtyAt >= 0) { const { from, to } = st.doc.lineAt(pos); l = l.filter(e => e.to < from || e.from > to) }
     if (l?.length) ed.view.dispatch({ changes: l, annotations: [Transaction.addToHistory.of(false), reflow.of(true)] })
   }
-  /** The host's plan of crates from Alire: addresses in it lead to GitHub or are left out. The guest loads the sources from there, after a click. */
+  /** The host's plan of crates from Alire: addresses in it lead to GitHub or gitlab.com, or are left out. The guest loads the sources from there, after a click. */
   trusted(lock) { return this.reader?.call('lock', JSON.stringify({ crates: lock || [] })) ?? [] }
   /** Settings from the host, as far as this version of the page knows them */
   known(s) { const t = s.targets.filter(target); return { name: s.name, targets: t.length ? t : [TARGETS[0].id], profile: PROFILES.some(p => p.id === s.profile) ? s.profile : PROFILES[0].id, crates: [...s.crates], lock: { crates: this.guest ? this.trusted(s.lock) : s.lock || [] }, ci: { ...s.ci } } }

@@ -21,6 +21,9 @@ export class Store {
 
 const dec = new TextDecoder(), strict = new TextDecoder('utf-8', { fatal: true }), latin = new TextDecoder('latin1')
 const textOf = b => { try { return strict.decode(b) } catch { return latin.decode(b) } }
+const PAGE = 100, PAGES = 100      // GitLab lists at most so many files at once; repositories with more pages are refused
+/** Who has the sources of a release, for people. */
+export const hostOf = release => release.origin.host === 'gitlab.com' ? 'gitlab.com' : 'GitHub'
 const path = p => p.split('/').map(encodeURIComponent).join('/')
 /** At most n of the jobs at a time. */
 async function each(list, n, f) { const l = [...list.entries()]; let failed = false; await Promise.all(Array.from({ length: n }, async () => { while (l.length && !failed) try { await f(...l.shift().reverse()) } catch (e) { failed = true; throw e } })) }
@@ -32,19 +35,30 @@ export class Alire {
   async search(text, limit = 30) { return (await this.ready()).call('search', { text, limit }) }
 
   async download(url, what, crate) {
-    let r; try { r = await this.get(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }) } catch { throw new AlireError('offline', 'GitHub cannot be reached. Check the connection and try again.', crate) }
+    const host = new URL(url).host === 'gitlab.com' ? 'gitlab.com' : 'GitHub'; let r; try { r = await this.get(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }) } catch { throw new AlireError('offline', `${host} cannot be reached. Check the connection and try again.`, crate) }
     if (r.ok) return new Uint8Array(await r.arrayBuffer())
+    if (r.status === 429 && host === 'gitlab.com') throw new AlireError('limit', 'gitlab.com answers no more questions from this internet address for now. Try again in an hour. Files that were loaded once are kept.', crate)
     if (r.status === 429 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0')) {
       const t = +r.headers.get('x-ratelimit-reset'), at = t && new Date(t * 1000).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false })
       throw new AlireError('limit', `GitHub answers only 60 such questions an hour from one internet address. Try again ${at ? 'after ' + at : 'later'}. Crates that were loaded once are kept.`, crate)
     }
-    throw new AlireError(r.status === 404 ? 'gone' : 'offline', r.status === 404 ? `GitHub does not have ${what} any more.` : `GitHub answered with error ${r.status} for ${what}. Try again later.`, crate)
+    throw new AlireError(r.status === 404 ? 'gone' : 'offline', r.status === 404 ? `${host} does not have ${what} any more.` : `${host} answered with error ${r.status} for ${what}. Try again later.`, crate)
   }
   /** From the store, else from the network unless that is not wanted. make(bytes) -> what is kept. */
   async kept(key, url, what, crate, online, make) {
     const had = await this.store.get(key); if (had !== undefined) return had
     if (!online) throw new AlireError('missing', `The sources of ${crate} are not in this browser.`, crate)
     const v = make(await this.download(url, what, crate)); await this.store.put(key, v); return v
+  }
+
+  /** All files of a release's repository: [{ path, type, sha, size }], without sizes from GitLab. */
+  async list(o, what, crate, online, no) {
+    const key = `tree:${o.tree}`, had = await this.store.get(key), host = hostOf({ origin: o }); if (had !== undefined) return had
+    if (!online) throw new AlireError('missing', `The sources of ${crate} are not in this browser.`, crate)
+    const ask = async url => { let t; try { t = JSON.parse(dec.decode(await this.download(url, what, crate))) } catch (e) { if (e instanceof AlireError) throw e } const l = host === 'GitHub' ? t?.tree : t; if (!Array.isArray(l)) throw new AlireError('offline', `${host} sent an answer that cannot be read.`, crate); if (t.truncated) throw no('its repository has too many files'); return l }
+    let l = await ask(o.tree)
+    if (host !== 'GitHub') for (let n = l.length, i = 2; n === PAGE; i++) { if (i > PAGES) throw no('its repository has too many files'); const more = await ask(`${o.tree}&page=${i}`); n = more.length; l = l.concat(more) }
+    l = l.filter(x => x.type !== 'tree').map(({ path, type, sha, id, size }) => ({ path, type, sha: sha ?? id, size })); await this.store.put(key, l); return l
   }
 
   /** names: crates the project itself uses; lock: the plan so far, whose versions stay where they can. -> releases, dependencies first */
@@ -56,7 +70,8 @@ export class Alire {
       if (r.why) throw new AlireError('conflict', r.why); if (r.crates) return r.crates
       await each(r.need, 6, async x => {
         // Kept is the release without its authors' names and addresses, not the manifest.
-        const at = `release:${x.url}`, v = await this.kept(at, x.url, `the manifest of ${x.name} ${x.version}`, x.name, true, b => { try { return m.exchange('read', { name: x.name, version: x.version }, b).value } catch (e) { throw new AlireError('refused', `The manifest of ${x.name} ${x.version} cannot be read: ${e.message}.`, x.name) } })
+        // The 2 tells them from those of the time when gitlab.com was refused.
+        const at = `release2:${x.url}`, v = await this.kept(at, x.url, `the manifest of ${x.name} ${x.version}`, x.name, true, b => { try { return m.exchange('read', { name: x.name, version: x.version }, b).value } catch (e) { throw new AlireError('refused', `The manifest of ${x.name} ${x.version} cannot be read: ${e.message}.`, x.name) } })
         m.call('known', v)
       })
     }
@@ -70,11 +85,8 @@ export class Alire {
   async source(release, releases, taken = {}, { online = true, step = () => {} } = {}) {
     const m = await this.ready(), { name, version, origin: o } = release, no = why => new AlireError('refused', `${name} ${version} cannot be compiled here: ${why}.`, name)
     if (o.refuse || release.action) throw no(m.call('plan', { release, releases, tree: [], files: {}, taken }).refuse)
-    const tree = await this.kept(`tree:${o.tree}`, o.tree, `the sources of ${name} ${version}`, name, online, b => {
-      const t = JSON.parse(dec.decode(b)); if (!Array.isArray(t.tree)) throw new AlireError('offline', 'GitHub sent an answer that cannot be read.', name)
-      if (t.truncated) throw no('its repository has too many files'); return t.tree.filter(x => x.type !== 'tree').map(({ path, type, sha, size }) => ({ path, type, sha, size }))
-    })
-    const bySha = new Map(tree.map(x => [x.path, x])), blob = x => this.kept(`blob:${x.sha}`, o.raw + path(x.path), `${x.path} of ${name}`, name, online, b => {
+    const tree = await this.list(o, `the sources of ${name} ${version}`, name, online, no)
+    const bySha = new Map(tree.map(x => [x.path, x])), blob = x => this.kept(`blob:${x.sha}`, o.host === 'gitlab.com' ? `${o.raw}${x.sha}/raw` : o.raw + path(x.path), `${x.path} of ${name}`, name, online, b => {
       if (m.exchange('blob', null, b).value !== x.sha) throw new AlireError('changed', `${x.path} of ${name} ${version} is not the file that belongs to this version. It was not used.`, name); return b
     })
     const texts = {}; let plan
@@ -82,12 +94,12 @@ export class Alire {
       plan = m.call('plan', { release, releases, tree, files: texts, taken }); if (plan.refuse) throw no(plan.refuse); if (!plan.need) break
       await each(plan.need, 6, async p => { texts[p] = textOf(await blob(bySha.get(p))) })
     }
-    const files = {}, specs = {}; let done = 0
-    await each(plan.files, 6, async f => { files[f.file] = await blob(f); step(++done, plan.files.length) })
+    const files = {}, specs = {}; let done = 0, bytes = 0
+    await each(plan.files, 6, async f => { const b = files[f.file] = await blob(f); if ((bytes += b.length) > plan.max_bytes) throw no('it is too large for the browser'); step(++done, plan.files.length) })
     for (const [f, t] of Object.entries(plan.generated)) files[f] = new TextEncoder().encode(t)
     for (const f of Object.keys(files).sort()) if (f.endsWith('.ads')) specs[f] = textOf(files[f])
     const sum = m.exchange('blob', null, new TextEncoder().encode(plan.files.map(f => `${f.sha} ${f.file}\n`).sort().join(''))).value
-    if (release.sum && release.sum !== sum) throw new AlireError('changed', `The sources of ${name} ${version} on GitHub have changed since this project was planned. They were not used.`, name)
+    if (release.sum && release.sum !== sum) throw new AlireError('changed', `The sources of ${name} ${version} on ${hostOf(release)} have changed since this project was planned. They were not used.`, name)
     const from = made(release), given = settings(name, releases), id = m.exchange('blob', null, new TextEncoder().encode(sum + from + given)).value
     return { name, version, release: from, given, id, description: release.description, licenses: release.licenses, web: o.web, fixed: o.fixed, index: true, requires: closure(name, releases), files, specs, switches: plan.switches, notes: plan.notes, sum }
   }

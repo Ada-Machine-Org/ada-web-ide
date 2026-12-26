@@ -486,6 +486,7 @@ package body Sources is
       Answer.Set ("files", Listed);
       Answer.Set ("switches", Switches);
       Answer.Set ("notes", Notes);
+      Answer.Set ("max_bytes", Max_Bytes);
       declare
          G : constant JSON.Value := JSON.New_Object;
       begin

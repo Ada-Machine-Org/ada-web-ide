@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import { load } from '../src/core/ada.js'
-import { Alire, AlireError, Store, planned, loaded, compilers } from '../src/platform/alire.js'
+import { Alire, AlireError, Store, hostOf, planned, loaded, compilers } from '../src/platform/alire.js'
 import { analyse, clashes } from '../src/platform/project.js'
 import { derivedFiles, readLock } from '../src/platform/delivery.js'
 import { Storage, merge } from '../src/storage/storage.js'
@@ -165,6 +165,28 @@ test('trouble with GitHub is said in words, and nothing half-loaded is used', as
   await fails(github((u, a) => /bits\.ads$/.test(u) ? { status: 200, body: a.body + ' ' } : a).a.add('bits', [], null, {}), 'changed', /bits\.ads.*not used/)
   await fails(github().a.add('with_c', [], null, {}), 'refused', /with_c 1\.0\.0 cannot be compiled here.*helper\.c/); await fails(github().a.add('bits', [], null, { 'bits.ads': 'machine' }), 'refused', /machine/)
   const { a } = github(), { lock } = await a.add('bits', [], null, {}); lock.crates[0].sum = sha('other'); await fails(a.sources(lock.crates), 'changed', /have changed/)
+})
+test('crates on gitlab.com are loaded with the same checks', async () => {
+  const only = change => github((u, a) => /^https:\/\/gitlab\.com\//.test(u) ? change(u, a) : a).a.add('framing', [], null, {})
+  const { a, asked } = github(), { lock, crates } = await a.add('framing', [], null, {}); assert.deepEqual(crates.map(c => c.name), ['bits', 'framing']); assert.match(crates[1].specs['framing.ads'], /Limit/)
+  const mine = asked.filter(u => /gitlab/.test(u)); assert.ok(mine.every(u => u.startsWith('https://gitlab.com/api/v4/projects/made-up%2Fsmall%2Fcrates%2Fframing/repository/'))); assert.equal(mine.filter(u => /\/tree\?/.test(u)).length, 3, 'three pages of the list'); assert.equal(mine.length, 5, 'the project file and one source, nothing else')
+  assert.deepEqual([hostOf(lock.crates[0]), hostOf(lock.crates[1]), crates[1].web, crates[1].fixed], ['GitHub', 'gitlab.com', `https://gitlab.com/made-up/small/crates/framing/-/tree/${lock.crates[1].origin.ref}`, true]); assert.deepEqual(await readLock(JSON.stringify(lock)), lock.crates)
+  const n = asked.length; await a.add('framing', [], lock, {}); assert.equal(asked.length, n); assert.equal((await a.sources(lock.crates, {}, { online: false })).length, 2)
+  await fails(only(() => null), 'offline', /^gitlab\.com cannot be reached/); await fails(only(() => ({ status: 429, body: '' })), 'limit', /^gitlab\.com .*in an hour/); await fails(only(() => ({ status: 404, body: '' })), 'gone', /^gitlab\.com does not have/)
+  await fails(only((u, a) => /blobs/.test(u) ? { ...a, body: a.body + ' ' } : a), 'changed', /not used/); await fails(only((u, a) => /tree/.test(u) ? { status: 200, body: '{}' } : a), 'offline', /^gitlab\.com sent an answer that cannot be read/)
+  // GitLab names no sizes, so these are counted as the files arrive. A list that never ends is given up.
+  const big = 'x'.repeat(6_000_001), name = sha(big); await fails(only((u, a) => /blobs/.test(u) && u.includes(name) ? { status: 200, body: big } : /tree/.test(u) ? { ...a, body: a.body.replace(sha(CRATES.framing['1.0.0'].files['src/framing.ads']), name) } : a), 'refused', /too large/)
+  let pages = 0; await fails(only((u, a) => /tree/.test(u) ? (pages++, { status: 200, body: JSON.stringify(Array(100).fill({ id: '0', type: 'blob', path: 'x' })) }) : a), 'refused', /too many files/); assert.equal(pages, 100)
+  // A lock cannot lead elsewhere on that host, nor mix the two.
+  const o = lock.crates[1].origin, bad = change => readLock(JSON.stringify({ crates: [{ ...lock.crates[1], origin: { ...o, ...change } }] }))
+  for (const change of [{ raw: 'https://gitlab.com/api/v4/projects/other%2Fname/repository/blobs/' }, { tree: o.tree + '&page=2' }, { web: 'https://gitlab.com/other/name' }, { host: 'github.com' }, { host: 'example.org' }, { host: undefined }, { repo: 'made-up' }, { repo: 'a/-/b' }, { ref: 'main' }]) assert.deepEqual(await bad(change), [], JSON.stringify(change)); assert.equal((await bad({})).length, 1)
+})
+test('addresses that the page can read, and those it cannot', () => {
+  const at = (url, commit = '') => read('x', `name = "x"\nversion = "1.0.0"\ndescription = "d"\n[origin]\nurl = "${url}"\n${commit && `commit = "${commit}"\n`}`).origin, c = 'a'.repeat(40), api = 'https://gitlab.com/api/v4/projects/'
+  for (const url of ['git+https://gitlab.com/a/x.git', 'git+https://www.gitlab.com/a/x', 'https://gitlab.com/a/x/']) { const o = at(url, c); assert.deepEqual([o.host, o.repo, o.ref, o.fixed, o.raw, o.tree, o.web], ['gitlab.com', 'a/x', c, true, `${api}a%2Fx/repository/blobs/`, `${api}a%2Fx/repository/tree?recursive=true&per_page=100&ref=${c}`, `https://gitlab.com/a/x/-/tree/${c}`], url) }
+  assert.equal(at('git+https://gitlab.com/a/b/c/x.git', c).repo, 'a/b/c/x'); const o = at('https://gitlab.com/a/x/-/archive/v1.0+b/x-v1.0+b.tar.gz'); assert.deepEqual([o.repo, o.ref, o.fixed], ['a/x', 'v1.0+b', false]); assert.match(o.tree, /&ref=v1\.0%2Bb$/)
+  for (const url of ['https://gitlab.com/a/x', 'https://gitlab.com/x', 'https://gitlab.com/a/x/-/releases/v1/downloads/x.tgz', 'https://gitlab.com/../x/-/archive/v1/x.zip']) assert.match(at(url).refuse || url, /address is unusual/)
+  for (const h of ['codeberg.org', 'gitlab.example.org', 'gitlab.com.example.org', 'sourceforge.net']) assert.match(at(`git+https://${h}/a/x.git`, c).refuse, new RegExp(`its sources are at ${h.replaceAll('.', '\\.')}; the page can only read crates from GitHub and gitlab\\.com`))
 })
 /** The same plan as somebody else may have written it: other sources under the same names and versions. */
 const forked = lock => JSON.parse(JSON.stringify({ crates: lock.crates.map(({ sum, ...r }) => r) }).replaceAll('made-up/', 'fork/'))

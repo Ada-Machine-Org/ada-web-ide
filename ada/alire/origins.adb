@@ -14,6 +14,8 @@ package body Origins is
      (S /= "" and then S not in "." | ".." and then not Contains (S, "..")
       and then (for all C of S => C in '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' | '.' | '-' | '_' | '+' | '/'));
 
+   GitLab_API : constant String := "https://gitlab.com/api/v4/projects/";
+
    function Without (S, Suffix : String) return String is (if Ends (S, Suffix) then
      S (S'First .. S'Last - Suffix'Length) else S);
    function Without_Start (S, Prefix : String) return String is
@@ -52,12 +54,34 @@ package body Origins is
             return Join (L, "/");
          end Rest;
 
-         --  The answer for owner Parts (2) and repository Parts (3) at a commit, tag or branch. In raw and tree a
-         --  "+" in it is written %2B.
-         function At_Ref (Ref : String) return JSON.Value is
-            Repo : constant String := Parts (2) & "/" & Without (Parts (3), ".git");
-            Dir  : constant String := Without (Without_Start (Origin.Str ("subdir"), "./"), "/");
+         On_GitLab : constant Boolean := Host in "gitlab.com" | "www.gitlab.com";
+
+         --  GitLab has groups in groups, so its repository is all that comes ahead of "/-/", which begins what belongs
+         --  to a repository. The answer is its last part.
+         function Repository_End return Natural is
          begin
+            if On_GitLab then
+               for I in 2 .. Parts.Last_Index loop
+                  if Parts (I) = "-" then
+                     return I - 1;
+                  end if;
+               end loop;
+               return Parts.Last_Index;
+            end if;
+            return 3;
+         end Repository_End;
+
+         --  The answer for the repository Parts (2 .. Repository_End) at a commit, tag or branch. In raw and tree a
+         --  "+" in it is written %2B, and for GitLab a "/" %2F.
+         function At_Ref (Ref : String) return JSON.Value is
+            L    : Lists.Vector;
+            Dir  : constant String := Without (Without_Start (Origin.Str ("subdir"), "./"), "/");
+            function Repo return String is (Without (Join (L, "/"), ".git"));
+            function Escaped (S : String) return String is (Replace (Replace (S, "+", "%2B"), "/", "%2F"));
+         begin
+            for I in 2 .. Repository_End loop
+               L.Append (Parts (I));
+            end loop;
             if not Is_Plain (Repo) or else not Is_Plain (Ref)
               or else (Dir /= "" and then not Is_Plain (Replace (Dir, " ", "_"))) then
                return Refuse ("its address is unusual: " & URL);
@@ -66,6 +90,13 @@ package body Origins is
             R.Set ("ref", Ref);
             R.Set ("fixed", Is_Commit (Ref));
             R.Set ("dir", (if Dir = "." then "" else Dir));
+            if On_GitLab then
+               R.Set ("raw", GitLab_API & Escaped (Repo) & "/repository/blobs/");
+               R.Set ("tree", GitLab_API & Escaped (Repo) & "/repository/tree?recursive=true&per_page=100&ref="
+                 & Escaped (Ref));
+               R.Set ("web", "https://gitlab.com/" & Repo & "/-/tree/" & Ref);
+               return R;
+            end if;
             R.Set ("raw", "https://raw.githubusercontent.com/" & Repo & "/" & Replace (Ref, "+", "%2B") & "/");
             R.Set ("tree", "https://api.github.com/repos/" & Repo & "/git/trees/" & Replace (Ref, "+", "%2B")
               & "?recursive=1");
@@ -82,15 +113,22 @@ package body Origins is
          --    github.com/owner/name[.git] with a commit
          --    github.com/owner/name/archive/[refs/tags/|refs/heads/]<tag>.tar.gz
          --    github.com/owner/name/releases/download/<tag>/<file>; the file itself is not read, only the tag
-         R.Set ("host", (if Starts (Plain, "http") then Host else ""));
+         --    gitlab.com/group[/group...]/name[.git] with a commit
+         --    gitlab.com/group[/group...]/name/-/archive/<tag>/<file>
+         R.Set ("host", (if not Starts (Plain, "http") then "" elsif On_GitLab then "gitlab.com" else Host));
          if not Starts (Plain, "http") then
             return Refuse ("its sources are at an address only its author can reach");
-         elsif Host not in "github.com" | "www.github.com" then
-            return Refuse ("its sources are at " & Host & "; the page can only read crates from GitHub");
-         elsif Parts.Last_Index < 3 then
+         elsif not On_GitLab and then Host not in "github.com" | "www.github.com" then
+            return Refuse ("its sources are at " & Host & "; the page can only read crates from GitHub and gitlab.com");
+         elsif Parts.Last_Index < 3 or else Repository_End < 3 then
             return Refuse ("its address is unusual: " & URL);
          elsif Is_Commit (Origin.Str ("commit")) then
             return At_Ref (Origin.Str ("commit"));
+         elsif On_GitLab then
+            if Parts.Last_Index = Repository_End + 4 and then Parts (Repository_End + 2) = "archive" then
+               return At_Ref (Parts (Repository_End + 3));
+            end if;
+            return Refuse ("its address is unusual: " & URL);
          elsif Parts.Last_Index >= 5 and then Parts (4) = "archive" then
             return At_Ref (Without_Packing (Without_Start (Without_Start (Rest (5), "refs/tags/"), "refs/heads/")));
          elsif Parts.Last_Index = 7 and then Parts (4) = "releases" and then Parts (5) = "download" then

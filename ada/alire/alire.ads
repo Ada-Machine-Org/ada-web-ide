@@ -23,7 +23,7 @@
 --    forget                                                              null; no release is known any more
 --    solve    { roots, provided, tools, prefer }                         { need }, { crates } or { why }, see Solver
 --    plan     { release, releases, tree, files, taken }                  { need }, { files, generated, switches,
---                                                                        notes } or { refuse }, see Sources.Plan
+--                                                                        notes, max_bytes } or { refuse }, see Sources.Plan
 --    blob                                                any file        its name in git, see Git_Blob
 --    matches  { version, set }                                           whether the version is in the set
 --    before   { left, right }                                            whether left is the lower version
