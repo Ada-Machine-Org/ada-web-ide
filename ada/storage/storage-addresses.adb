@@ -10,7 +10,9 @@ package body Storage.Addresses is
       end return;
    end Failed;
 
-   function After (S, Prefix : String) return String is (if Starts (S, Prefix) then S (S'First + Prefix'Length .. S'Last) else S);
+   --  Capitals do not matter in what is cut off: a scheme or the start of a host.
+   function After (S, Prefix : String) return String is
+     (if Starts (Lower (S), Prefix) then S (S'First + Prefix'Length .. S'Last) else S);
 
    function Up_To (S : String; Stop : Character) return String is
    begin
@@ -47,8 +49,10 @@ package body Storage.Addresses is
             Parts.Append (Part);
          end if;
       end loop;
-      if Natural (Parts.Length) = 2 and then Lower (Parts (1)) not in "github.com" | "gitlab.com" then
-         Parts.Prepend ("github.com");                      --  owner/name
+      if Web = Plain and then not Ssh and then Natural (Parts.Length) = 2
+        and then Lower (Parts (1)) not in "github.com" | "gitlab.com"
+      then
+         Parts.Prepend ("github.com");                      --  owner/name; after a scheme or git@ comes a host
       end if;
       if Parts.Is_Empty or else Lower (Parts (1)) not in "github.com" | "gitlab.com" then
          return Failed ("Enter the address of a repository on github.com or gitlab.com. Other hosts are not supported.");
@@ -93,7 +97,7 @@ package body Storage.Addresses is
    begin
       if Name = "" then
          return "Enter the name of a branch.";
-      elsif Name = "@" or else Starts (Name, "-") or else Starts (Name, "/") or else Ends (Name, "/") or else Ends (Name, ".")
+      elsif Name in "@" | "HEAD" or else Starts (Name, "-") or else Starts (Name, "/") or else Ends (Name, "/") or else Ends (Name, ".")
         or else (for some C of Name => C <= ' ' or else C in '~' | '^' | ':' | '?' | '*' | '[' | '\' | Character'Val (127))
         or else Find (Name, "..", Name'First) > 0 or else Find (Name, "//", Name'First) > 0 or else Find (Name, "@{", Name'First) > 0
         or else (for some Part of Split (Name, '/') => Starts (Part, ".") or else Ends (Part, ".lock"))
