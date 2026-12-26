@@ -243,6 +243,19 @@ package body Listings with SPARK_Mode => Off is
          end loop;
       end Find_Labels;
 
+      --  What is known at row N when nothing is said about the ways into the code: a call of RISC-V is a pair of
+      --  "auipc" and "jalr", between which no jump leads.
+      function Known_From_Pair (N : Positive) return Facts is
+      begin
+         return F : Facts := Nothing_Known do
+            if Processor = RISC_V and then N > 1 and then not Rows (N - 1).Data and then Label (Slot (Rows (N).Address)) = 0
+              and then To_String (Rows (N - 1).I.Name) = "auipc"
+            then
+               Follow (Rows (N - 1).I, F);
+            end if;
+         end return;
+      end Known_From_Pair;
+
       --  Calls Visit for each row with what is known there. A target of jumps gets what all ways to it have in common.
       --  Returns whether one of them changed.
       function Pass (Visit : access procedure (N : Positive; F : Facts)) return Boolean is
@@ -286,7 +299,7 @@ package body Listings with SPARK_Mode => Off is
                   Now := States (At_Label);
                end if;
                if Visit /= null then
-                  Visit (N, (if Certain and then Now.Reached then Now.Of_Register else Nothing_Known));
+                  Visit (N, (if Certain and then Now.Reached then Now.Of_Register else Known_From_Pair (N)));
                end if;
                if Now.Reached and then not R.Data then
                   Follow (R.I, Now.Of_Register);
@@ -313,7 +326,13 @@ package body Listings with SPARK_Mode => Off is
       end record;
       package Place_Vectors is new Ada.Containers.Vectors (Positive, Place);
       Places : Place_Vectors.Vector;
-      Nearby : Debug_Lines.Piece_Vectors.Vector;            --  those of Pieces that matter here
+      Nearby : Debug_Lines.Piece_Vectors.Vector;            --  those of Pieces that matter here, by address
+      Open   : Debug_Lines.Piece_Vectors.Vector;            --  those that hold the present address, the innermost last
+      Behind_Open : Positive := 1;                          --  the first in Nearby that has not been in Open
+
+      function "<" (L, R : Debug_Lines.Piece) return Boolean
+        is (if L.First /= R.First then L.First < R.First else L.Level < R.Level);
+      package Piece_Sorting is new Debug_Lines.Piece_Vectors.Generic_Sorting;
 
       --  In a large subprogram there are thousands, so they are looked up in a map.
       function "<" (L, R : Place) return Boolean is
@@ -333,7 +352,29 @@ package body Listings with SPARK_Mode => Off is
          return Places.Last_Index;
       end Number_Of;
 
-      --  0: nothing is known
+      --  Brings Open to an address, which must not be lower than the one before. There may be thousands of pieces, so
+      --  they are not all looked at for each instruction.
+      procedure Move_To (Address : Word) is
+         I : Natural;
+      begin
+         for N in reverse 1 .. Open.Last_Index loop
+            if Open (N).Next <= Address then
+               Open.Delete (N);
+            end if;
+         end loop;
+         while Behind_Open <= Nearby.Last_Index and then Nearby (Behind_Open).First <= Address loop
+            if Nearby (Behind_Open).Next > Address then
+               I := Open.Last_Index;
+               while I > 0 and then Open (I).Level > Nearby (Behind_Open).Level loop
+                  I := I - 1;
+               end loop;
+               Open.Insert (I + 1, Nearby (Behind_Open));
+            end if;
+            Behind_Open := Behind_Open + 1;
+         end loop;
+      end Move_To;
+
+      --  0: nothing is known. To be asked with ascending addresses.
       function Place_Of (Address : Word) return Natural is
          use Debug_Lines;
          Low    : Positive := 1;
@@ -352,11 +393,8 @@ package body Listings with SPARK_Mode => Off is
             end if;
          end loop;
          Known := High > 0 and then Address < Spans (High).Next and then Spans (High).Line > 0;
-         for P of Nearby loop
-            if Address in P.First .. P.Next - 1 then
-               Around.Append (P);
-            end if;
-         end loop;
+         Move_To (Address);
+         Around := Open;
 
          --  The compiler counts instructions without a scope, such as those that save registers at the start of a
          --  subprogram, to the copy that follows. Their line tells: it is in the file of an outer one.
@@ -431,13 +469,13 @@ package body Listings with SPARK_Mode => Off is
                Set ("to", R.I.Target);
             end if;
             if R.I.Flow in Branches | Jumps | Calls then
-               if not Inside (R.I.Target) then
+               if R.I.Flow = Calls or else not Inside (R.I.Target) then
                   M := Code_At (R.I.Target);
                end if;
             elsif Used.Known and then R.I.Flow in Calls_Pointer | Jumps_Pointer then
                Value := (if Processor = Thumb then Used.Value and not 1 else Used.Value);
                Set ("to", Value);
-               if not Inside (Value) then
+               if R.I.Flow = Calls_Pointer or else not Inside (Value) then
                   M := Code_At (Value);
                end if;
             elsif Used.Known then
@@ -487,6 +525,7 @@ package body Listings with SPARK_Mode => Off is
             Nearby.Append (P);
          end if;
       end loop;
+      Piece_Sorting.Sort (Nearby);
       if Pass (Tell'Access) then
          raise Program_Error;                               --  the last pass before changed nothing
       end if;

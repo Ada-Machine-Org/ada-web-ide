@@ -11,8 +11,11 @@ import { old } from './costs.js'
 const num = n => n.toLocaleString('en'), SLICE = 250                     // lines put on the page at once
 const EMPTY = 'Press Check. The instructions are taken from the compiled program, so there are none for simulated builds.'
 
+/** A subprogram remembered as { name, address }: the next build may put it elsewhere, and names of the compiler's own may occur twice. */
+const same = (c, { name, address }) => c.all.find(s => s.name === name && s.address === address) || c.all.find(s => s.name === name)
+
 export class Disassembly {
-  constructor(app, panel) { this.app = app; this.panel = panel; this.tid = null; this.pin = null; this.back = []; this.on = this.places = [] }
+  constructor(app, panel) { this.app = app; this.panel = panel; this.tid = null; this.pin = null; this.back = []; this.on = new Set(); this.places = [] }
   reset() { this.pin = null; this.back = []; this.shown = this.drawn = null }
 
   // ---- what is shown ----------------------------------------------------
@@ -23,13 +26,13 @@ export class Disassembly {
   state() {
     const tid = this.target, c = this.app.costs.get(tid), here = this.at(tid), d = here && c.of.get(here.key), of = d ? (d.own.length ? d.own : d.into) : []
     if (this.pin && (this.pin.tid !== tid || this.pin.key !== here?.key)) this.pin = null
-    return { tid, c, here, d, of, s: c.all.find(x => x.address === this.pin?.address) || of[0] || null }
+    return { tid, c, here, d, of, s: this.pin && same(c, this.pin) || of[0] || null }
   }
-  hold(address, tid = this.target) { this.tid = tid; this.pin = { tid, address, key: this.at(tid)?.key } }
+  hold({ name, address }, tid = this.target) { this.tid = tid; this.pin = { tid, name, address, key: this.at(tid)?.key } }
   /** Opens the tab. key: for this declaration instead of the one at the cursor. */
   show(key) {
     const ids = this.ids(); if (key && ids.length) {
-      const has = t => { const d = this.app.costs.get(t).of.get(key); return d && (d.own[0] || d.into[0]) }, tid = has(this.target) ? this.target : ids.find(has); if (tid) this.hold(has(tid).address, tid)
+      const has = t => { const d = this.app.costs.get(t).of.get(key); return d && (d.own[0] || d.into[0]) }, tid = has(this.target) ? this.target : ids.find(has); if (tid) this.hold(has(tid), tid)
     }
     closeAll(); this.panel.show('disassembly'); this.follow(); this.shown ? this.focus(this.places[0] ?? this.shown.now) : document.getElementById('tab-disassembly')?.focus()
   }
@@ -37,7 +40,7 @@ export class Disassembly {
     const ids = this.ids(); if (!ids.length) { this.shown = null; return h('p.empty', EMPTY) }
     const { app } = this, { tid, c, here, d, of, s } = this.state(), others = d?.own.length ? [] : of, was = this.shown
     this.drawn = { s, key: here?.key }
-    const pick = h('select', { id: 'asm-pick', 'aria-label': 'Subprogram', onchange: e => { this.leave(); if (e.target.value) this.hold(+e.target.value); else this.pin = null; this.panel.render(); document.getElementById('asm-pick')?.focus() } }, this.options(c, of, s))
+    const pick = h('select', { id: 'asm-pick', 'aria-label': 'Subprogram', onchange: e => { this.leave(); if (e.target.value) this.hold(c.all.find(x => x.address === +e.target.value)); else this.pin = null; this.panel.render(); document.getElementById('asm-pick')?.focus() } }, this.options(c, of, s))
     const bar = h('div.monbar.asmbar', ids.length > 1 && h('div.seg', { role: 'group', 'aria-label': 'Board' }, ids.map(id => h('button', { 'aria-pressed': String(id === tid), onclick: () => this.board(id) }, target(id).short))), pick,
       h('button', { disabled: !this.back.length, onclick: () => this.goBack() }, 'Back'), s && h('button', { onclick: () => this.copy(c, s, tid) }, 'Copy'), h('button.link.dim.fine', { id: 'asm-marked', title: 'Go to the next of them', onclick: () => this.next() }))
     const notes = [old(app, tid) && h('p.note', 'Out of date: the source or the settings have changed since this build. Press Check for new instructions.'),
@@ -67,17 +70,18 @@ export class Disassembly {
     el.onclick = e => { const x = e.target.closest('[data-i]'); if (!x || e.target.closest('button') || getSelection().toString()) return; this.focus(+x.dataset.i); this.source(+x.dataset.i) }
     el.onkeydown = e => this.key(e)
     el.addEventListener('focusin', e => { const x = e.target.closest('[data-i]'); if (x) this.current(+x.dataset.i) })
-    this.on = this.places = []; this.shown = { list, items, el, c, s, tid, row: new Map(items.flatMap((x, i) => x.r ? [[x.r.at, i]] : [])), jumps: new Set(list.rows.filter(r => r.to !== undefined && !r.sub).map(r => r.to)), done: 0, now: 0, cycles }
+    this.on = new Set(); this.places = []; this.shown = { list, items, el, c, s, tid, row: new Map(items.flatMap((x, i) => x.r ? [[x.r.at, i]] : [])), jumps: new Set(list.rows.filter(r => r.to !== undefined && !r.sub).map(r => r.to)), rows: [], done: 0, now: 0, wanted: null, cycles }
     this.more(this.shown)
   }
-  /** Puts more lines on the page, up to and with item `to`; the rest follows bit by bit, so that a large subprogram does not block it. */
-  more(v, to = -1) {
-    const part = document.createDocumentFragment(); let group = v.group
-    do for (const end = Math.min(v.items.length, v.done + SLICE); v.done < end; v.done++) {
-      const x = v.items[v.done]; if (!x.r) part.append(group = h('div', { role: 'rowgroup' })); group.append(this.item(v, x, v.done))
-    } while (v.done <= to && v.done < v.items.length)
-    v.group = group; v.el.append(part); clearTimeout(v.timer)
-    if (v.done < v.items.length) v.timer = setTimeout(() => { if (this.shown === v) { this.more(v); this.follow(false) } }, 0)
+  /** Puts more lines on the page; the rest follows bit by bit, so that a large subprogram does not block it. */
+  more(v) {
+    const part = document.createDocumentFragment()
+    for (const end = Math.min(v.items.length, v.done + SLICE); v.done < end; v.done++) {
+      const x = v.items[v.done]; if (!x.r) part.append(v.group = h('div', { role: 'rowgroup' })); v.group.append(v.rows[v.done] = this.item(v, x, v.done)); if (this.on.has(v.done)) this.paint(v.done, true)
+    }
+    v.el.append(part); if (v.done < v.items.length) v.timer = setTimeout(() => { if (this.shown === v) this.more(v) }, 0)
+    // A line that was asked for before it was there; not if the person has gone elsewhere in the meantime
+    const w = v.wanted, inside = v.el.contains(document.activeElement); if (w && w.i < v.done) { v.wanted = null; if (w.focus ? inside : !inside) this[w.focus ? 'focus' : 'reveal'](w.i) }
   }
   item(v, { g, r }, i) {
     const attrs = { role: 'row', 'data-i': i, tabindex: i === v.now ? '0' : '-1', 'aria-rowindex': i + 2, 'aria-selected': 'false' }
@@ -91,13 +95,13 @@ export class Disassembly {
       h('span.c', { role: 'gridcell' }, h('b', r.name), ' ', goes ? [m[1], link(m[2], goes)] : r.operands), v.cycles && h('span.n', { role: 'gridcell' }, r.cycles || ''),
       h('span.r', { role: 'gridcell' }, !r.note ? null : r.sub !== undefined ? link(r.note, () => this.open(r.sub)) : decl >= 0 ? link(r.note, () => this.place(r)) : r.note))
   }
-  element(i) { const v = this.shown; if (i >= v.done) this.more(v, i); return v.el.querySelector(`[data-i="${i}"]`) }
   /** The one line that is reached with Tab, and its links */
   current(i) {
-    const v = this.shown, set = (n, t) => { const x = this.element(n); x.tabIndex = t; for (const b of x.querySelectorAll('button')) b.tabIndex = t }
+    const v = this.shown, set = (n, t) => { const x = v.rows[n]; x.tabIndex = t; for (const b of x.querySelectorAll('button')) b.tabIndex = t }
     if (i !== v.now) set(v.now, -1); set(i, 0); v.now = i
   }
-  focus(i) { this.current(i); const x = this.element(i); x.focus({ preventScroll: true }); x.scrollIntoView({ block: 'nearest' }) }
+  /** A line that is not on the page yet gets the focus when it is; until then the last one there has it. */
+  focus(i) { const v = this.shown; v.wanted = i < v.done ? null : { i, focus: true }; this.current(i = Math.min(i, v.done - 1)); const x = v.rows[i]; x.focus({ preventScroll: true }); x.scrollIntoView({ block: 'nearest' }) }
   key(e) {
     const v = this.shown, last = v.items.length - 1, to = { ArrowDown: v.now + 1, ArrowUp: v.now - 1, PageDown: v.now + 15, PageUp: v.now - 15, Home: 0, End: last }[e.key]
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
@@ -106,26 +110,31 @@ export class Disassembly {
 
   // ---- ways through the program -----------------------------------------
   /** Remembers the place in the listing and in the source. */
-  leave() { const v = this.shown, { app } = this; if (v) { this.back.push({ tid: v.tid, address: v.s.address, now: v.now, doc: app.doc, pos: app.editor.pos }); this.back = this.back.slice(-50) } }
+  leave() { const v = this.shown, { app } = this; if (v) { this.back.push({ tid: v.tid, name: v.s.name, address: v.s.address, now: v.now, doc: app.doc, tok: app.place().tok, key: this.at(v.tid)?.key }); this.back = this.back.slice(-50) } }
   goBack() {
     const b = this.back.pop(), { app } = this; if (!b) return
-    if (!app.costs.get(b.tid)?.all.some(s => s.address === b.address)) return this.panel.render()
-    if (app.readOnly(b.doc) || app.project.docs[b.doc] !== undefined) app.open(b.doc, null, { pos: b.pos, focus: false })
-    this.hold(b.address, b.tid); this.panel.render(); if (this.shown) this.focus(Math.min(b.now, this.shown.items.length - 1))
+    const c = app.costs.get(b.tid), s = c?.image && same(c, b); if (!s) return this.panel.render()
+    if (app.readOnly(b.doc) || app.project.docs[b.doc] !== undefined) {
+      // An edit may have moved the text: then to the subprogram the cursor was in.
+      app.open(b.doc, b.tok, { focus: false, length: false }); if (b.key && this.at(b.tid)?.key !== b.key) this.declared(b.tid, b.key)
+    }
+    this.hold(s, b.tid); this.panel.render(); if (this.shown) this.focus(Math.min(b.now, this.shown.items.length - 1))
   }
+  /** Puts the cursor to a subprogram of the project, if it is still there. */
+  declared(tid, key) { const w = this.app.analysis().worlds.get(tid), sym = declaration(w, key); if (sym) this.app.goto(w.completion.get(sym) || sym, { focus: false }) }
   jump(address) { this.leave(); this.focus(this.shown.row.get(address)); this.panel.render() }
   /** Follows a call. The source goes along if the subprogram is in the project. */
   open(sub) {
-    const v = this.shown, s = v.c.all[sub], w = this.app.analysis().worlds.get(v.tid); this.leave()
-    const key = [...v.c.of].find(([, d]) => d.own.includes(s))?.[0], sym = key && declaration(w, key); if (sym) this.app.goto(w.completion.get(sym) || sym, { focus: false })
-    this.hold(s.address, v.tid); this.panel.render(); if (this.shown) this.focus(0)
+    const v = this.shown, s = v.c.all[sub]; this.leave()
+    const key = [...v.c.of].find(([, d]) => d.own.includes(s))?.[0]; if (key) this.declared(v.tid, key)
+    this.hold(s, v.tid); this.panel.render(); if (this.shown) this.focus(0)
   }
   /** Shows a place of the program in the source; the listing stays. */
   place(p) {
     const { app } = this, v = this.shown, doc = v.c.image.doc(p.file), tok = v.c.image.token(p.file, p.line)
     if (app.project.docs[doc] === undefined) return false
     if (!v.c.image.same(doc, app.project.docs[doc])) { toast('This package has changed since the build, so the line is not known any more.'); return true }
-    app.open(doc, tok < 0 ? null : tok, { focus: false, length: false }); this.hold(v.s.address, v.tid); this.follow(false); return true
+    app.open(doc, tok < 0 ? null : tok, { focus: false, length: false }); this.hold(v.s, v.tid); this.follow(false); return true
   }
   source(i) { const p = this.shown.items[i].g.chain.find(p => p.line && this.shown.c.image.doc(p.file)); if (p) this.place(p) }
 
@@ -135,20 +144,20 @@ export class Disassembly {
     const { app } = this, v = this.shown; if (this.panel.tab !== 'disassembly' || !app.doc) return
     if (this.ids().length) { const { s, here } = this.state(); if (s !== this.drawn?.s || here?.key !== this.drawn.key) return this.panel.render() }
     if (!v) return
-    const doc = app.editor.view.state.doc, line = doc.lineAt(app.editor.pos), im = v.c.image, on = new Set()
+    const doc = app.editor.view.state.doc, line = doc.lineAt(app.editor.pos), im = v.c.image, was = this.on, on = new Set()
     if (!app.readOnly(app.doc) && im.same(app.doc, app.project.docs[app.doc])) {
       const T = im.toks?.text === app.editor.text ? im.toks.list : (im.toks = { text: app.editor.text, list: app.unitFor(app.doc)?.tree.toks || [] }).list, k = []; T.forEach((t, i) => { if (t.from >= line.from && t.from < line.to) k.push(i) })
-      const lines = im.lines(app.doc, k); if (lines.size) v.items.forEach((x, i) => { if (x.g.chain.some(p => lines.has(`${p.file}:${p.line}`))) on.add(i) })
+      const lines = im.lines(app.doc, k); let g, hit; if (lines.size) v.items.forEach((x, i) => { if (x.g !== g) { g = x.g; hit = g.chain.some(p => lines.has(`${p.file}:${p.line}`)) } if (hit) on.add(i) })
     }
-    for (const i of this.on) if (!on.has(i)) this.paint(i, false)
-    for (const i of on) this.paint(i, true)
-    this.on = [...on]
-    const rows = this.on.filter(i => v.items[i].r).length, places = this.on.filter((i, n) => i !== this.on[n - 1] + 1), b = document.getElementById('asm-marked'); this.places = places
+    for (const i of was) if (!on.has(i)) this.paint(i, false)
+    for (const i of on) if (!was.has(i)) this.paint(i, true)
+    this.on = on
+    const rows = [...on].filter(i => v.items[i].r).length, places = [...on].filter(i => !on.has(i - 1)), b = document.getElementById('asm-marked'); this.places = places
     if (b) { b.hidden = !rows; b.textContent = `This line: ${plural(rows, 'instruction')}${places.length > 1 ? ` in ${places.length} places` : ''}` }
-    if (scroll && places.length && !v.el.contains(document.activeElement)) { const box = v.el.parentElement?.getBoundingClientRect(), seen = i => { if (i >= v.done) return false; const r = this.element(i).getBoundingClientRect(); return r.bottom > box.top + 50 && r.top < box.bottom - 10 }; if (box && !places.some(seen)) this.reveal(places[0]) }
+    if (scroll && places.length && !v.el.contains(document.activeElement)) { const box = v.el.parentElement?.getBoundingClientRect(), seen = i => { if (i >= v.done) return false; const r = v.rows[i].getBoundingClientRect(); return r.bottom > box.top + 50 && r.top < box.bottom - 10 }; if (box && !places.some(seen)) this.reveal(places[0]) }
   }
-  paint(i, on) { if (i >= this.shown.done) return; const x = this.element(i); x.classList.toggle('on', on); x.setAttribute('aria-selected', String(on)) }
-  reveal(i) { const x = this.element(i), b = x.closest('#panel-body'); if (b) b.scrollTop += x.getBoundingClientRect().top - b.getBoundingClientRect().top - 52 }
+  paint(i, on) { const x = this.shown.rows[i]; if (!x) return; x.classList.toggle('on', on); x.setAttribute('aria-selected', String(on)) }
+  reveal(i) { const v = this.shown, x = v.rows[i]; if (!x) { v.wanted = { i, focus: false }; return } const b = x.closest('#panel-body'); if (b) b.scrollTop += x.getBoundingClientRect().top - b.getBoundingClientRect().top - 52 }
   next() { const l = this.places, v = this.shown; if (l.length) { this.focus(l.find(i => i > v.now) ?? l[0]); this.reveal(v.now) } }
   async copy(c, s, tid) { try { await navigator.clipboard.writeText(c.image.text(s, target(tid).name)); toast('The listing is copied.') } catch { toast('The browser did not allow copying. Select the text and press Ctrl+C.', 'error') } }
 }

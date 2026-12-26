@@ -79,6 +79,8 @@ test('registers of the chip have the names and addresses of the register package
   const ask = (at, spec) => { const b = Buffer.from('0149' + '0868' + '7047' + 'c046' + '00000000', 'hex'); b.writeUInt32LE(at, 8); return costs.exchange('disassemble', { first: 0x10000000, last: 0x1000000b, specs: [spec] }, elf('thumb', b, [{ name: '$t', at: 0 }, { name: 'f', at: 0, size: 12, info: 2 }, { name: '$d', at: 8 }])).value.rows }
   const { r } = await image('climate_station', 'pico'), spec = r.registers.find(s => /package \S*RESETS\b/i.test(s)), base = parseInt(/16#([0-9A-F_]+)#/i.exec(/Base\s*:[^;]*;|Import,\s*Address\s*=>[^;]*;/i.exec(spec)[0])[1].replace(/_/g, ''), 16)
   assert.match(ask(base, spec)[1].note, /^Resets\.RESET$/i); assert.equal(ask(0x12345678, spec)[1].note, undefined)
+  const odd = 'package Odd is\n   subtype All_Of_Them is Unsigned_32 range 0 .. 16#FFFF_FFFF#;\n   type Many is array (All_Of_Them) of Unsigned_32;\n   Lots : Many with Address => System\'To_Address (16#5000_0000#);\n   One : Unsigned_32 with Address => System\'To_Address (16#6000_0000#);\nend Odd;\n'
+  assert.equal(ask(0x50000000, odd)[1].note, undefined); assert.equal(ask(0x60000000, odd)[1].note, 'Odd.One')
 })
 test('calls, jumps, data and tables', async () => {
   const { list, all } = await image('climate_station', 'pico'), main = list('Main'), call = main.rows.find(r => r.note === 'Climate.Start'); assert.equal(call.name, 'bl'); assert.equal(all[call.sub].address, call.to); assert.ok(call.operands.includes(`0x${call.to.toString(16)}`))
@@ -86,6 +88,40 @@ test('calls, jumps, data and tables', async () => {
   const start = list('Climate.Start').rows, own = start.concat(main.rows).filter(r => r.note?.startsWith('Climate.') && r.file); assert.ok(own.length); assert.match(own[0].file, /^\/app\/climate/); assert.ok(own[0].line > 0)
   const uno = await image('climate_station', 'uno'); assert.ok(uno.all.every(s => uno.im.listing(s).rows.every(r => r.cycles === undefined || r.cycles >= 1 && r.cycles <= 4))); const c = new Map(uno.all.flatMap(s => uno.im.listing(s).rows.map(r => [r.name, r.cycles])))
   assert.deepEqual(['push', 'call', 'ret', 'breq', 'brne'].map(n => c.get(n)), [2, 4, 4, undefined, undefined]); assert.ok(main.rows.every(r => r.cycles === undefined))
+})
+test('calls have names also in a subprogram that calls itself, and beside a table of jumps', async () => {
+  const p = project('blink', ['pico'], 'light'); p.docs['main#body'] = `with Board;
+procedure Main is
+   K : Integer := 9 with Volatile;
+   function Down (N : Integer) return Integer with No_Inline;
+   function Down (N : Integer) return Integer is (if N <= 0 then K else Down (N - 1) * 3 + Down (N / 2));
+   procedure Pick (N : Integer) with No_Inline;
+   procedure Pick (N : Integer) is
+   begin
+      case N is
+         when 0 => K := Down (3);
+         when 1 => K := K / 7;
+         when 2 => Board.Setup;
+         when 3 => K := K * K;
+         when 4 => K := K - 5;
+         when 5 => K := K mod 11;
+         when 6 => K := 12345;
+         when others => null;
+      end case;
+   end Pick;
+begin
+   Board.Setup;
+   loop
+      Pick (K);
+      K := K + Down (K);
+   end loop;
+end Main;
+`
+  for (const tid of ['pico', 'uno', 'esp32c3']) {
+    const { all, list } = await image('calls', tid, 'light', { ...p, targets: [tid] }), calls = l => l.rows.filter(r => /^(bl|call|rcall|jalr)$/.test(r.name))
+    for (const s of ['Main.Down', 'Main.Pick']) { const l = calls(list(s)); assert.ok(l.some(r => r.note === 'Main.Down' && all[r.sub].title === 'Main.Down' && r.to === all[r.sub].address), `${s} on ${tid}`); assert.deepEqual(l.filter(r => !r.note).map(r => r.operands), [], `${s} on ${tid}`) }
+    if (tid === 'esp32c3') assert.ok(list('Main.Pick').rows.some(r => r.name === 'jr' && r.operands !== 'ra'), 'no table of jumps')
+  }
 })
 test('codes that are no instruction are shown as data', () => {
   const show = (kind, hex) => { const b = Buffer.from(hex, 'hex'); return costs.exchange('disassemble', { first: KINDS[kind].base, last: KINDS[kind].base + b.length - 1 }, elf(kind, b, [{ name: KINDS[kind].mark || 'f', at: 0, info: KINDS[kind].mark ? 0 : 2, size: KINDS[kind].mark ? 0 : b.length }])).value.rows.map(r => `${r.name} ${r.operands}${r.data ? ' data' : ''}`) }

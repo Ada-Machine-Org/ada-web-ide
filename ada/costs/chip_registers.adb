@@ -91,7 +91,8 @@ package body Chip_Registers with SPARK_Mode => Off is
          E : constant Shape := Known (S.Of_Type);
       begin
          if Length (S.Of_Type) > 0 then
-            if E.Size > 0 then
+            --  A block has at most 4096 bytes; without this, a type with all numbers as its index would take for ever.
+            if E.Size > 0 and then Known (S.Index).Last - Known (S.Index).First < 4096 then
                for N in Known (S.Index).First .. Known (S.Index).Last loop
                   Name_It (Name & " (" & Image (N) & ")", Address + (N - Known (S.Index).First) * E.Size, S.Of_Type);
                end loop;

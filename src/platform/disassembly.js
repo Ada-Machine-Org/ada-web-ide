@@ -51,7 +51,7 @@ export class Image {
 
   /** The listing as text, one instruction on a line */
   text(s, board) {
-    const { rows, groups } = this.listing(s), out = [`${s.title} on ${board}: ${s.instructions} instructions, ${s.size} bytes from 0x${hex(s.address)}`], wide = Math.max(...rows.map(r => r.bytes.length))
+    const { rows, groups } = this.listing(s), out = [`${s.title} on ${board}: ${s.instructions} instructions, ${s.size} bytes from 0x${hex(s.address)}`], wide = rows.reduce((n, r) => Math.max(n, r.bytes.length), 0)
     for (const g of groups) {
       const p = g.chain[0]; out.push('', g.data ? '; data' : !p ? '; no source line' : `; ${p.line ? `${short(p.file)}:${p.line}  ${this.line(p)}` : 'no single source line'}${through(s, g.chain) ? `  (inlined: ${through(s, g.chain)})` : ''}`)
       for (const r of rows.slice(g.first, g.last + 1)) out.push(`${hex(r.at)}  ${r.bytes.padEnd(wide)}  ${r.name.padEnd(7)} ${r.operands}`.trimEnd().padEnd(r.note ? wide + 45 : 0) + (r.note ? `  ; ${r.note}` : ''))
