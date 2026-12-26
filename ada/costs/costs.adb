@@ -16,12 +16,18 @@ package body Costs is
 
    None : Integer renames Program_Image.None;
 
+   --  Why a total has no limit (Recursion) or is only a lower bound; the names go to the page in lower case.
    type Reasons is (Recursion, Data, Calls, Stack);
-   type Places is array (Reasons) of Integer;               --  the subprogram each reason comes from, or None
+
+   --  The subprogram each reason comes from, or None
+   type Places is array (Reasons) of Integer;
+
+   --  See Settle
    type Phases is (Untouched, Open, Done);
 
    --  With and without calls to the handler that ends the program when a check fails
    type Views is (Usual, Failing);
+
    type Bound is record
       Total   : Natural := 0;                               --  meaningless with Recursion
       Deepest : Integer := None;                            --  the callee on the deepest path
@@ -36,7 +42,10 @@ package body Costs is
       Whole        : Bounds;
    end record;
    package Cost_Vectors is new Ada.Containers.Vectors (Natural, Cost);
-   All_Costs : Cost_Vectors.Vector;
+   All_Costs : Cost_Vectors.Vector;                         --  with the indices of Program_Image.Subprograms
+
+   --  The encoding of names is described in exp_dbug.ads of GNAT's sources. Capitals only come from the compiler, so
+   --  what it added can be told from names in the source, which are in lower case.
 
    --  Names -----------------------------------------------------------------------------------------------------------
 
@@ -154,7 +163,7 @@ package body Costs is
 
    --  Stack -----------------------------------------------------------------------------------------------------------
 
-   --  the return address
+   --  the return address: AVR's call pushes it, Thumb's leaves it in a register
    function Lead return Natural is (if Program_Image."=" (Program_Image.Processor, Program_Image.AVR) then 2 else 0);
 
    function Ends_Program (I : Natural) return Boolean
@@ -170,6 +179,7 @@ package body Costs is
          B.Total := Sum;
          B.Deepest := Callee;
       end if;
+
       --  Reasons go up with every call, also from subprograms that are not on the deepest path: they might be.
       for R in Reasons loop
          if B.Why (R) = None and then Of_Callee.Why (R) /= None then
@@ -181,6 +191,11 @@ package body Costs is
       end loop;
    end Include;
 
+   --  Works out the costs of subprogram I, after those of all it calls: depth first through the calls. A subprogram is
+   --  Open from the start of its own Settle to the end, so a call to one that is Open closes a circle, which is
+   --  recursion. Every member of the circle gets this reason: one of its callees in the circle is either Open, or Done
+   --  and has it. A total is the greatest of the frame and, over all calls, the depth at the call plus that of
+   --  the callee.
    procedure Settle (I : Natural) is
       F     : constant Stack_Flow.Result := Stack_Flow.Follow (I);
       Whole : Bounds := [others => (Total => F.Followed, others => <>)];
@@ -201,6 +216,7 @@ package body Costs is
          declare
             Callee : constant Integer := (if C.Known then Program_Image.Entry_At (C.Target) else None);
          begin
+            --  Entry_At may have added a subprogram that has no element in All_Costs yet; Settle appends it.
             if Callee /= None and then (Callee > All_Costs.Last_Index or else All_Costs (Callee).Phase = Untouched) then
                Settle (Callee);
             end if;
@@ -231,6 +247,7 @@ package body Costs is
    function Analyse (Args : JSON.Value; Data_Bytes : Bridge.Bytes) return JSON.Value is
       Answer, Subprograms, Declared : JSON.Value;
 
+      --  One element of "subprograms"
       function Describe (I : Natural) return JSON.Value is
          C     : Cost renames All_Costs (I);
          P     : Program_Image.Subprogram renames Program_Image.Subprograms (I);
@@ -238,6 +255,7 @@ package body Costs is
          Callees : constant JSON.Value := JSON.New_Array;
          Seen  : array (0 .. Program_Image.Subprograms.Last_Index) of Boolean := [others => False];
 
+         --  total, atLeast, path and why
          procedure Tell (Into : JSON.Value; V : Views) is
             B    : Bound renames C.Whole (V);
             Path : constant JSON.Value := JSON.New_Array;
@@ -303,7 +321,7 @@ package body Costs is
          return R;
       end Describe;
 
-      --  A declaration of the project, and what became of it
+      --  A declaration of the project, and what became of it: one element of "declared"
       function Find (D : JSON.Value) return JSON.Value is
          R        : constant JSON.Value := JSON.New_Object;
          Own      : constant JSON.Value := JSON.New_Array;
@@ -314,6 +332,8 @@ package body Costs is
          Seen     : array (0 .. Program_Image.Subprograms.Last_Index) of Boolean := [others => False];
          Unlocked : Boolean := False;
 
+         --  Whether an entry of the debug information is about the declaration D: by its place, for an instance
+         --  by its name
          function Fits (E : Debug_Lines.Entity) return Boolean is
             Full : constant String := To_String (E.Name);
             Bare : constant String := Without_Blocks (Plain (Full));

@@ -11,8 +11,9 @@ package body Growing with SPARK_Mode is
    function Has_Room (L : List) return Boolean is (L.Data /= null and then L.Count <= L.Data'Last)
      with Inline;
 
-   --  All of the new room is filled with E, so that no element is ever without a value. E may
-   --  be an element of L itself, passed by reference: after Free it must not be read again.
+   --  Doubles the room, so that appending n elements copies fewer than 2 * n in all, and puts E behind the last one.
+   --  Count stays. All of the new room is filled with E, so that no element is ever without a value. E may be an
+   --  element of L itself, passed by reference: after Free it must not be read again.
    procedure Grow (L : in out List; E : Element)
    with
      Always_Terminates,

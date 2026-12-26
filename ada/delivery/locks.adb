@@ -4,6 +4,9 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 package body Locks is
 
    Head  : constant String := "{""note"": ""Written by the Ada Machine IDE: the crates from Alire, in the versions this project uses."",";
+
+   --  Where the page reads sources, lists of files, and what it shows to the person; as Origins in ada/alire
+   --  writes them
    Raw   : constant String := "https://raw.githubusercontent.com/";
    Trees : constant String := "https://api.github.com/repos/";
    Web   : constant String := "https://github.com/";
@@ -19,6 +22,7 @@ package body Locks is
       return To_String (T);
    end Text;
 
+   --  Only characters that mean nothing special in an address, and those in Also
    function Plain (S : String; Also : String := "") return Boolean is
      (S /= "" and then (for all C of S => C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '.'
                                           or else (for some A of Also => A = C)));
@@ -41,6 +45,7 @@ package body Locks is
    function Is_Ref (S : String) return Boolean is
      (Plain (S, "+/") and then S /= "."
       and then not (for some I in S'First .. S'Last - 1 => S (I) = '.' and then S (I + 1) = '.'));
+
    function Is_Commit (S : String) return Boolean is
      (S'Length = 40 and then (for all C of S => C in '0' .. '9' | 'a' .. 'f'));
 
@@ -62,6 +67,9 @@ package body Locks is
       and then (for all I in 1 .. V.Length => V.Item (I).Kind in JSON.Object_Kind and then Is_Text (V.Item (I), "name")
                   and then (V.Item (I).Get (Also).Is_Null or else Is_Text (V.Item (I), Also)))));
 
+   --  Has a release all members that the page and ada/alire rely on, each of the right kind, and is it a release
+   --  from GitHub? The kinds come first, because reading a value of another kind raises an exception. The
+   --  addresses are not taken apart: they have to be equal to those that follow from repo and ref.
    function Is_Fine (R : JSON.Value) return Boolean is
       O : constant JSON.Value := (if R.Kind in JSON.Object_Kind then R.Get ("origin") else JSON.Null_Value);
    begin
@@ -73,8 +81,9 @@ package body Locks is
       then
          return False;
       end if;
+
+      --  From Is_Ref to Web, one place in all addresses: the page shows one of them, and loads from the others
       return Plain (R.Str ("name")) and then Plain (R.Str ("version"), "+") and then Is_Repository (O.Str ("repo"))
-        --  One place in all addresses: the page shows one of them, and loads from the others
         and then Is_Ref (O.Str ("ref")) and then O.Bool ("fixed") = Is_Commit (O.Str ("ref"))
         and then O.Str ("raw") = Raw & O.Str ("repo") & "/" & Escaped (O.Str ("ref")) & "/"
         and then O.Str ("tree") = Trees & O.Str ("repo") & "/git/trees/" & Escaped (O.Str ("ref")) & "?recursive=1"

@@ -18,7 +18,7 @@ package body Projects is
         | "rp2040_hal" | "atmega328p_hal" | "esp32c3_hal" | "rp2040_pac" | "atmega328p_pac" | "esp32c3_pac" | "avrada_rts");
 
    --  Alire wants at least three characters. A crate cannot depend on another one of its own name,
-   --  and two project files of one name cannot be loaded together.
+   --  and two project files of one name cannot be loaded together. Name is in lower case.
    function Is_Taken (P : Project; Name : String) return Boolean is
       Found : Boolean := Name'Length < 3 or else Is_Own (Name)
         or else Name in "gnat" | "gprbuild" | "project" | "extends" | "external" | "external_as_list" | "runtime_build" | "ravenscar_build"
@@ -34,6 +34,7 @@ package body Projects is
       return Found or else (Name'Length > 5 and then Name (Name'First .. Name'First + 4) = "gnat_");
    end Is_Taken;
 
+   --  Cutting may leave a "_" at the end, which no Ada identifier may have.
    function Unit (P : Project) return String is
       Full : constant String := Title (P);
       Last : Natural := Natural'Min (Full'Last, Full'First + Longest - 1);

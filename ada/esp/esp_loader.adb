@@ -19,6 +19,9 @@ package body Esp_Loader is
    for Commands use (Flash_Begin => 16#02#, Flash_Data => 16#03#, Sync => 16#08#, Write_Reg => 16#09#,
                      Set_Params => 16#0B#, Attach => 16#0D#, Flash_MD5 => 16#13#, Security_Info => 16#14#);
 
+   --  What an upload does, one after the other. Begin_Rest, Write_Rest and Compare_Rest are left out if the image fits
+   --  into the first sector. In each phase one command waits for its answer; in Restart only text is expected.
+   --  Erase_Again is only entered by Give_Up.
    type Phases is
      (Idle, Greet, Identify, Calm_Watchdogs, Attach_Flash, Describe_Flash,
       Erase_First, Begin_Rest, Write_Rest, Compare_Rest, Begin_First, Write_First, Compare_First,
@@ -28,17 +31,21 @@ package body Esp_Loader is
    type Register_Write is record
       Address, Value, Mask : Unsigned_32;
    end record;
+
    --  On the chip's own USB port, the watchdogs of the program that ran before keep running in the loader.
    Watchdogs : constant array (1 .. 6) of Register_Write :=
      [(16#6000_80A8#, 16#50D8_3AA1#, 16#FFFF_FFFF#),       --  lift the write protection of the RTC watchdog
       (16#6000_8090#, 0,             16#FFFF_FFFF#),       --  stop it
       (16#6000_80A8#, 0,             16#FFFF_FFFF#),
-      (16#6000_80B0#, 16#8F1D_312A#, 16#FFFF_FFFF#),       --  the same for the super watchdog,
-      (16#6000_80AC#, 16#8000_0000#, 16#8000_0000#),       --  which can only be told to feed itself
+
+      --  The same for the super watchdog, which can only be told to feed itself
+      (16#6000_80B0#, 16#8F1D_312A#, 16#FFFF_FFFF#),
+      (16#6000_80AC#, 16#8000_0000#, 16#8000_0000#),
       (16#6000_80B0#, 0,             16#FFFF_FFFF#)];
 
    procedure Free is new Ada.Unchecked_Deallocation (Bytes, Bytes_Access);
 
+   --  The state of the one upload. Program is null only before the first Start.
    Phase   : Phases := Idle;
    Is_Usb  : Boolean := False;
    Program : Bytes_Access;
@@ -47,15 +54,17 @@ package body Esp_Loader is
    Index   : Natural := 0;                                 --  block or register write in the present phase
    Waiting : Commands := Sync;
    Left    : Integer := 0;                                 --  milliseconds until the answer is late
-   Frame   : constant Bytes_Access := new Bytes'(1 .. 4096 => 0);
+   Frame   : constant Bytes_Access := new Bytes'(1 .. 4096 => 0);         --  without its escapes
    Length  : Natural := 0;                                 --  of what has arrived of a frame
-   Escaped : Boolean := False;
+   Escaped : Boolean := False;                             --  the last byte was DB, which changes the next one
    Heard   : String (1 .. 4096) := [others => ' '];        --  what the ROM says after the restart
    Said    : Natural := 0;
    Title   : Unbounded_String;                             --  what to say after Erase_Again
    Text    : Unbounded_String;
 
    function Size return Natural is (Program.all'Length);
+
+   --  The image is written in two parts: the first sector (First bytes) and what follows it (Rest bytes)
    function Rest return Natural is (Integer'Max (0, Size - Sector));
    function First return Natural is (Natural'Min (Size, Sector));
 
@@ -71,8 +80,11 @@ package body Esp_Loader is
          when Compare_Rest | Compare_First => "Compare",
          when Restart => "Start");
 
+   --  How many blocks Length bytes take
    function Blocks (Length : Natural) return Natural is ((Length + Block - 1) / Block);
 
+   --  By blocks written; erasing and comparing count nothing. The first 5 % are for connecting, the last 5 % for the
+   --  restart.
    function Progress return JSON.Number is
       Done : constant Natural :=
         (case Phase is
@@ -87,6 +99,7 @@ package body Esp_Loader is
               else 0.05 + 0.9 * JSON.Number (Done) / JSON.Number (Blocks (Rest) + Blocks (First)));
    end Progress;
 
+   --  A step without lines and bytes; see Esp for its members
    function Step (State : String := "go"; Wait : Natural := 0) return JSON.Value is
    begin
       return R : constant JSON.Value := JSON.New_Object do
@@ -97,6 +110,7 @@ package body Esp_Loader is
       end return;
    end Step;
 
+   --  Adds one setting of the lines to a step
    procedure Lines (To : JSON.Value; DTR, RTS : Boolean; Ms : Natural) is
       Line : constant JSON.Value := JSON.New_Object;
    begin
@@ -132,7 +146,9 @@ package body Esp_Loader is
 
    function Go_To (Next : Phases) return JSON.Value;
 
-   --  The upload ends here. A first sector that was not found to be right is erased before that, if the board still answers.
+   --  The upload ends here. A first sector that was not found to be right is erased before that, unless the port is
+   --  Gone. A board that is only silent may still take the command. However Erase_Again ends, what is told is the error
+   --  that led to it.
    function Give_Up (Title, Text : String; Gone : Boolean := False) return JSON.Value is
    begin
       if Phase = Erase_Again then
@@ -156,6 +172,7 @@ package body Esp_Loader is
    By_Hand : constant String :=
      "Hold BOOT, press and let go of RESET, then let go of BOOT, and try again.";
 
+   --  No answer in time, or the port is gone
    function Lost (Gone : Boolean) return JSON.Value is
      (if Phase in Greet | Identify
       then Failure ("The ESP32-C3 does not answer",
@@ -169,6 +186,7 @@ package body Esp_Loader is
 
    type Word_List is array (Positive range <>) of Unsigned_32;
 
+   --  Each word with its low byte first
    function Words (W : Word_List) return Bytes is
    begin
       return R : Bytes (1 .. 4 * W'Length) do
@@ -178,7 +196,10 @@ package body Esp_Loader is
       end return;
    end Words;
 
-   --  A command as the ROM wants it: a header, its data, and all of that in a SLIP frame
+   --  A command as the ROM wants it: a header, its data, and all of that in a SLIP frame (RFC 1055).
+   --  The header is 0 for a request, the command, the length of the data in 2 bytes and Check in 4, low bytes first.
+   --  In the frame, C0 marks both ends; a C0 inside becomes DB DC and a DB becomes DB DD. So Packet has room for twice
+   --  the length and the two ends.
    function Ask (Command : Commands; Data : Bytes; Wait : Positive; Check : Byte := 0) return JSON.Value is
       Plain  : constant Bytes :=
         [0, Commands'Enum_Rep (Command), Byte (Data'Length mod 256), Byte (Data'Length / 256)]
@@ -205,6 +226,8 @@ package body Esp_Loader is
       return Step (Wait => Wait);
    end Ask;
 
+   --  Erases the sectors for Length bytes from Offset on, and announces the blocks that Send_Block sends for them.
+   --  The time to wait grows with the number of sectors. Length > 0.
    function Begin_Flash (Offset, Length : Natural) return JSON.Value is
       Sectors : constant Positive := (Length + Sector - 1) / Sector;
    begin
@@ -213,6 +236,8 @@ package body Esp_Loader is
                                           Unsigned_32 (Offset), 0]), Wait => 5_000 + 500 * Sectors);
    end Begin_Flash;
 
+   --  Block number Index of the part of Length bytes that begins at Offset. The last one is filled with FF, the content
+   --  of erased flash memory. Sum is the exclusive or of the data and EF, as the protocol demands.
    function Send_Block (Offset, Length : Natural) return JSON.Value is
       From : constant Natural := Offset + Index * Block;
       Last : constant Natural := Natural'Min (Offset + Length, From + Block);
@@ -226,9 +251,11 @@ package body Esp_Loader is
       return Ask (Flash_Data, Words ([Block, Unsigned_32 (Index), 0, 0]) & Data, Wait => 5_000, Check => Sum);
    end Send_Block;
 
+   --  Asks for the MD5 of what the flash memory holds, so that nothing has to be read back
    function Compare (Offset, Length : Natural) return JSON.Value is
      (Ask (Flash_MD5, Words ([Unsigned_32 (Offset), Unsigned_32 (Length), 0, 0]), Wait => 5_000));
 
+   --  The data of the command Sync, prescribed by the protocol
    Greeting : constant Bytes := [16#07#, 16#07#, 16#12#, 16#20#] & [1 .. 32 => 16#55#];
 
    --  Resets the chip into its loader. The first pair of lines is what the USB port in the chip reacts to,
@@ -252,6 +279,7 @@ package body Esp_Loader is
       return R;
    end Reset_And_Greet;
 
+   --  Starts the program and listens for 1.5 s to what the ROM says about it, see Listen
    function Begin_Restart return JSON.Value is
    begin
       Phase := Restart;
@@ -271,8 +299,7 @@ package body Esp_Loader is
            Ask (Write_Reg, Words ([Watchdogs (Index + 1).Address, Watchdogs (Index + 1).Value,
                                       Watchdogs (Index + 1).Mask, 0]), Wait => 3_000),
          when Attach_Flash   => Ask (Attach, Words ([0, 0]), Wait => 3_000),
-         --  4 MB, in blocks, sectors and pages of the usual size
-         when Describe_Flash =>
+         when Describe_Flash =>                            --  4 MB, in blocks, sectors and pages of the usual size
            Ask (Set_Params, Words ([0, 16#40_0000#, 16#1_0000#, Sector, 256, 16#FFFF#]), Wait => 3_000),
          when Erase_First | Erase_Again => Begin_Flash (0, Sector),
          when Begin_Rest     => Begin_Flash (Sector, Rest),
@@ -288,6 +315,7 @@ package body Esp_Loader is
    -- Answers --
    -------------
 
+   --  Begins the next phase with its first command
    function Go_To (Next : Phases) return JSON.Value is
    begin
       Phase := Next;
@@ -305,7 +333,8 @@ package body Esp_Loader is
          when 9      => "the flash memory could not be read",
          when others => "the board reports error" & Code'Image);
 
-   --  What the board says about itself: flags, use of encryption, number of the chip
+   --  What the board says about itself: flags (4 bytes), use of encryption (1), purposes of its keys (7), number of the
+   --  chip (4), revision (4). An answer without the last two is taken for one of an ESP32-S2.
    function Identified (Info : Bytes) return JSON.Value is
       Ones : Natural := 0;
    begin
@@ -327,6 +356,7 @@ package body Esp_Loader is
       for I in 0 .. 7 loop
          Ones := Ones + Natural (Info (Info'First + 4) / 2 ** I and 1);
       end loop;
+
       --  Bit 0: signed programs only. Bit 2: hardly any commands. An odd number of ones: encrypted programs only.
       if (Info (Info'First) and 5) /= 0 or else Ones mod 2 = 1 then
          return Unfit ("This board is locked", "Its fuses are set so that it takes only signed or encrypted programs.");
@@ -334,6 +364,7 @@ package body Esp_Loader is
       return Go_To (Calm_Watchdogs);
    end Identified;
 
+   --  Whether Digest, 32 hexadecimal digits as the ROM sends them, is the MD5 of this part of the image
    function Same (Digest : Bytes; Offset, Length : Natural) return Boolean is
      (Bridge.To_String (Digest)
         = Esp_Digests.MD5 (Program (Program'First + Offset .. Program'First + Offset + Length - 1)));
@@ -374,6 +405,7 @@ package body Esp_Loader is
       end case;
    end Answered;
 
+   --  The answer has an error. Only a block is sent again, because it may have been damaged on its way.
    function Refused (Code : Byte) return JSON.Value is
    begin
       if Phase = Identify then                             --  older chips do not know the question
@@ -387,6 +419,8 @@ package body Esp_Loader is
 
    --  Whether the frame answers the last command. Others do not count: the ROM answers a greeting several times,
    --  and a program that still runs may send anything.
+   --  An answer is 1, the command, the length of what follows the header in 2 bytes, a value in 4, then data and
+   --  status.
    function Is_Answer return Boolean is
      (Length >= 10 and then Frame (1) = 1 and then Frame (2) = Commands'Enum_Rep (Waiting)
       and then Natural (Frame (3)) + 256 * Natural (Frame (4)) = Length - 8);
@@ -397,6 +431,8 @@ package body Esp_Loader is
 
    function Next (Received : Bytes; Elapsed : Natural; Gone : Boolean) return JSON.Value is
 
+      --  After the restart: "entry 0x" is what the ROM says when it starts the program, "waiting for download" when the
+      --  chip is in its loader once more.
       function Listen return JSON.Value is
          Started, Stuck : Boolean;
       begin
@@ -439,13 +475,18 @@ package body Esp_Loader is
             if B = 16#C0# then
                if Is_Answer then
                   declare
-                     Status : constant Positive := Natural'Max (9, Length - 3);       --  its last four bytes
+                     --  The last four bytes of the frame. In a frame of 10 or 11 bytes, too short for four bytes of
+                     --  status, it begins right after the header.
+                     Status : constant Positive := Natural'Max (9, Length - 3);
                      Data   : constant Bytes := Frame (9 .. Status - 1);
                      Bad    : constant Boolean := Frame (Status) /= 0;
                      Code   : constant Byte := Frame (Status + 1);
                   begin
                      Length := 0;
                      Escaped := False;
+
+                     --  The rest of Received is dropped: the next command has not been sent, so its answer is not in
+                     --  there.
                      return (if Bad then Refused (Code) else Answered (Data));
                   end;
                end if;
@@ -466,6 +507,7 @@ package body Esp_Loader is
          end;
       end loop;
 
+      --  No answer yet. In Greet that is usual: ask again, and after Sync_Tries reset the chip again.
       Left := Left - Elapsed;
       if Left > 0 and then Received'Length > 0 then
          return Step (Wait => Left);

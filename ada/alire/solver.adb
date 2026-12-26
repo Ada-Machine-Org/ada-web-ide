@@ -1,6 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
---  Depth first, newest version first, in the order in which the dependencies are found. A dead end knows which crates
---  led into it, and the search goes back to the latest of those at once (conflict-directed backjumping).
+
 with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -8,6 +7,21 @@ with Catalogue;
 with Texts;                 use Texts;
 with Versions;
 
+--  Depth first, newest version first, in the order in which the dependencies are found. A dead end knows which crates
+--  led into it, and the search goes back to the latest of those at once (conflict-directed backjumping).
+--
+--  Rules is the list of demands in the order they were found: first those of the project, then those of each crate that
+--  was chosen.  Search settles them one after the other.  Choosing a crate appends its own demands, so the search is
+--  done when it gets to the end of the list.  For every rule before the present one that demands a crate, Chosen
+--  has something that fits, unless it is a tool.
+--
+--  Rules that forbid something are passed there. They are looked at when a crate is chosen, from both sides: no rule in
+--  the list may forbid it, and it may not forbid what is chosen already. Both count for the crate's own name and for
+--  all names it provides. What is provided from outside has only its own name and forbids nothing, because Solve does
+--  not ask for its manifest.
+--
+--  Jumping back loses no solution: if a dead end does not name the crate that was chosen last, then the rules that led
+--  to it are there with any other version of that crate too, and it is just as dead.
 package body Solver is
 
    Max_Tries : constant := 20_000;
@@ -16,6 +30,7 @@ package body Solver is
 
    package Names renames Texts.Sets;
 
+   --  Crate From needs On in a version of Set, or, if Forbidden, cannot be used with one
    type Constraint is record
       From, On, Set : Unbounded_String;         --  From is "" for the project itself
       Forbidden     : Boolean := False;
@@ -26,6 +41,8 @@ package body Solver is
       Crate, Version : Unbounded_String;        --  Crate differs from the name asked for if it only provides that
       Fixed          : Boolean := False;        --  given from outside
    end record;
+
+   --  By the name that was asked for. A crate that stands for another name is in it twice, under both.
    package Choices is new Ada.Containers.Indefinite_Ordered_Maps (String, Choice);
 
    function "+" (S : String) return Unbounded_String renames To_Unbounded_String;
@@ -40,15 +57,18 @@ package body Solver is
       Rules  : Constraints.Vector;
       Chosen : Choices.Map;
       Need   : constant JSON.Value := JSON.New_Array;
-      Why    : Unbounded_String;                --  the first dead end: that of the newest versions
+      Why    : Unbounded_String;                --  the first dead end: that of the versions tried first
       Tries  : Natural := 0;
 
       function Is_Tool (Name : String) return Boolean is (for some I in 1 .. Tools.Length => Tools.Item (I).Str = Name);
+
+      --  Parts of sentences for the reason
       function Spelled (Set : String) return String is (if Versions.Is_Any (Set) then "" else " " & Trim (Set));
       function Who (From : Unbounded_String) return String is
         (if Length (From) = 0 then "this project" elsif Chosen.Contains (+From) then +From & " "
           & (+Chosen (+From).Version) else +From);
 
+      --  Called at each dead end. Only the first reason is kept.
       procedure Explain (Reason : String) is
       begin
          if Need.Length > 0 then
@@ -63,8 +83,9 @@ package body Solver is
           & Spelled (+C.Set));
 
       --  Whether Version of what counts as Name may be used, as far as the rules known now say. If not, who is
-      --  against it. What Crate, which stands for Name, forbids itself does not count: a crate that provides and forbids
-      --  a name wants to be the only one with it.
+      --  against it. Rule is the first one that is not met, 0 if all are.
+      --  What Crate, which stands for Name, forbids itself does not count: a crate that provides and forbids a name
+      --  wants to be the only one with it.
       procedure Judge (Crate, Name, Version : String; Allowed : out Boolean; Against : in out Names.Set;
                        Rule : out Natural) is
       begin
@@ -104,9 +125,15 @@ package body Solver is
          return "";
       end Version_As;
 
+      --  Whether a rule against Set concerns a crate that counts as Version of what the rule names, see Version_As
       function Forbids (Set, Version : String) return Boolean is (Version /= "" and then Versions.Is_In (Version, Set));
 
-      --  Settles rule Next and those after it. False: a dead end, and Against has the crates whose versions led to it.
+      --  Settles rule Next and those after it. False: a dead end, and Against has the crates whose versions led to it;
+      --  "" stands for the project itself. Rules and Chosen are then as they were before the call.
+      --
+      --  First come the rules that need no choice: they only forbid, are about a tool, or about a crate that is chosen.
+      --  For the next one the candidates are tried in this order: the preferred version, crates in use that provide the
+      --  name, its versions from new to old, all versions of other crates that provide it.
       function Search (Next : Positive; Against : out Names.Set) return Boolean is
          N : Positive := Next;
 
@@ -155,7 +182,7 @@ package body Solver is
             Mark    : constant Natural := Rules.Last_Index;
             Blame   : Names.Set;                --  of all candidates together
             Any     : Boolean := False;         --  a candidate was tried
-            Refused : Natural := 0;             --  the rule that ruled out the newest version
+            Refused : Natural := 0;             --  the rule that ruled out the version tried first
             Result  : Boolean := False;
             Back    : Boolean := False;         --  the reason lies further up
             Missing : Unbounded_String;
@@ -200,6 +227,9 @@ package body Solver is
                end if;
             end Reuse;
 
+            --  Chooses this version of Crate for Name, if the rules allow it, and goes on with the rest. A release
+            --  whose manifest was not read goes to Need. Under its own name it is then taken as one without demands, so
+            --  that one round finds more than one missing manifest.
             procedure Try (Crate, Version : String) is
                R       : JSON.Value;
                Allowed : Boolean;
@@ -225,6 +255,7 @@ package body Solver is
                   raise Too_Hard;
                end if;
                R := Catalogue.Release (Crate, Version);
+
                --  Nobody may forbid it, under its own name or one it provides
                for F of Rules loop
                   if F.Forbidden and then Forbids (+F.Set, Version_As (+F.On, Crate, Version, R)) then
@@ -256,6 +287,7 @@ package body Solver is
                      return;
                   end if;
                end if;
+
                --  What it forbids must not be there yet
                for I in 1 .. R.Get ("forbids").Length loop
                   declare
@@ -295,7 +327,7 @@ package body Solver is
                if Crate /= Name then
                   Chosen.Delete (Crate);
                end if;
-               if not Deeper.Contains (Crate) then
+               if not Deeper.Contains (Crate) then              --  another version would fail in the same way
                   Blame := Deeper;
                   Back := True;
                else
@@ -306,6 +338,7 @@ package body Solver is
 
             Preferred : constant String := Prefer.Str (Name);
          begin
+            --  Whoever has a rule about this name limits the candidates, so all of them belong to a dead end here.
             for I in 1 .. Rules.Last_Index loop
                if +Rules (I).On = Name then
                   Blame.Include (+Rules (I).From);
@@ -376,7 +409,7 @@ package body Solver is
       Answer  : constant JSON.Value := JSON.New_Object;
       Against : Names.Set;
 
-      --  Dependencies before what needs them
+      --  Dependencies before what needs them. Done is marked before the visit goes deeper, so a circle ends.
       function Sorted return JSON.Value is
          List : constant JSON.Value := JSON.New_Array;
          Done : Names.Set;
@@ -407,6 +440,8 @@ package body Solver is
 
    begin
       Add_Rules ("", Roots, Forbidden => False);
+
+      --  A solution or a dead end counts only if no manifest is missing.
       begin
          if Search (1, Against) then
             if Need.Length = 0 then

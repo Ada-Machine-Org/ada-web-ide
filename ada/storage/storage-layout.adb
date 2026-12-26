@@ -11,9 +11,12 @@ package body Storage.Layout is
    function Is_Ada (Path : String) return Boolean is (Ends (Lower (Path), ".ads") or else Ends (Lower (Path), ".adb"));
 
    function Inside (Path, Root : String) return Boolean is (Root = "" or else Starts (Path, Root & "/"));
+
+   --  Path counted from Root. It has to be Inside.
    function Relative (Path, Root : String) return String is
      (if Root = "" then Path else Path (Path'First + Root'Length + 1 .. Path'Last));
 
+   --  The document in this file. Board is the target of a variant, else "".
    --  File names follow GNAT: "-" stands for the dot, "~" too after a single letter that the runtime uses.
    function Doc_Of (File, Board : String) return String is
       Name : String := Lower (File (File'First .. File'Last - 4));
@@ -26,6 +29,8 @@ package body Storage.Layout is
       return Name & (if Board = "" then "" else "@" & Board) & (if Ends (Lower (File), "s") then "#spec" else "#body");
    end Doc_Of;
 
+   --  The other way round. GNAT takes "~" where the first part is a, g, i or s, because a-, g-, i- and s- begin
+   --  the files of its own runtime.
    function File_Of (Doc : String) return String is
       Hash : constant Positive := Find (Doc, "#", Doc'First);
       Mark : constant Natural := Find (Doc, "@", Doc'First);
@@ -42,17 +47,20 @@ package body Storage.Layout is
       return Name & (if Doc (Hash .. Doc'Last) = "#spec" then ".ads" else ".adb");
    end File_Of;
 
+   --  The target in "board@<target>#...", or ""
    function Board_Of (Doc : String) return String is
       Mark : constant Natural := Find (Doc, "@", Doc'First);
    begin
       return (if Mark = 0 then "" else Doc (Mark + 1 .. Find (Doc, "#", Mark) - 1));
    end Board_Of;
 
+   --  Is this an Ada file with a name that Doc_Of can turn into that of a document?
    function Is_Document (File : String) return Boolean is
      (Is_Ada (File) and then File'Length > 4
       and then (for all C of File (File'First .. File'Last - 4) =>
                   C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '~' | Character'Val (128) .. Character'Val (255)));
 
+   --  The folder of the sources: "src", unless Ada files stand only beside the manifest
    function Sources_Of (Paths : String_Vectors.Vector; Root : String) return String is
      (if (for some P of Paths => Is_Ada (P) and then Inside (P, Join (Root, "src")))
         or else not (for some P of Paths => Is_Ada (P) and then Folder (P) = Root) then "src" else "");
@@ -123,6 +131,7 @@ package body Storage.Layout is
       return To_JSON (R);
    end Wanted;
 
+   --  An Ada identifier out of any text, such as the name of a folder or crate; "Project" if nothing is left of it
    function Identifier (Name : String) return String is
       R : String (1 .. Name'Length + 1);
       N : Natural := 0;
@@ -166,6 +175,8 @@ package body Storage.Layout is
       function Board (I : Positive) return String is (Boards.Item (I).Str ("id"));
       function Is_Board (Id : String) return Boolean is (for some I in 1 .. Boards.Length => Board (I) = Id);
 
+      --  Puts a file into the answer. The first file of a document counts, so the order of the calls decides
+      --  between two.
       procedure Take (Path, Doc : String) is
       begin
          if Unreadable.Contains (Path) then
@@ -181,13 +192,16 @@ package body Storage.Layout is
          end if;
       end Take;
 
+      --  Is there anything in boards/<Id>/?
       function Has_Variant (Id : String) return Boolean is
         (for some P of Paths => Inside (P, Root) and then Starts (Relative (P, Root), "boards/" & Id & "/"));
 
+      --  Is there a source of Board in it?
       function Has_Board (Id : String) return Boolean is
         (for some P of Paths => Belongs (P, Root, Sources) and then Starts (Relative (P, Root), "boards/" & Id & "/"));
 
-      --  The target of a Board among the sources, or "" if that is not clear: that of the one HAL, or the only one without a Board
+      --  The target of a Board among the sources, or "" if that is not clear: that of the one HAL, or the only one
+      --  without a Board. If there is just one target it is that one in any case; Take keeps a variant that is there.
       function Source_Board return String is
          R : String_Vectors.Vector;
       begin
@@ -242,7 +256,8 @@ package body Storage.Layout is
          Notes.Append ("The project does not say what it runs on. Choose the targets in the top bar.");
       end if;
 
-      for P of Paths loop                                   --  variants first: they win over a Board among the sources
+      --  Variants first: they win over a Board among the sources.
+      for P of Paths loop
          if Belongs (P, Root, Sources) and then Starts (Relative (P, Root), "boards/") then
             declare
                R  : constant String := Relative (P, Root);
@@ -280,6 +295,8 @@ package body Storage.Layout is
             Runtime  : constant String := Manifests.Runtime (Toml);
          begin
             S.Set ("targets", To_JSON (Targets));
+
+            --  A crate that was not made here tells by its dependencies whether it has tasks.
             S.Set ("runtime",
                    (if Profiles.Contains (Runtime) then Runtime
                     elsif Manifests.Dependencies (Toml).Contains ("machine_tasking") and then Profiles.Contains ("light-tasking")
@@ -290,6 +307,13 @@ package body Storage.Layout is
       end return;
    end Read;
 
+   --  Sources first: each document is new, has to move, has changed or is gone. Then the derived files, where the
+   --  rule is that a file which a person changed stays. Whether one did is told by deriving the files once more
+   --  from the settings before: if the stored one is the same, nobody has touched it. Last come files that were
+   --  derived before and no longer are.
+   --
+   --  New files go through Create, which notes those that are in the way. If there is one, the whole plan is
+   --  dropped.
    function Plan (Args : JSON.Value) return JSON.Value is
       Root    : constant String := Args.Str ("root");
       Sources : constant String := Args.Str ("sources");
@@ -319,6 +343,7 @@ package body Storage.Layout is
          Files.Append (F);
       end Write;
 
+      --  A new file. Text of what stands there already is known only for a repeated attempt, see "same".
       procedure Create (Path, Text, Doc : String) is
       begin
          if Exists.Contains (Path) and then Same.Contains (Path) and then Unix (Same (Path)) = Unix (Text) then
@@ -329,6 +354,7 @@ package body Storage.Layout is
          Write (Path, "create", Text, Doc);
       end Create;
 
+      --  Text with CR LF if Like has them, so that a change of one line does not change all lines of the file
       function With_Line_Ends (Text, Like : String) return String is
          N : Natural := 0;
       begin
@@ -358,7 +384,8 @@ package body Storage.Layout is
 
       function Settings_Differ return Boolean is (JSON.Image (Args.Get ("settings")) /= JSON.Image (Args.Get ("before")));
 
-      --  { path : text } or { path : { text, always } }; a path that starts with "/" counts from the top of the repository.
+      --  { path : text } or { path : { text, always } }; a path that starts with "/" counts from the top of the
+      --  repository.
       function Text_Of (Entries : JSON.Value; Name : String) return String is
         (if Entries.Is_Null or else Entries.Get (Name).Is_Null then ""
          elsif Entries.Get (Name).Kind in JSON.String_Kind then Entries.Get (Name).Str else Entries.Get (Name).Str ("text"));
@@ -367,14 +394,15 @@ package body Storage.Layout is
       function Place (Name : String) return String is
         (if Starts (Name, "/") then Name (Name'First + 1 .. Name'Last) else Join (Root, Name));
 
-      --  Is the file at Path as it was derived from the settings before? Line ends do not count, because Git for Windows changes them.
-      --  Earlier versions did not write the project's name into the manifest.
+      --  Is the file at Path as it was derived from the settings before? Line ends do not count, because Git for
+      --  Windows changes them. Earlier versions did not write the project's name into the manifest.
       function As_Derived (Path, Name : String) return Boolean is
         (Text_Of (Was, Name) /= ""
          and then (Unix (Stored (Path)) = Unix (Text_Of (Was, Name))
                    or else (Name = Manifest and then Unix (Stored (Path)) = Manifests.Without_Title (Text_Of (Was, Name)))));
 
-      --  A crate that was not made here gets none of the derived files with its first change, only once a CI file is added.
+      --  A crate that was not made here gets none of the derived files with its first change, only once a CI file is
+      --  added.
       function Made_Here return Boolean is
       begin
          if Args.Get ("base").Is_Null or else Base.Is_Empty or else Stored.Contains (Place (Script))
@@ -470,7 +498,9 @@ package body Storage.Layout is
             end if;                                         --  changed by hand: it stays
          end;
       end loop;
-      for I in 1 .. (if Was.Is_Null then 0 else Was.Length) loop      --  no longer derived, and nobody has changed it
+
+      --  No longer derived, and nobody has changed it
+      for I in 1 .. (if Was.Is_Null then 0 else Was.Length) loop
          declare
             Path : constant String := Place (Was.Name (I));
          begin

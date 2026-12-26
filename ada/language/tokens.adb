@@ -24,7 +24,8 @@ package body Tokens with SPARK_Mode is
    --  Keywords --
    --------------
 
-   subtype Spelling is String (1 .. 12);  --  with blanks behind the word
+   --  With blanks behind the word
+   subtype Spelling is String (1 .. 12);
    Spellings : constant array (Keywords) of Spelling :=
      [K_Abort => "abort       ", K_Abs => "abs         ", K_Abstract => "abstract    ", K_Accept => "accept      ",
       K_Access => "access      ", K_Aliased => "aliased     ", K_All => "all         ", K_And => "and         ",
@@ -58,6 +59,9 @@ package body Tokens with SPARK_Mode is
       return Spellings (W) (1 .. Last);
    end Image;
 
+   --  Keywords are found by hashing (open addressing): from its hash on, a word is looked for until a free place.
+   --  There are far more places than keywords, so there always is one. Places is filled while the package is
+   --  elaborated.
    type Hash is mod 512;
    Places : array (Hash) of Words range No_Word .. K_Xor := [others => No_Word];  --  a keyword is at its hash or behind
 
@@ -71,7 +75,8 @@ package body Tokens with SPARK_Mode is
       return H;
    end Hash_Of;
 
-   function Word_Of (Lower : Spelling) return Words  --  the keyword of this spelling, or No_Word
+   --  The keyword of this spelling, or No_Word
+   function Word_Of (Lower : Spelling) return Words
    with Global => Places
    is
       H : Hash := Hash_Of (Lower);
@@ -86,8 +91,9 @@ package body Tokens with SPARK_Mode is
       return No_Word;
    end Word_Of;
 
-   --  ASCII letters in lower case, and the Kelvin sign, whose lower case is an ordinary
-   --  k
+   --  The keyword that S is, in any mix of cases, or No_Word. Letters are made lower case as JavaScript does it:
+   --  besides ASCII letters, only the Kelvin sign (U+212A, three bytes) has an ASCII letter as its lower case, an
+   --  ordinary k. No keyword has more than one k, hence the two extra bytes in the limit of the length.
    function Keyword_Of (S : String) return Words
    with Pre => S /= "" and then S'Last <= Max_Length
    is
@@ -132,8 +138,9 @@ package body Tokens with SPARK_Mode is
    --  Comments --
    --------------
 
-   --  After the two dashes: nothing, no blank, at least three blanks, or a line of
-   --  dashes at the end
+   --  Whether comment T, which begins with its two dashes and has no white space at its end, keeps its own line break
+   --  and spacing. It does if nothing, no blank or at least three blanks follow the two dashes, or if it ends in
+   --  four or more dashes. What is not verbatim has therefore at least one word, which Layout relies on.
    function Is_Verbatim (T : String) return Boolean
    with Pre => T /= "" and then T'Last <= Max_Length
    is
@@ -176,7 +183,8 @@ package body Tokens with SPARK_Mode is
            and then Ada.Characters.Handling.To_Lower (T (I .. I + (Word'Length - 1))) = Word)
       with Pre => I in T'Range and then Word'Length <= 10;
 
-      function Head (I : Positive) return Natural is  --  length of what may end the code at I
+      --  Length of what may end the code at I
+      function Head (I : Positive) return Natural is
         (if T (I) = ';'
          then 1
          elsif T (I) not in 'A' .. 'Z' | 'a' .. 'z' or else (I > T'First and then Is_Word (T (I - 1)))
@@ -220,8 +228,10 @@ package body Tokens with SPARK_Mode is
       return (for some I in T'Range => Head (I) > 0 and then Is_End (I + Head (I)));
    end Is_Code;
 
-   --  Commented-out code ("-- " and a statement) keeps its lines; prose ("-- ") is
-   --  refilled.
+   --  Commented-out code (two dashes, one blank and a statement) keeps its lines; prose is refilled.
+   --  One line does not say which of the two it is, so whole runs of comments of L are judged: lines with exactly one
+   --  blank behind the dashes, and verbatim lines between or behind them, up to an empty line. If any line of a run
+   --  ends like code, all of it is verbatim.
    procedure Mark_Code (S : in out Source; L : Slice)
    with
      Always_Terminates,
@@ -295,11 +305,16 @@ package body Tokens with SPARK_Mode is
       Report (S.Problems, From, To, Message, After, By_Parser);
    end Report;
 
+   --  Sets Match of all tokens, Too_Deep and Unpaired.
+   --  The stack of open parentheses needs no memory of its own. As long as one is open, its Match holds the one around
+   --  it, plus 1, or 0 if there is none: a number not greater than its own index. Closing it puts the closing one
+   --  there, whose index is greater. So the last loop can tell which ones were never closed.
    procedure Match_Parentheses (S : in out Source)
    with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
    is
 
-      type Stack is record  --  of open parentheses of one kind, within Match: each names the one around it
+      --  Of open parentheses of one kind, within Match: each names the one around it
+      type Stack is record
          Top      : Integer := -1;
          Depth    : Integer := 0;
          Too_Deep : Integer := -1;
@@ -341,8 +356,9 @@ package body Tokens with SPARK_Mode is
          end if;
       end Close;
 
-      --  Each kind is paired for itself, so ( [ ) ] needs a look of its own, and so does
-      --  the depth of both kinds together.
+      --  Each kind is paired for itself, so ( [ ) ] needs a look of its own, and so does the depth of both kinds
+      --  together. The search ends where more than Max_Depth are open. That is a problem of its own, so Unpaired stays
+      --  -1 then.
       procedure Find_Unpaired
       with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
       is
@@ -393,6 +409,7 @@ package body Tokens with SPARK_Mode is
          end case;
       end loop;
       S.Too_Deep := (if Round.Too_Deep >= 0 then Round.Too_Deep else Square.Too_Deep);
+
       --  One that was never closed names none behind it.
       for K in 0 .. S.List.Count - 1 loop
          pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
@@ -403,6 +420,8 @@ package body Tokens with SPARK_Mode is
       Find_Unpaired;
    end Match_Parentheses;
 
+   --  One pass over the bytes. I and U are the place in bytes and in UTF-16 units; each of the local procedures reads
+   --  one token or comment and moves both behind it.
    procedure Read (S : in out Source; Text : String) is
       N : constant Natural := Text'Length;
 
@@ -415,7 +434,8 @@ package body Tokens with SPARK_Mode is
       Line_Has_Code : Boolean := False;
       Lead          : Slice;  --  comments that wait for their token
 
-      --  Between two tokens. There are at most as many tokens, comments and problems as bytes.
+      --  Between two tokens. There are at most as many tokens, comments and problems as bytes, so that no list reaches
+      --  its Max_Count; and at most two units for each byte, so that no position overflows.
       function Is_Between return Boolean is
         (Is_Read (S)
            and then S.Text'Last = N
@@ -434,9 +454,11 @@ package body Tokens with SPARK_Mode is
            and then Lead.Last = S.Comments.Count)
       with Ghost;
 
+      --  The byte at offset K; NUL behind the end, which none of the comparisons below looks for
       function At_Offset (K : Natural) return Character is (if K < N then Text (Text'First + K) else ASCII.NUL)
         with Inline;
 
+      --  Adds the token from I to To, of Length units, with the comments that were waiting, and goes on behind it
       procedure Push (Kind : Kinds; Word : Words; To, Length : Natural)
       with
         Always_Terminates,
@@ -469,6 +491,7 @@ package body Tokens with SPARK_Mode is
          U := U + Length;
       end Push;
 
+      --  A comment up to the end of the line. What says where it belongs is at type Token.
       procedure Read_Comment
       with
         Always_Terminates,
@@ -529,6 +552,7 @@ package body Tokens with SPARK_Mode is
          U := U + Next;
       end Read_Comment;
 
+      --  An identifier or a keyword
       procedure Read_Word
       with
         Always_Terminates,
@@ -566,6 +590,10 @@ package body Tokens with SPARK_Mode is
          end;
       end Read_Word;
 
+      --  The longest beginning that looks like a numeric literal (RM 2.4). Underscores may stand anywhere behind the
+      --  first digit, but in the exponent only one at a time between digits, and a based literal may have any
+      --  hexadecimal digits and points. If the second # is missing, the number ends ahead of the first; if no digit
+      --  follows a point or an E, ahead of that. So 1..2 needs no blanks.
       procedure Read_Number
       with
         Always_Terminates,
@@ -634,6 +662,7 @@ package body Tokens with SPARK_Mode is
          Push (Number, No_Word, E, E - I);
       end Read_Number;
 
+      --  A string literal up to its quote, or to the end of the line. A doubled quote is part of it.
       procedure Read_String
       with Always_Terminates, Pre => Is_Between and then I < N, Post => Is_Between and then I > I'Old
       is
@@ -657,6 +686,10 @@ package body Tokens with SPARK_Mode is
          end if;
       end Read_String;
 
+      --  An apostrophe begins a character literal if there is another one behind the next character, but not after a
+      --  name, a closing parenthesis or bracket, `all`, a string or a character: there it is that of an attribute or a
+      --  qualified expression, as in T'('A'). If that next character is a line feed, the apostrophe is a token of its
+      --  own with a problem, so that no token goes over the end of a line.
       procedure Read_Tick
       with Always_Terminates, Pre => Is_Between and then I < N, Post => Is_Between and then I > I'Old
       is
@@ -689,6 +722,7 @@ package body Tokens with SPARK_Mode is
          end if;
       end Read_Tick;
 
+      --  A delimiter, the longest that fits (RM 2.2), or an illegal character
       procedure Read_Operator
       with Always_Terminates, Pre => Is_Between and then I < N, Post => Is_Between and then I > I'Old
       is
@@ -770,8 +804,7 @@ package body Tokens with SPARK_Mode is
                I := I + 1;
                U := U + 1;
             when Character'Val (16#C2#) =>
-               --  U+0085 and U+00A0 are separators too. Only a line feed counts as a line, as
-               --  in the editor.
+               --  U+0085 and U+00A0 are separators too. Only a line feed counts as a line, as in the editor.
                if At_Offset (I + 1) in Character'Val (16#85#) | Character'Val (16#A0#) then
                   I := I + 2;
                   U := U + 1;
@@ -798,6 +831,8 @@ package body Tokens with SPARK_Mode is
       end loop;
       S.Units := U;
       S.Tail := Lead;
+
+      --  Runs of comments are complete only now.
       for K in 0 .. S.List.Count - 1 loop
          pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
          pragma Loop_Invariant (S.Comments.Count = S.Comments.Count'Loop_Entry);

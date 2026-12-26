@@ -21,14 +21,19 @@ package body Debug_Lines with SPARK_Mode => Off is
    At_Specification       : constant := 16#47#;
    At_Linkage_Name        : constant := 16#6E#;
 
-   --  An entry as it stands in the file; an entry may refer to another one for its name.
+   --  An entry as it stands in the file; an entry may refer to another one for its name. Origin is the offset of that
+   --  one in .debug_info, 0 if there is none.
    type Item is record
       Name, File          : Unbounded_String;
       Line, Origin        : Natural := 0;
       Placed, Has_Copies  : Boolean := False;
       Address             : Word := 0;
    end record;
-   package Item_Maps is new Ada.Containers.Ordered_Maps (Natural, Item);        --  by offset
+
+   --  By offset
+   package Item_Maps is new Ada.Containers.Ordered_Maps (Natural, Item);
+
+   --  A copy as it is found; the entry it refers to, at offset Origin, may come later in the file.
    type Early_Copy is record
       Origin : Natural;
       Into   : Word;
@@ -36,6 +41,11 @@ package body Debug_Lines with SPARK_Mode => Off is
    package Early_Vectors is new Ada.Containers.Vectors (Positive, Early_Copy);
    package Name_Vectors is new Ada.Containers.Vectors (Positive, Unbounded_String);
 
+   --  .debug_info is a tree of entries for each unit. What attributes an entry has, and in what form, is in
+   --  .debug_abbrev, under the number the entry starts with. Attributes have no length of their own, so each one has to
+   --  be read to get to the next; that is why an unknown form ends it all.
+   --  First all units are read into Items and Early, then these are turned into Entities and Copies, when every offset
+   --  can be looked up.
    procedure Load is
       Info    : constant Section := Find (".debug_info");
       Abbrev  : constant Section := Find (".debug_abbrev");
@@ -44,7 +54,7 @@ package body Debug_Lines with SPARK_Mode => Off is
       Items   : Item_Maps.Map;
       Early   : Early_Vectors.Vector;
 
-      --  P is a position in the file and moves on.
+      --  In the functions from here to Line_Text, P is a position in the file and moves on.
       function Byte (P : in out Natural) return Natural is
       begin
          P := P + 1;
@@ -60,6 +70,7 @@ package body Debug_Lines with SPARK_Mode => Off is
          P := P + 4;
          return U32 (P - 4);
       end Word_32;
+
       --  LEB128; bits beyond 32 are dropped, no number of interest has them
       function Number (P : in out Natural) return Word is
          R     : Word := 0;
@@ -76,6 +87,7 @@ package body Debug_Lines with SPARK_Mode => Off is
          end loop;
          return R;
       end Number;
+
       function Count (P : in out Natural) return Natural is (Natural (Number (P)));
       procedure Skip (P : in out Natural) is
          Ignored : constant Word := Number (P) with Unreferenced;
@@ -89,7 +101,8 @@ package body Debug_Lines with SPARK_Mode => Off is
          return S;
       end Line_Text;
 
-      --  Names of the files of a unit, with folders
+      --  Names of the files of a unit, with folders, from the header of its line number table at At_Offset in
+      --  .debug_line. Home is the folder of the compilation. Empty for a table in another version.
       function Files (At_Offset : Natural; Home : String) return Name_Vectors.Vector is
          P       : Natural := Table.Offset + At_Offset;
          Lengths : Natural;
@@ -104,6 +117,8 @@ package body Debug_Lines with SPARK_Mode => Off is
                return;
             end if;
             P := P + 4;                                     --  length of this header
+
+            --  four fields of one byte; since version 4 there is a fifth, maximum_operations_per_instruction
             P := P + (if U16 (Table.Offset + At_Offset + 4) >= 4 then 5 else 4);
             Lengths := Byte (P);                            --  of the standard opcodes
             P := P + Lengths - 1;
@@ -128,9 +143,12 @@ package body Debug_Lines with SPARK_Mode => Off is
       type Datum is record
          --  a number, an address, a file position of a text or an offset in .debug_info
          Value : Word := 0;
+
          Block : Boolean := False;
       end record;
 
+      --  Reads one attribute and moves on. Unit is the unit's offset in .debug_info, to which most references are
+      --  relative.
       function Read (P : in out Natural; Form, Address_Size, Unit : Natural) return Datum is
          N : Natural;
          function Just (Value : Word) return Datum is ((Value, False));
@@ -152,25 +170,34 @@ package body Debug_Lines with SPARK_Mode => Off is
             when 16#0E# => return Just (Word (Strings.Offset) + Word_32 (P));  --  strp
             when 16#0D# | 16#0F# => return Just (Number (P));  --  sdata, udata
             when 16#10# => return Just (Word_32 (P));  --  ref_addr
-            when 16#11# => return Just (Word (Unit) + Word (Byte (P)));  --  references within the unit
+
+            --  References within the unit
+            when 16#11# => return Just (Word (Unit) + Word (Byte (P)));
             when 16#12# => return Just (Word (Unit) + Word (Word_16 (P)));
             when 16#13# => return Just (Word (Unit) + Word_32 (P));
             when 16#15# => return Just (Word (Unit) + Number (P));
+
             when 16#19# => return Just (1);  --  flag_present
-            when 16#0A# => N := Byte (P);                                               --  blocks
+
+            --  Blocks
+            when 16#0A# => N := Byte (P);
             when 16#03# => N := Word_16 (P);
             when 16#04# => N := Natural (Word_32 (P));
             when 16#09# | 16#18# => N := Count (P);
+
             when others => raise Damaged;
          end case;
          P := P + N;
          return (0, True);
       end Read;
 
-      --  Entries of one unit, one after the other; Holder is the subprogram with code around the present one.
+      --  Entries of one unit, one after the other. Around has the address of the subprogram with code around the
+      --  present entry for each level of the tree, or No_Code: a copy belongs to the innermost one.
+      --  Unit is the unit's offset in .debug_info, First and Last limit its entries in the file, Codes is the offset of
+      --  its abbreviations in .debug_abbrev.
       procedure Read_Unit (Unit, First, Last, Codes, Address_Size : Natural) is
          package Offsets is new Ada.Containers.Ordered_Maps (Natural, Natural);
-         Kinds   : Offsets.Map;
+         Kinds   : Offsets.Map;                             --  number of an abbreviation -> its place in the file
          Known   : Name_Vectors.Vector;                     --  the files
          P       : Natural := First;
          package Holders is new Ada.Containers.Vectors (Positive, Word);
@@ -220,7 +247,7 @@ package body Debug_Lines with SPARK_Mode => Off is
                               if Tag = Tag_Subprogram and then not Linkage then
                                  It.Name := To_Unbounded_String (Text (Natural (D.Value)));
                               end if;
-                           when At_Linkage_Name | 16#2007# =>
+                           when At_Linkage_Name | 16#2007# =>          --  or DW_AT_MIPS_linkage_name
                               It.Name := To_Unbounded_String (Text (Natural (D.Value)));
                               Linkage := True;
                            when At_Statements =>

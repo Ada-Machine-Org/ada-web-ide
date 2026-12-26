@@ -11,6 +11,7 @@ with Scripts;                 use Scripts;
 
 package body Delivery is
 
+   --  The call "derive". Each hoster has one CI file, at a path of its own; a project may have several of them.
    function Derive (P : Project) return JSON.Value is
       Files  : constant JSON.Value := JSON.New_Object;
       Edited : constant JSON.Value := JSON.New_Array;
@@ -63,6 +64,7 @@ package body Delivery is
       end return;
    end Derive;
 
+   --  Answers one call, see the specification. No call takes bytes; only "zip" gives some back.
    function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
       pragma Unreferenced (Data);
       R : JSON.Value;

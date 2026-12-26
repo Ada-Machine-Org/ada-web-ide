@@ -8,11 +8,15 @@ package body Storage.Merges is
 
    package Numbers is new Ada.Containers.Indefinite_Ordered_Maps (String, Positive);
 
+   --  Places or numbers of lines. All such arrays here begin at 1.
    type Integers is array (Positive range <>) of Natural;
 
    Largest_Table : constant := 6_000_000;                   --  entries; beyond it the differing middle counts as one change
 
    --  For each of A the place of the same one in B, or 0; the places rise, and as many as possible are found.
+   --  This is the longest common subsequence by the usual table. What is equal at the beginning and end is matched
+   --  beforehand, which costs no pairs and keeps the table small: most changes touch few lines. If it still
+   --  were larger than Largest_Table, nothing in between is matched; the result is correct then, only coarser.
    function Match (A, B : Integers) return Integers is
       R           : Integers (A'Range) := [others => 0];
       First       : Positive := 1;
@@ -21,6 +25,8 @@ package body Storage.Merges is
       type Table is array (Natural range <>, Natural range <>) of Natural;
       type Table_Access is access Table;
       procedure Free is new Ada.Unchecked_Deallocation (Table, Table_Access);
+
+      --  L (X, Y): how many pairs can be found at most in A (X ..) and B (Y ..); on the heap, because it may be large
       L           : Table_Access;
       I, J        : Positive;
    begin
@@ -61,6 +67,7 @@ package body Storage.Merges is
       return R;
    end Match;
 
+   --  Adds agreed text, to the last piece if that is no conflict: so two such pieces never follow each other.
    procedure Add (R : in out Piece_Vectors.Vector; Text : String) is
    begin
       if Text = "" then
@@ -77,6 +84,10 @@ package body Storage.Merges is
       R.Append (Piece'(True, Null_Unbounded_String, To_Unbounded_String (Ours), To_Unbounded_String (Theirs), To_Unbounded_String (Name)));
    end Add_Conflict;
 
+   --  Both sides are matched with the base. A base line that has a partner on both sides is an anchor; between two
+   --  anchors lies a region with text of the base, of ours and of theirs, any of them perhaps empty. Within a
+   --  region the usual rule holds: if one side is as the base, the other one counts; if both are alike, either;
+   --  else it is a conflict. Because the partners rise, B, O and T never go back.
    function By_Lines (Base, Ours, Theirs : String; Name : String := "") return Piece_Vectors.Vector is
       Known : Numbers.Map;
 
@@ -101,6 +112,7 @@ package body Storage.Merges is
          end return;
       end Starts_Of;
 
+      --  Equal lines of the three texts get the same number, so that Match compares numbers instead of strings.
       function Numbered (S : String; At_Line : Integers) return Integers is
       begin
          return R : Integers (1 .. At_Line'Last - 1) do
@@ -138,6 +150,7 @@ package body Storage.Merges is
          declare
             Next : Positive := B;
          begin
+            --  The next anchor, or the end of all three texts
             while Next <= NB'Last and then (MO (Next) = 0 or else MT (Next) = 0) loop
                Next := Next + 1;
             end loop;
@@ -164,6 +177,10 @@ package body Storage.Merges is
       return R;
    end By_Lines;
 
+   --  Each version is cut into parts with unique keys. First comes one order for the keys of ours and theirs, then
+   --  every key is decided on its own from its three texts, by the same rule as a region of By_Lines; "" stands
+   --  for a version without this part. If that would be a conflict and all three have the part, its lines are merged.
+   --  A key that only the base has is gone on both sides and needs no place in the order.
    function By_Declarations (Base, Ours, Theirs : String) return Piece_Vectors.Vector is
 
       type Version is record
@@ -193,7 +210,8 @@ package body Storage.Merges is
         (if Has (V, Key) then S (V.Parts (V.Index (Key)).First .. V.Parts (V.Index (Key)).Last) else "");
       function Name (V : Version; Key : String) return String is (To_String (V.Parts (V.Index (Key)).Name));
 
-      --  If a name occurs more than once, all versions that have it need the same number: else it is not clear which is which.
+      --  If a name occurs more than once, all versions that have it need the same number: else it is not clear which is
+      --  which.
       function Ambiguous return Boolean is
          function Differs (X, Y : Version) return Boolean is
          begin
@@ -204,7 +222,9 @@ package body Storage.Merges is
                   if Has (X, Key & " 2") and then Has (Y, Key) and then not Has (Y, Key & " 2") then
                      return True;
                   end if;
-                  for I in reverse Key'Range loop           --  "type t 3" where the other has only "type t 2"
+
+                  --  "type t 3" where the other has only "type t 2"
+                  for I in reverse Key'Range loop
                      exit when Key (I) not in '0' .. '9' | ' ';
                      if Key (I) = ' ' and then I < Key'Last then
                         if Has (Y, Key (Key'First .. I - 1)) and then not Has (Y, Key) then
@@ -240,6 +260,7 @@ package body Storage.Merges is
       R     : Piece_Vectors.Vector;
       Order : String_Vectors.Vector;
 
+      --  Fills Order: all of Lead as it stands there, and what only Other has behind its predecessor in Other.
       procedure Arrange (Lead, Other : Version) is
          At_Key : Natural := 0;                             --  the last one of Other that has its place already
       begin
@@ -271,7 +292,9 @@ package body Storage.Merges is
       then
          return By_Lines (Base, Ours, Theirs);
       end if;
-      --  If both sides moved declarations, ours lead. Lines would keep the old and the new place of a moved declaration then.
+
+      --  If both sides moved declarations, ours lead. Lines would keep the old and the new place of a moved declaration
+      --  then.
       if In_Order (T) or else not In_Order (O) then
          Arrange (Lead => O, Other => T);
       else
@@ -287,6 +310,7 @@ package body Storage.Merges is
                Add (R, Mine);
             elsif Mine = Was then
                Add (R, Other);
+
             --  A declaration that moved may have left its blank lines behind.
             elsif Trimmed (Mine) = Trimmed (Other) or else Trimmed (Other) = Trimmed (Was) then
                Add (R, Mine);

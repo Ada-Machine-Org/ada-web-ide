@@ -9,6 +9,11 @@ with Tokens;
 use Tokens;
 with Unicode_Text;
 
+--  Contents, each section using those ahead of it: units by name; declarations and completions (Pair); outer
+--  scopes; look up of a simple name; types and members; overloads; dotted names; suggestions; Resolve.
+--  Look up is recursive: to know the packages in use clauses, their names have to be read as dotted names, which
+--  starts again with a look up; and to know what is inherited, the names of the parent types. Use_At, the marks
+--  Is_Busy, Is_Deep and Is_Followed, and Is_Collecting end that recursion.
 package body Worlds is
 
    use type Maps.Key;
@@ -31,10 +36,13 @@ package body Worlds is
    function Scope_At (U : Unit_Access; K : Integer) return Integer is
      (if K in 0 .. Size (U) - 1 then U.D.Scope_At.Data (K) else 0);
 
+   --  Names to 1, or to 'Pos of a class
    Standard_Set, Predefined_Set : Maps.Map;
    Inherited_Set                : Maps.Map;  --  what types of the predefined packages are likely to hand down
    Type_Classes                 : Maps.Map;  --  of the types of package Standard
 
+   --  What an argument and a parameter can at least be told apart by, even where the type's declaration is not here.
+   --  Letters is a string, Letter a character.
    type Classes is (No_Class, Truth, Whole, Real, Letters, Letter, Enumeration, Structure);
 
    function Is_In (M : Maps.Map; N : Name) return Boolean is
@@ -118,7 +126,8 @@ package body Worlds is
       end loop;
    end Link_Both;
 
-   --  Are two subtype marks the same, whatever they are selected from?
+   --  Are two subtype marks the same, whatever they are selected from? The spec may say Machine.Pin where the body has
+   --  a use clause and says Pin. Compares token by token; Skip passes over the prefixes.
    function Same_Mark (X, Y : Ref) return Boolean is
       A : Token_Range := Sym (X).Subtype_Mark;
       B : Token_Range := Sym (Y).Subtype_Mark;
@@ -166,7 +175,8 @@ package body Worlds is
    end Next;
 
    --  A private or incomplete type and its full declaration are one type; so are
-   --  deferred constants.
+   --  deferred constants. The members that both views have, which are discriminants, are linked too.
+   --  Goes on into nested packages.
    procedure Pair_Views (W : in out World; U : Unit_Access; Scope : Integer) is
       P    : Ref := (U, First_In (U, Scope));
       F, M : Ref;
@@ -217,7 +227,12 @@ package body Worlds is
    end Pair_Views;
 
    --  Overloads belong to the body with the same types; names alone decide only where
-   --  that leaves no choice.
+   --  that leaves no choice. Hence two rounds: first by types, then by the names of the parameters alone for what is
+   --  still without a partner, and there only if exactly one declaration is left.
+   --  The declaration can be in the spec or in the body itself. Spec_Scope is None for a body without a spec.
+   --  An incomplete type of the spec that the body completes is linked as well.
+   --  Then the same for all bodies inside: that of a package or protected unit together with its declaration, any other
+   --  body by itself. Packages without a body here are gone through too.
    procedure Pair_Scopes
      (W : in out World; Spec_Unit : Unit_Access; Spec_Scope : Integer; Body_Unit : Unit_Access; Body_Scope : Integer)
    is
@@ -290,13 +305,16 @@ package body Worlds is
             else
                Pair_Scopes (W, null, None, Body_Unit, Sym (C).Inside);
             end if;
-         elsif Sym (C).Kind = Package_Symbol then  --  expression functions behind private
+         elsif Sym (C).Kind = Package_Symbol then  --  its private part can hold expression functions
             Pair_Scopes (W, null, None, Body_Unit, Members_Of (C));
          end if;
          Next (C);
       end loop;
    end Pair_Scopes;
 
+   --  The views come first because Pair_Scopes asks what has a completion already. After the bodies that have a spec
+   --  unit come those that none leads to: inside a library procedure or a spec, then in blocks. Accept statements are
+   --  last, because the body of their task has to be linked with its declaration, and both can be in a block.
    procedure Pair (W : in out World) is
       procedure Add (L : in out Unit_Lists.List; M : in out Maps.Map; U : Unit_Access) is
       begin
@@ -306,7 +324,9 @@ package body Worlds is
          end if;
       end Add;
 
-      --  Parameters of an accept statement stand for those of the entry.
+      --  Parameters of an accept statement stand for those of the entry. Scope is that of the statement; the first
+      --  scope around it with an owner has to be the task body. If entries are overloaded, the first one counts whose
+      --  parameters have the same names in the same order. Types are not compared.
       procedure Link_Accept (U : Unit_Access; Scope : Integer) is
          S       : Integer := U.D.Scopes.Data (Scope).Parent;
          A, E, P : Ref;
@@ -356,7 +376,7 @@ package body Worlds is
       end loop;
       for I in 0 .. W.Specs.Count + W.Bodies.Count - 1 loop
          U := (if I < W.Specs.Count then W.Specs.Data (I) else W.Bodies.Data (I - W.Specs.Count));
-         for Scope in 1 .. U.D.Scopes.Count - 1 loop  --  those of packages inside others come with these
+         for Scope in 1 .. U.D.Scopes.Count - 1 loop  --  Pair_Views itself goes into nested packages
             if U.D.Scopes.Data (Scope).Owner in None | U.D.Main
                  or else Sym ((U, U.D.Scopes.Data (Scope).Owner)).Kind /= Package_Symbol
             then
@@ -415,6 +435,9 @@ package body Worlds is
      (if Scope_Of (R).Owner = None then Nothing else (R.U, Scope_Of (R).Owner));
 
    --  The enclosing scope, continuing into the spec and parent units
+   --  Within a unit it is Parent, except for scope 0, which holds only the context clauses: Look_Up_New searches it by
+   --  itself. From the root of a unit, or from the formals around it, the way leads from a body to its spec and from
+   --  there to the spec of the parent unit. Nowhere is the end.
    function Outer (W : World; R : Scope_Ref) return Scope_Ref is
       S         : constant Scope := Scope_Of (R);
       Spec_Unit : Unit_Access;
@@ -431,6 +454,9 @@ package body Worlds is
       return (if Spec_Unit = null then Nowhere else (Spec_Unit, Spec_Unit.D.Root));
    end Outer;
 
+   --  Appends From and all scopes around it to Chains, the innermost first. Is_Seen ends the way where texts contradict
+   --  each other and lead back. The caller sets Chains.Count back when it is done; that holds for all lists here that
+   --  are used like a stack, since a search can start others.
    procedure Append_Chain (W : World; From : Scope_Ref) is
       Start        : constant Natural := Chains.Count;
       At_Scope, Up : Scope_Ref := From;
@@ -449,6 +475,7 @@ package body Worlds is
       while At_Scope.S /= None and then not Is_Seen (At_Scope) loop
          Scope_Lists.Append (Chains, At_Scope);
          Owner := Owner_Of (At_Scope);
+
          --  A protected, task or nested package body sees its own declaration's private
          --  parts.
          if Is_Symbol (Owner)
@@ -494,12 +521,16 @@ package body Worlds is
 
    Packages : Ref_Lists.List;  --  used like a stack
 
-   --  Does the clause at token K of its unit count for a name of U? A name in a use
-   --  clause sees only the clauses ahead of that, so that none waits for itself.
+   --  Does the clause at token K of its unit count for a name of U? A name in a use clause (Use_At) sees only the
+   --  clauses ahead of that, so that none waits for itself.
    function Is_Ahead (Uses_Unit : Unit_Access; K : Integer; U : Unit_Access; Use_At : Integer) return Boolean is
      (Use_At = None or else Uses_Unit /= U or else K < Use_At);
 
-   --  The packages that use clauses open up in Scope, or the types of `use all type`
+   --  The packages that use clauses open up in Scope, or the types of `use all type`: appended to Packages, those of
+   --  inner scopes first. `use type` is left out, as it opens up only operators.
+   --  A name in a use clause can stand for others, such as the one behind `renames`. These are looked up through all
+   --  use clauses. Is_Busy takes the clause out of that search, else it would not end. What is looked up meanwhile goes
+   --  to the cache as well, although it was found without the clause.
    procedure Append_Used
      (W : in out World; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer := None; Of_Types : Boolean := False)
    is
@@ -518,8 +549,8 @@ package body Worlds is
                  and then Is_Ahead (Uses_Unit, C.First, U, Use_At)
                  and then not Uses_Unit.Flag.Data (C.First).Is_Busy
             then
+               --  Names in use clauses must not resolve through themselves
                Uses_Unit.Flag.Data (C.First).Is_Busy := True;
-                       --  names in use clauses must not resolve through themselves
                for K in C.First + 1 .. C.Last - 1 loop
                   if Kind (Uses_Unit, K) = Identifier and then V (Uses_Unit, K - 1) /= Dot then
                      R := Name_At (W, Uses_Unit, K).Last;
@@ -547,7 +578,8 @@ package body Worlds is
       Chains.Count := Start;
    end Append_Used;
 
-   --  Does a use clause name a package whose spec is not here?
+   --  Does a use clause name a package, or a type for `use all type`, whose spec is not here? Walks through the same
+   --  clauses as Append_Used. Is_Busy marks the names here, not the whole clause.
    function Uses_Opaque (W : in out World; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer) return Boolean is
       Start : constant Natural := Chains.Count;
       Of_U  : Unit_Access renames U;
@@ -643,8 +675,12 @@ package body Worlds is
 
    Is_Collecting : Boolean := False;  --  origins; a name of a type is never inherited, so none is asked for meanwhile
 
-   --  The types that hand something down to those derived in scope S, or to type S. An
-   --  opaque one stands for a type whose operations are not known; it comes last.
+   --  The types that hand something down to those derived in scope S, or to type S: each of these itself, then the
+   --  types it is made from, step by step. That a type counts as its own origin does no harm in a scope, where its
+   --  operations were looked for before, and makes `use all type` find them.
+   --  An opaque one stands for a type whose operations are not known; it comes last. Opaque_Guessed can hand down any
+   --  name, Opaque is of a library that comes with the compiler and hands down only those in Inherited_Set.
+   --  The answer is a segment of W.Origins. While types are collected here, Lineage holds them, and each only once.
    function Origins (W : in out World; U : Unit_Access; S : Integer; Is_Type : Boolean) return Segment is
       Key                 : constant Maps.Key :=
         Maps.Key (U.Slot) * 2**48 + Maps.Key (S + 1) * 2 + Maps.Key (Boolean'Pos (Is_Type));
@@ -704,12 +740,13 @@ package body Worlds is
       return (Start, W.Origins.Count);
    end Origins;
 
-   --  Is one of the meanings a literal of T or a subprogram with a parameter or a
-   --  result of T? Others are not handed down.
+   --  Is one of the meanings a literal of T or a subprogram with a parameter or a result of T? Others are not handed
+   --  down.
    function Belongs (W : in out World; M : Meanings; T : Ref) return Boolean is
       R : Ref := M.First;
 
-      function Is_Of_T (X : Ref) return Boolean is  --  or of a subtype of T
+      --  Is X of T or of a subtype of T?
+      function Is_Of_T (X : Ref) return Boolean is
          First : constant Natural := Lineage.Count;
          Found : Boolean := False;
       begin
@@ -737,9 +774,8 @@ package body Worlds is
       return False;
    end Belongs;
 
-   --  What types have from those they are derived from: literals and subprograms. They
-   --  are not declared again where the derived type is. S is a scope or a type, as for
-   --  Origins.
+   --  What types have from those they are derived from: literals and subprograms. No declaration of these stands where
+   --  the derived type is, so the answer is that of the parent type. S is a scope or a type, as for Origins.
    function Inherited
      (W : in out World; U : Unit_Access; S : Integer; N : Name; Is_Type : Boolean := False) return Meanings
    is
@@ -761,7 +797,8 @@ package body Worlds is
       return Undeclared;
    end Inherited;
 
-   --  The same for a name that nothing declares outright
+   --  The same for a name that nothing declares outright: in the scopes from Scope outwards, then in the types and
+   --  packages of use clauses
    function Look_Up_Inherited
      (W : in out World; N : Name; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer) return Meanings
    is
@@ -794,6 +831,7 @@ package body Worlds is
       return R;
    end Look_Up_Inherited;
 
+   --  Look_Up without the cache
    function Look_Up_New
      (W : in out World; N : Name; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer) return Meanings
    is
@@ -820,6 +858,7 @@ package body Worlds is
       if Is_Declared (R) then
          return R;
       end if;
+
       --  Units are visible outright and hide what a use clause opens up.
       P := Spec (W, N);
       if Is_Withed (W, U, N) then
@@ -827,6 +866,7 @@ package body Worlds is
       elsif P /= null and then (U.Name = N or else Is_Below (U.Name, N)) then
          return One (Main (P));
       end if;
+
       --  `with A.D` makes D visible in A and below it.
       Above := U.Name;
       while Above /= Nameless loop
@@ -852,6 +892,7 @@ package body Worlds is
       if Is_Declared (R) then
          return R;
       end if;
+
       --  Names from a used package whose spec is not here cannot be called undefined.
       return (if Uses_Opaque (W, Scope, U, Use_At) then One (Opaque_Guessed) else Undeclared);
    end Look_Up_New;
@@ -860,6 +901,7 @@ package body Worlds is
      (W : in out World; N : Name; Scope : Integer; Scope_Unit, U : Unit_Access; Use_At : Integer := Model.None)
       return Meanings
    is
+      --  16 bits for the slot, 24 for the scope or the token, 24 for the name
       Key   : constant Maps.Key :=
         Maps.Key (Scope_Unit.Slot) * 2**48
           + Maps.Key (if Use_At = None then Scope else Use_At) * 2**24
@@ -872,7 +914,9 @@ package body Worlds is
          return W.Meanings.Data (Known);
       end if;
       R := Look_Up_New (W, N, (Scope_Unit, Scope), U, Use_At);
-      --  `package P renames N; use P;` asks for N again and then hides that N is undeclared.
+
+      --  `package P renames N; use P;` asks for N again, to know what P opens up. If N is not declared, P is opaque,
+      --  and N could come from it. The inner answer, for which P was not followed again, says that N is undeclared.
       Again := Maps.Get ((if Use_At = None then W.Cache else W.Cache_In_Uses), Key);
       if (R.First = Opaque or else R.First = Opaque_Guessed)
            and then Again /= Maps.Absent
@@ -942,7 +986,8 @@ package body Worlds is
       then (R.U, Sym (R).Of_Type)
       else Nothing);
 
-   --  Through subtypes and derivations, to the one with structure
+   --  Through subtypes and derivations, to the one with structure. Of a private type it is the full view. If the type
+   --  behind a subtype is not here (type T is new Integer), it is the last one that is.
    function Base_Type (W : in out World; R : Ref; Depth : Natural := 0) return Ref is
       T : Ref := R;
       P : Ref;
@@ -976,7 +1021,7 @@ package body Worlds is
       return None;
    end Derived_At;
 
-   --  What a subtype or a derived type is made from; it can be opaque.
+   --  What a subtype or a derived type is made from; it can be opaque. Nothing for all other types.
    function Parent_Type (W : in out World; T : Ref) return Ref is
       K : Integer := (if Sym (T).Is_Subtype then Sym (T).Definition.First else Derived_At (T));
       P : Ref;
@@ -996,13 +1041,14 @@ package body Worlds is
       return P;
    end Parent_Type;
 
-   --  Is it made from a type of a library that comes with the compiler?
+   --  Is it made from a type of a library that comes with the compiler? Only the definition itself is looked at: behind
+   --  `use Interfaces`, `new Unsigned_8` does not show it.
    function Is_From_Compiler (T : Ref) return Boolean is
      (for some K in Sym (T).Definition.First .. Sym (T).Definition.Last - 1 =>
         Is_In (Predefined_Set, Value (T.U, K)));
 
-   --  R and the types it is made from, each with its components if there is a full
-   --  declaration
+   --  Appends R and the types it is made from to Lineage, each as its full declaration if there is one. An extension
+   --  has only its own components, so whoever looks for one goes through all of them.
    procedure Append_Lineage (W : in out World; R : Ref) is
       First : constant Natural := Lineage.Count;
       T     : Ref := R;
@@ -1021,8 +1067,12 @@ package body Worlds is
      (for some K in Sym (T).Definition.First .. Sym (T).Definition.Last - 1 =>
         V (T.U, K) in K_Tagged | K_Interface);
 
-   --  Declarations named N selected from R: a package, object, call, protected object,
-   --  ...
+   --  Declarations named N selected from R: a package, object, call, protected object, ...
+   --  Opaque, not undeclared, wherever a declaration could be missing for another reason than a mistake in the name: R
+   --  or its type is not here, its text has syntax errors, the type is private or has no components, or it is tagged
+   --  and N can be an operation. Two cases go beyond the members in the text: an instance also has the formals, and a
+   --  library unit has its child units. With_Inherited is False where what is declared outright has to be found first,
+   --  in all packages.
    function Member (W : in out World; R : Ref; N : Name; With_Inherited : Boolean := True) return Meanings is
       F       : constant Ref := (if Is_Symbol (R) then Follow (W, R) else R);
       T       : Ref;
@@ -1087,6 +1137,7 @@ package body Worlds is
    --  Overloads --
    ---------------
 
+   --  An argument of a call
    type Argument is record
       A, B : Integer;  --  tokens A .. B - 1, the name included
       Name : Names.Name := Nameless;
@@ -1096,6 +1147,8 @@ package body Worlds is
 
    function Value_At (A : Argument) return Integer is (if A.Name = Nameless then A.A else A.A + 2);
 
+   --  The arguments between the parenthesis at Open and its counterpart, separated by the commas at depth 0.
+   --  argsAt in src/ada/model.js does the same for the page.
    procedure Append_Arguments (U : Unit_Access; Open : Integer) is
       Last  : constant Integer := Close (U, Open);
       Start : Integer := Open + 1;
@@ -1134,6 +1187,8 @@ package body Worlds is
    function Class_Of_Mark (R : Ref) return Classes is (Class_Of (Value (R.U, Sym (R).Subtype_Mark.Last - 1)));
 
    --  Can this argument be meant for the parameter? Only plain mismatches count.
+   --  Want is the class of the parameter's type. It is compared with a single literal, or the parameter's type with
+   --  that of a short name. Everything else, such as an expression, may fit.
    function May_Fit (W : in out World; P : Ref; U : Unit_Access; A : Argument) return Boolean is
       From          : constant Integer := Value_At (A);
       Want, Got     : Classes;
@@ -1187,15 +1242,17 @@ package body Worlds is
       return True;
    end May_Fit;
 
-   --  Entries of a family have their parameters behind the index.
+   --  An entry family with parameters: they are in a second pair of parentheses, behind the index.
    function Is_Family (R : Ref) return Boolean is
      (Is_Kind (R, Subprogram_Symbol)
         and then Sym (R).Is_Entry
         and then V (R.U, Sym (R).Tok + 1) = Open_Paren
         and then V (R.U, Close (R.U, Sym (R).Tok + 1) + 1) = Open_Paren);
 
-   --  Can the name at token K mean a subprogram of a scope further out than Callee, the
-   --  one it was taken for? Overloads do not hide each other.
+   --  Can the name at token K mean a subprogram of another scope than Callee, the one it was taken for? Look_Up stops
+   --  at the first scope that has the name, but overloads do not hide each other. So before a call is called wrong, the
+   --  scopes further out and the used packages are searched too. The body or declaration of Callee is no other one.
+   --  A dotted name says itself which scope is meant.
    function Has_Other (W : in out World; U : Unit_Access; K : Integer; Callee : Ref) return Boolean is
       Start : constant Natural := Chains.Count;
       First : constant Natural := Packages.Count;
@@ -1238,7 +1295,14 @@ package body Worlds is
 
    Choices : Ref_Lists.List;  --  used like a stack
 
-   --  Overloads: choose by argument count and names
+   --  Overloads: choose by argument count, names and types
+   --  The one of M that token K of U means:
+   --    1. the only one there is, or the one that this token declares;
+   --    2. those that can take this number of arguments with these names (Fits), and if there are several, those
+   --       of them whose types are possible, unless that leaves none. A body counts only if its declaration is not
+   --       among them;
+   --    3. if nothing fits, the first one that is no body, else the first. The call is wrong, but the name is known.
+   --  If several are left that are not declaration and body of the same, the first one is taken and K is Unsure.
    function Pick (W : in out World; M : Meanings; U : Unit_Access; K : Integer) return Ref is
       First_Argument : constant Natural := Arguments.Count;
       First_Choice   : constant Natural := Choices.Count;
@@ -1276,7 +1340,7 @@ package body Worlds is
       function Takes_Arguments (R : Ref) return Boolean is
          A : Argument;
       begin
-         if Sym (R).Is_Instance then
+         if Sym (R).Is_Instance then  --  its types can be formals of the generic
             return True;
          end if;
          for I in 0 .. Count - 1 loop
@@ -1355,7 +1419,8 @@ package body Worlds is
    ------------------
 
    --  The name that starts at token K. What its parts mean is left in Parts and
-   --  Skipped.
+   --  Skipped. After a call the parts go on from the result type, which Member finds through Type_Of. An array type has
+   --  no members, so what is selected behind an index is opaque.
    function Read_Name
      (W : in out World; U : Unit_Access; K : Integer; Scope : Integer; Scope_Unit : Unit_Access; Is_Plain : Boolean)
       return Name_End
@@ -1433,6 +1498,7 @@ package body Worlds is
    --  Suggestions --
    -----------------
 
+   --  Find_Members, into any list
    procedure Append_Members (W : in out World; R : Ref; Into : in out Ref_Lists.List) is
       F     : constant Ref := Follow (W, R);
       First : constant Natural := Lineage.Count;
@@ -1553,7 +1619,9 @@ package body Worlds is
       pragma Assert (Tok < Size (U));
    end Report;
 
-   --  Static bounds of an integer type, when they are plain literals
+   --  Static bounds of an integer type, when they are plain literals: `range 1 .. 10` at the end of the definition of R
+   --  or of a type it comes from. If the subtype's own range is an expression, that of its parent counts, which is only
+   --  wider. A bound that is no integer literal is Not_A_Number. Eight steps, because texts may define in circles.
    procedure Find_Bounds (W : in out World; R : Ref; Low, High : out Numerals.Number) is
       T    : Ref := R;
       D    : Token_Range;
@@ -1578,6 +1646,7 @@ package body Worlds is
       end loop;
    end Find_Bounds;
 
+   --  Is the expression A .. B - 1 a literal outside the bounds of Formal's type?
    procedure Check_Literal (W : in out World; U : Unit_Access; Formal : Ref; A, B : Integer) is
       use type Numerals.Number;
       T            : Ref;
@@ -1600,12 +1669,23 @@ package body Worlds is
       end if;
    end Check_Literal;
 
+   --  First what is known without a look up in scopes: Read_Withs, Read_Declarations and Read_Layouts give their tokens
+   --  a meaning, and Mark_Tokens finds those that are no names to look up. Then Walk goes through all tokens once and
+   --  reads what is left. Since there is no expression tree, it keeps a stack of open parentheses with what each
+   --  belongs to, to know what the names in `(Name => ...)` are selected from.
+   --  For example `Show (Point => (X => 1), Size => 2)`, where Point is of a record type Place:
+   --    Show    is read as a name and becomes Pending, since a parenthesis follows;
+   --    (       opens a frame with Show as its Callee;
+   --    Point   is a choice in that frame, so a parameter of Show; its type Place becomes Expected;
+   --    (       has no Pending, so its frame has no Callee and is an aggregate of the type Expected;
+   --    X       is a choice in that frame, so a component of Place;
+   --    )       closes the inner frame, and Size is again looked for among the parameters of Show.
    procedure Resolve (W : in out World; U : Unit_Access) is
       Count : constant Natural := Size (U);
 
       type Marks is record
          Is_Silent  : Boolean := False;  --  aspects and pragmas: resolve, but do not complain
-         Is_Skipped : Boolean := False;
+         Is_Skipped : Boolean := False;  --  no name to look up: that of an aspect, attribute or pragma, or done already
       end record;
       package Mark_Lists is new Growing (Marks);
       Mark : Mark_Lists.List;
@@ -1617,6 +1697,7 @@ package body Worlds is
          end if;
       end Skip;
 
+      --  Token K means R. A later meaning replaces the first one, but K keeps its place in Order.
       procedure Set (K : Integer; R : Ref) is
       begin
          if Refs.Data (K) = Nothing then
@@ -1630,12 +1711,16 @@ package body Worlds is
          Known.Data (K) := 1;
       end Know;
 
+      --  Pragmas, attributes and aspect specifications. A "with" begins the latter unless it is a with clause, a formal
+      --  of a generic, or `with private`, `with record`, or part of an expression; its aspects are the names ahead of
+      --  => at depth 0.
       procedure Mark_Tokens is
          Is_With  : Boolean;
          Depth    : Integer;
          Is_Start : Boolean;
 
-         --  raise E with ..., (Parent with ...), but not (X : T with Aspect)
+         --  raise E with ..., (Parent with ...), but not (X : T with Aspect): goes back to the parenthesis around it,
+         --  and a colon or semicolon on the way says that this one holds declarations.
          function Is_In_Expression (With_At : Integer) return Boolean is
             K : Integer := With_At - 1;
             D : Natural := 0;
@@ -1787,17 +1872,20 @@ package body Worlds is
          end if;
       end Read_Declarations;
 
-      type Callees is record  --  what an open parenthesis belongs to
+      --  What an open parenthesis belongs to
+      type Callees is record
          Sym    : Ref;
          Tok    : Integer := None;  --  its name
          Is_New : Boolean := False;  --  that is being instantiated
          Open   : Integer := None;  --  the parenthesis, if there is an index ahead of it
       end record;
-      type Frame is record  --  an open parenthesis
-         Callee   : Ref;
-         Name     : Callees;
-         Of_Type  : Ref;
-         Argument : Natural := 0;
+
+      --  An open parenthesis
+      type Frame is record
+         Callee   : Ref;  --  of a call or instance; opaque for an index, and if it is not known
+         Name     : Callees;  --  the same with its place; without Tok for an index inside a name
+         Of_Type  : Ref;  --  of an aggregate, if there is no callee
+         Argument : Natural := 0;  --  which one the walk is in, from 0 on
       end record;
       package Frame_Lists is new Growing (Frame);
       Frames   : Frame_Lists.List;
@@ -1806,6 +1894,8 @@ package body Worlds is
       Family   : Callees;  --  the same for the parenthesis at Family.Open
       Expected : Ref;  --  type expected by an aggregate that starts here
 
+      --  The type expected at token K, where an argument in F begins. Nothing for a named one: Read_Choice knows
+      --  better. In an aggregate only `((` counts, for an aggregate that is itself in parentheses.
       function Argument_Type (F : Frame; K : Integer) return Ref is
       begin
          if F.Callee /= Nothing then
@@ -1821,6 +1911,7 @@ package body Worlds is
          return (if F.Argument = 0 and then V (U, K) = Open_Paren then F.Of_Type else Nothing);
       end Argument_Type;
 
+      --  Is the bar ahead of token K one between the choices of `when A | B =>`, not of an aggregate?
       function Is_In_When (K : Integer) return Boolean is
       begin
          for I in reverse 1 .. K - 1 loop
@@ -1851,13 +1942,17 @@ package body Worlds is
          return (if R.S = None then Nothing else R);
       end Component_Of;
 
-      --  What the names in `(Name => ...)` can be: formals of a generic or parameters
+      --  What the names in `(Name => ...)` can be: formals of a generic or parameters. For components of an aggregate
+      --  see Component_Of.
       type Choice_Set is record
          U             : Unit_Access;  --  null: it is not known
-         Scope         : Integer := None;  --  its symbols, or
-         Of_Subprogram : Ref;  --  the parameters of this one
+
+         --  The symbols of Scope, or the parameters of Of_Subprogram
+         Scope         : Integer := None;
+         Of_Subprogram : Ref;
       end record;
 
+      --  `new G (...)` has the formals of G, a call of an instance the parameters of the generic subprogram.
       function Names_In (F : Frame) return Choice_Set is
          R : Ref;
       begin
@@ -1885,6 +1980,7 @@ package body Worlds is
          return (if S = None then Nothing else (C.U, S));
       end Find;
 
+      --  All names of C, for Near of a problem
       function Listed (C : Choice_Set) return Segment is
          Start : constant Natural := Found.Count;
          R     : Ref;
@@ -1965,12 +2061,15 @@ package body Worlds is
       end Report_Member;
 
       --  for T use record A at 0 range 0 .. 7; ...
+      --  A is a component of T, whatever A means in the scope around it. So Walk must not look it up, also if T has no
+      --  such component. That is reported only if some components are known.
       procedure Read_Layouts is
          P, C    : Natural;
          K       : Integer;
          A, T, R : Ref;
 
-         function Has_Components (T : Ref) return Boolean is  --  that are known
+         --  Has T components that are known?
+         function Has_Components (T : Ref) return Boolean is
             B : constant Ref := Base_Type (W, T);
          begin
             return Is_Symbol (B) and then First_In (B.U, Members_Of (B)) /= None;
@@ -2004,6 +2103,8 @@ package body Worlds is
          end loop;
       end Read_Layouts;
 
+      --  Literals among the arguments of a call. If one is out of range and another subprogram can be meant, the call
+      --  is Unsure and nothing is reported.
       procedure Check_Arguments (K : Integer; Callee : Ref) is
          Open  : Integer := Name_At (W, U, K).Tok + 1;
          First : constant Natural := Arguments.Count;
@@ -2039,6 +2140,8 @@ package body Worlds is
       procedure Walk (From, To : Integer);
 
       --  The name that starts at token K; K becomes the last token that is done
+      --  Gives its parts a meaning and reports the first one that is not declared. What follows the name decides what
+      --  the walk expects next: T'( an aggregate of T, F ( arguments of F, X := a value of X's type.
       procedure Read_Name_At (K : in out Integer) is
          First_Part    : constant Natural := Parts.Count;
          First_Skipped : constant Natural := Skipped.Count;
@@ -2093,6 +2196,7 @@ package body Worlds is
                end if;
             end loop;
          end if;
+
          --  Table (I).Field: the index is an expression of its own.
          for I in First_Skipped .. Skipped.Count - 1 loop
             declare
@@ -2149,6 +2253,9 @@ package body Worlds is
       end Read_Name_At;
 
       --  `(Name => ...` and `| Name`: a parameter, a formal or a component
+      --  In an aggregate it may also be the index of an array. So what is no component is looked up, but only a
+      --  literal, type or constant is taken as its meaning, and nothing is reported.
+      --  In a call nothing is reported either if another subprogram can be meant; the call is Unsure then.
       procedure Read_Choice (F : Frame; K : Integer) is
          C : constant Choice_Set := Names_In (F);
          P : constant Ref :=
@@ -2186,6 +2293,9 @@ package body Worlds is
          end if;
       end Read_Choice;
 
+      --  A parenthesis behind return or is, without a callee, holds the result of the function around it.
+      --  An entry of a family has two in a row, E (Index) (Arguments). Read_Name_At sees both and gives Pending to the
+      --  first; Family is kept for the second.
       procedure Open_Frame (K : Integer) is
          S : Integer;
       begin
@@ -2207,6 +2317,10 @@ package body Worlds is
          Expected := Argument_Type (Frames.Data (Frames.Count - 1), K + 1);
       end Open_Frame;
 
+      --  Tokens From .. To - 1. Read_Name_At calls it for the parentheses inside a name; Bottom keeps such an inner
+      --  walk from closing the frames of the outer one.
+      --  A name ahead of => or | is a choice if it follows a parenthesis, comma or bar, `with` as in
+      --  `(Parent with Component => ...)`, or `with delta`.
       procedure Walk (From, To : Integer) is
          K        : Integer := From;
          Top      : Integer;
@@ -2240,8 +2354,8 @@ package body Worlds is
                   elsif Mark.Data (K).Is_Skipped or else V (U, K - 1) = Dot then
                      null;  --  a selected name is handled with its prefix
                   else
+                     --  (X with delta Component => ...)
                      Is_Delta := V (U, K - 1) = K_Delta and then V (U, K - 2) = K_With;
-                             --  (X with delta Component => ...)
                      if Frames.Count > Bottom and then Is_Delta and then Frames.Data (Top).Callee = Nothing then
                         T := (if K >= 3 then Type_Of (W, Refs.Data (K - 3)) else Nothing);
                         if T /= Nothing then
@@ -2320,6 +2434,7 @@ package body Worlds is
       end loop;
    end Drop_Marks;
 
+   --  Each word of List, separated by one blank, becomes a key of M
    procedure Add_Words (M : in out Maps.Map; List : String; Value : Integer := 1) is
       Start : Positive := List'First;
    begin

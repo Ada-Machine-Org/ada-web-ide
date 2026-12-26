@@ -21,9 +21,12 @@ package body Releases is
    end Default_System;
 
    function Is_Case (Name : String) return Boolean is (Starts (Name, "case(") and then Ends (Name, ")"));
+
+   --  Properties and their values are compared without regard to case, and "_" counts as "-".
    function Same (S : String) return String is (Replace (Lower (Trim (S)), "_", "-"));
 
-   --  The branch for this system; null if there is none
+   --  The branch for this system, of a table with a name like "case(os)"; null if there is none. A name in it may stand
+   --  for several values: "linux|macos".
    function Branch (Name : String; Choices, System : JSON.Value) return JSON.Value is
       Property : constant String := Same (Name (Name'First + 5 .. Name'Last - 1));
       Here     : constant String := Same (System.Str (Property));
@@ -41,6 +44,11 @@ package body Releases is
       return Choices.Get ("...");
    end Branch;
 
+   --  What a branch turns into depends on its kind. The members of a table join the table around the case. Any other
+   --  value takes the place of that table, as in origin.url."case(os)"; Boolean ones are joined with "and", because
+   --  each case of "available" is a condition of its own. In an array, the elements of a branch that is an array join
+   --  the others. A table with nothing but a case that has no branch for this system becomes an empty table; as an
+   --  element of an array it is left out.
    function Settled (V, System : JSON.Value) return JSON.Value is
    begin
       case V.Kind is
@@ -54,7 +62,6 @@ package body Releases is
                         for J in 1 .. X.Length loop
                            R.Append (X.Item (J));
                         end loop;
-                     --  nothing is left of a table of cases without a branch for this system
                      elsif not X.Is_Null
                        and then not (X.Kind = JSON.Object_Kind and then X.Length = 0 and then V.Item (I).Length > 0)
                      then
@@ -107,7 +114,7 @@ package body Releases is
       end return;
    end As_List;
 
-   --  [{ crate = "^1.0" }, ...] -> [{ name, set }]
+   --  [{ crate = "^1.0" }, ...] -> [{ name, set }]. Among is the name of the list, for the message.
    function Requirements (V : JSON.Value; Among : String) return JSON.Value is
       L : constant JSON.Value := As_List (V);
    begin
@@ -130,6 +137,7 @@ package body Releases is
       end return;
    end Requirements;
 
+   --  A string as it is; the items of an array with ", " between them; "" for anything else
    function Text_Of (V : JSON.Value) return String is
       L : Lists.Vector;
    begin
@@ -142,7 +150,8 @@ package body Releases is
       return (if V.Kind = JSON.String_Kind then V.Str else "");
    end Text_Of;
 
-   --  build-switches: only the version of the language matters here; the board sets the rest
+   --  build-switches: only the version of the language matters here; the board sets the rest. The profile "release"
+   --  goes before "*", which stands for all profiles. The value is a list of switches or a name such as "Ada2022".
    function Language (V : JSON.Value) return JSON.Value is
       R : constant JSON.Value := JSON.New_Array;
 
@@ -167,6 +176,7 @@ package body Releases is
       return R;
    end Language;
 
+   --  The table "configuration" with the defaults of Alire filled in, also if there is no such table
    function Configuration (V : JSON.Value) return JSON.Value is
       R : constant JSON.Value := JSON.New_Object;
    begin
@@ -181,7 +191,7 @@ package body Releases is
       return R;
    end Configuration;
 
-   --  An action that writes or changes sources before they are compiled
+   --  An action that writes or changes sources before they are compiled: its type, or ""
    function Action (V : JSON.Value) return String is
       L : constant JSON.Value := As_List (V);
    begin

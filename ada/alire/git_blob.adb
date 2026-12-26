@@ -1,8 +1,8 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
---  SHA-1 as in FIPS 180-4. The runtime for WebAssembly has no GNAT.SHA1.
 with Interfaces; use Interfaces;
 with Texts;
 
+--  SHA-1 as in FIPS 180-4. The runtime for WebAssembly has no GNAT.SHA1.
 package body Git_Blob is
 
    use Bridge;
@@ -13,7 +13,10 @@ package body Git_Blob is
       Head  : constant Bytes := To_Bytes ("blob " & Texts.Image (Data'Length) & ASCII.NUL);
       Total : constant Natural := Head'Length + Data'Length;
       H     : Words (0 .. 4) := [16#67452301#, 16#EFCDAB89#, 16#98BADCFE#, 16#10325476#, 16#C3D2E1F0#];
-      Count : constant Positive := (Total + 9 + 63) / 64;         --  blocks of 64 bytes, with the ending
+
+      --  Blocks of 64 bytes, with the ending: after the bytes come 16#80#, zeros, and the length in bits as 8 bytes,
+      --  high byte first, up to a full block. Byte_At computes this ending, so that Data need not be copied.
+      Count : constant Positive := (Total + 9 + 63) / 64;
 
       function Byte_At (I : Natural) return Unsigned_32 is
         (if I < Head'Length then Unsigned_32 (Head (Head'First + I))

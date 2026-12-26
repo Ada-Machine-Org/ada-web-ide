@@ -15,12 +15,17 @@ package body Devices.STK500 is
    --  in part never runs. The bootloader starts at a reset in any case.
    Stay : constant Bytes (1 .. Page_Size) := [for I in 1 .. Page_Size => (if I mod 2 = 1 then 16#FF# else 16#CF#)];
 
+   --  What was asked for last, and so what the next event answers. The usual way is
+   --     Unload, Press, Syncing, Echoes, Signature, Enter; for each page Address and Program or Read_Back; Leave.
+   --  Press: the lines that reset the board were just set. Echoes: a pause in which late answers to repeated sync
+   --  commands arrive and are thrown away, so that they are not taken for the answer to the next command.
    type States is
      (Unload, Press, Syncing, Echoes, Signature, Enter,         --  connecting
       Address, Program, Read_Back, Leave,
       Guard_Address, Guard);                                    --  putting Stay back after a damaged first page
 
-   --  The pages in the order in which things happen to them
+   --  The pages in the order in which things happen to them. An image of one page needs no Block_First:
+   --  it begins with Write_First.
    type Phases is (Block_First, Write_Rest, Compare_Rest, Write_First, Compare_First);
 
    type Session is limited record
@@ -28,22 +33,22 @@ package body Devices.STK500 is
       Pages    : Positive := 1;
       State    : States := Unload;
       Phase    : Phases := Block_First;
-      Page     : Natural := 0;
+      Page     : Natural := 0;                  --  from 0 on
       Old      : Boolean := False;              --  talking to the older bootloader
       Tries    : Natural := 0;                  --  resets without an answer
       Attempt  : Natural := 0;                  --  sync commands since the reset
       Restarts : Natural := 0;                  --  after the connection was there and got lost
       Touched  : Boolean := False;              --  the program that was there is gone
       Whole    : Boolean := False;              --  all of the new one may be there, so it may run
-      Got      : Bytes (1 .. 256) := [others => 0];
+      Got      : Bytes (1 .. 256) := [others => 0];     --  the answer so far: Got (1 .. Count)
       Count    : Natural := 0;
-      At_Most  : Natural := 0;                  --  progress so far
+      At_Most  : Natural := 0;                  --  the highest progress told so far, kept when an upload starts anew
    end record;
    type Session_Access is access Session;
 
    package All_Sessions is new Devices.Sessions (Session, Session_Access);
 
-   Max_Tries    : constant := 6;
+   Max_Tries    : constant := 6;                --  three for each bootloader, until it is known which one is there
    Max_Restarts : constant := 2;
 
    function Start (Image : Bytes) return Positive is
@@ -63,6 +68,7 @@ package body Devices.STK500 is
       All_Sessions.Forget (Id);
    end Forget;
 
+   --  What the present page has to contain
    function Page (S : Session) return Bytes is
      (if S.Phase = Block_First then Stay else S.Image (S.Page * Page_Size + 1 .. (S.Page + 1) * Page_Size));
 
@@ -91,6 +97,7 @@ package body Devices.STK500 is
       elsif S.Whole then " The new program may be on it already, but it has not passed the comparison."
       else " The program that was on it is gone, so it does nothing until an upload succeeds.");
 
+   --  Done counts pages written and pages compared, of 2 * Pages, and the start as one more
    procedure Progress (S : in out Session; R : JSON.Value; Step : String; Done : Natural) is
    begin
       S.At_Most := Natural'Max (S.At_Most, Natural'Min (1000, 1000 * Done / (2 * S.Pages + 1)));
@@ -140,20 +147,24 @@ package body Devices.STK500 is
    function Sync (S : in out Session) return JSON.Value is
    begin
       S.Attempt := S.Attempt + 1;
+
       --  optiboot blinks for 0.4 s before it listens. Only two bytes wait for it, so do not send more until then.
       return Command (S, Syncing, [16#30#, Space], Wait => (if S.Attempt = 1 then 500 else 300));
    end Sync;
 
+   --  The address counts words of 2 bytes, low byte first
    function Load_Address (S : in out Session; State : States := Address) return JSON.Value is
       Words : constant Natural := (if State = Guard_Address then 0 else S.Page * Page_Size / 2);
    begin
       return Command (S, State, [16#55#, Byte (Words mod 256), Byte (Words / 256), Space]);
    end Load_Address;
 
+   --  The size has its high byte first, unlike the address. F stands for flash.
    function Program_Page (S : in out Session; State : States; Data : Bytes) return JSON.Value is
      (Command (S, State, [16#64#, 0, Page_Size, Character'Pos ('F')] & Data & Space));
 
-   --  The Uno was there, but did not answer as it should
+   --  The Uno was there, but did not answer as it should. The upload then begins again from the reset, and after
+   --  Enter from the first page, so nothing has to be known about what was lost.
    function Lost (S : in out Session; Why : String) return JSON.Value is
    begin
       if S.Restarts < Max_Restarts then
@@ -191,6 +202,9 @@ package body Devices.STK500 is
      (Failed (Damaged, "What the Uno holds differs from what was sent, so it was not started. Try again. "
               & "If it stays like this, its flash memory may be worn out." & Gone (S)));
 
+   --  The complete answer to a command is there. Inner is what stands between In_Sync and Ok.
+   --  Touched and Whole are set before a page is sent, not when it is acknowledged: if the answer gets lost, the page
+   --  may have been written all the same.
    function Answered (S : in out Session) return JSON.Value is
       Inner : Bytes renames S.Got (2 .. S.Count - 1);
    begin
@@ -240,6 +254,7 @@ package body Devices.STK500 is
       end case;
    end Answered;
 
+   --  Length of an answer, with In_Sync and Ok
    function Expected (State : States) return Positive is
      (case State is when Signature => 5, when Read_Back => Page_Size + 2, when others => 2);
 
@@ -286,6 +301,7 @@ package body Devices.STK500 is
             S.Tries := S.Tries + 1;
             if S.Tries < Max_Tries then
                if not S.Touched then
+                  --  once something was written, it is known which bootloader there is
                   S.Old := not S.Old;
                end if;
                return Reset (S);

@@ -9,7 +9,9 @@ package body JSON with SPARK_Mode => Off is
 
    use Ada.Strings.Unbounded;
 
-   Max_Depth : constant := 200;                 --  deeper text is refused before the stack ends
+   --  Deeper text is refused before the stack ends. Any calls itself for each level. tools/build-ada.sh gives a module
+   --  a stack of 1 MB.
+   Max_Depth : constant := 200;
 
    procedure Free is new Ada.Unchecked_Deallocation (Node, Node_Access);
    procedure Free is new Ada.Unchecked_Deallocation (String, String_Access);
@@ -21,6 +23,8 @@ package body JSON with SPARK_Mode => Off is
       end if;
    end Adjust;
 
+   --  The language allows Finalize to be called more than once for an object. Ref is cleared first, so the second call
+   --  finds nothing to do. Freeing an array or object finalizes its Items, which counts their nodes down in turn.
    overriding procedure Finalize (V : in out Value) is
       Old : Node_Access := V.Ref;
    begin
@@ -36,6 +40,7 @@ package body JSON with SPARK_Mode => Off is
       end if;
    end Finalize;
 
+   --  A new node has Count = 1, which stands for the value made here
    function Made (N : Node_Access) return Value is (Ada.Finalization.Controlled with Ref => N);
 
    function Null_Value return Value is (Made (null));
@@ -99,6 +104,7 @@ package body JSON with SPARK_Mode => Off is
       V.Ref.Items.Append (Element);
    end Append;
 
+   --  Where the member with this name is, or 0 if there is none or V is no object
    function Place (V : Value; Name : String) return Natural is
    begin
       if V.Kind = Object_Kind then
@@ -176,6 +182,7 @@ package body JSON with SPARK_Mode => Off is
 
    Hex : constant String := "0123456789abcdef";
 
+   --  S as a JSON string. Bytes from 16#80# on are parts of UTF-8 characters and stay as they are.
    procedure Quote (Into : in out Unbounded_String; S : String) is
       From : Positive := S'First;                                   --  what needs no change is copied in one piece
    begin
@@ -196,6 +203,9 @@ package body JSON with SPARK_Mode => Off is
       Append (Into, S (From .. S'Last) & '"');
    end Quote;
 
+   --  Below 9.0E15 (a little less than 2 ** 53) a Long_Float holds every integer exactly, so those are written without
+   --  exponent and fraction. 'Image puts a blank before what is not negative. For the others, 15 digits are often
+   --  enough, as for 0.1; 17 always tell a Long_Float from its neighbours.
    function Image (N : Number) return String is
    begin
       if N = Number'Truncation (N) and then abs N < 9.0e15 then
@@ -209,7 +219,8 @@ package body JSON with SPARK_Mode => Off is
          S    : String (1 .. 24);                                   --  a sign, 17 digits, the point and the exponent
          Last : Natural;
       begin
-         for After_Point in 14 .. 16 loop                           --  as many digits as it takes to read the same number back
+         --  as many digits as it takes to read the same number back
+         for After_Point in 14 .. 16 loop
             Last := 0;
             System.Img_LFlt.Set_Image_Long_Float (Long_Float (N), S, Last, Fore => 1, Aft => After_Point, Exp => 3);
             exit when Number'Value (S (1 .. Last)) = N;
@@ -252,6 +263,8 @@ package body JSON with SPARK_Mode => Off is
    -- Parse --
    -----------
 
+   --  Recursive descent over Text without a separate list of tokens. P is the next character to look at; each function
+   --  below leaves it behind what it has read.
    function Parse (Text : String) return Value is
 
       P : Positive := Text'First;
@@ -261,6 +274,7 @@ package body JSON with SPARK_Mode => Off is
          raise Format_Error with Why & " at" & Natural'Image (P - Text'First);
       end Fail;
 
+      --  NUL stands for the end. A NUL inside Text needs no care: it is not allowed anywhere in JSON.
       function Here return Character is (if P <= Text'Last then Text (P) else ASCII.NUL);
 
       procedure Skip is
@@ -270,6 +284,7 @@ package body JSON with SPARK_Mode => Off is
          end loop;
       end Skip;
 
+      --  Reads exactly Word, or fails
       procedure Expect (Word : String) is
       begin
          if P + Word'Length - 1 > Text'Last or else Text (P .. P + Word'Length - 1) /= Word then
@@ -278,6 +293,7 @@ package body JSON with SPARK_Mode => Off is
          P := P + Word'Length;
       end Expect;
 
+      --  The four digits after \u
       function Hex_4 return Natural is
          R : Natural := 0;
       begin
@@ -301,6 +317,8 @@ package body JSON with SPARK_Mode => Off is
          else Character'Val (16#F0# + C / 262_144) & Character'Val (16#80# + C / 4096 mod 64)
               & Character'Val (16#80# + C / 64 mod 64) & Character'Val (16#80# + C mod 64));
 
+      --  A string with its quotes. From .. P - 1 is the part without escapes that is not in R yet.
+      --  Characters beyond U+FFFF arrive as two escapes, a high and a low surrogate, and are put together again.
       function Quoted return String is
          R    : Unbounded_String;
          From : Positive;

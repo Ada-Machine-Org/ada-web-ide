@@ -16,13 +16,14 @@ use Worlds;
 package body World_Calls is
 
    package World_Lists is new Growing (World_Access);
-   All_Worlds : World_Lists.List;  --  by number; free ones are used again
+   All_Worlds : World_Lists.List;  --  by number; free ones are null and used again; 0 is no number
 
    function Is_Call (Name : String) return Boolean is
      (Name
         in "unit" | "world" | "drop" | "resolve" | "name" | "visible" | "members" | "follow" | "type" | "lookup" | "withed");
 
-   procedure Put (N : Numerals.Number) is  --  the page writes it: beyond 2**53 that is not what 'Image does
+   --  The page writes it: beyond 2**53 that is not what 'Image does
+   procedure Put (N : Numerals.Number) is
       type Halves is array (1 .. 2) of Integer;
       H : Halves with Import, Address => N'Address;
    begin
@@ -36,7 +37,8 @@ package body World_Calls is
       Put (R.S);
    end Put;
 
-   procedure Put (S : Segment) is  --  of Found
+   --  A segment of Found
+   procedure Put (S : Segment) is
    begin
       Put (S.Last - S.First);
       for I in S.First .. S.Last - 1 loop
@@ -52,7 +54,9 @@ package body World_Calls is
       end loop;
    end Put;
 
-   procedure Put (M : Meanings) is  --  how many, and which
+   --  How many, and which
+   procedure Put (M : Meanings) is
+      --  The number is only known at the end, so it is written over the 0 that is put first.
       At_Count : constant Natural := Numbers.Count;
       R        : Ref := M.First;
    begin
@@ -90,6 +94,7 @@ package body World_Calls is
       return N;
    end New_World;
 
+   --  Never null: Constraint_Error if no world has this number
    function World_Of (N : Integer) return World_Access is
    begin
       if N not in 1 .. All_Worlds.Count - 1 or else All_Worlds.Data (N) = null then
@@ -98,6 +103,7 @@ package body World_Calls is
       return All_Worlds.Data (N);
    end World_Of;
 
+   --  The page may drop a text before the world that holds it: freeing a world does not look at its texts.
    procedure Drop (Texts, Numbers : JSON.Value) is
    begin
       for I in 1 .. Numbers.Length loop
@@ -173,6 +179,7 @@ package body World_Calls is
       end loop;
    end Put_Name;
 
+   --  All calls that ask a world. Slot 0 is for symbols that belong to no unit, the opaque ones.
    function Ask (W : in out World; Name : String; Args : JSON.Value) return JSON.Value is
       Result : JSON.Value;
       U      : constant Unit_Access := (if Args.Item (2).Int = 0 then null else In_Slot (Args.Item (2).Int));

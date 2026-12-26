@@ -9,6 +9,7 @@ package body Numerals with SPARK_Mode is
    subtype Byte is Natural range 0 .. 255;
    subtype Radix is Positive range 2 .. 36;
 
+   --  99 for what is no digit, which is more than any base
    function Digit (C : Character) return Byte is
      (case C is
         when '0' .. '9' => Character'Pos (C) - Character'Pos ('0'),
@@ -16,8 +17,14 @@ package body Numerals with SPARK_Mode is
         when 'A' .. 'F' => Character'Pos (C) - Character'Pos ('A') + 10,
         when others => 99);
 
-   --  Up to the first character that is not a digit of this base; Not_A_Number if that
-   --  is the first one, Number'Last if it is too big
+   --  Up to the first character that is not a digit of this base; Not_A_Number if that is the first one, Number'Last if
+   --  it is too big.
+   --
+   --  The value is first worked out exactly, as a number of up to 128 digits in base 256. That is enough: with more
+   --  than 1024 bits it is beyond every double. Rounding after each digit instead would add up errors. The one rounding
+   --  then happens when the eight highest bytes become a Number: they hold at least 57 bits, since the highest byte is
+   --  not zero, and a double has 53. The lowest bit of the eight bytes is set if anything below them is not zero, so a
+   --  value just above the middle between two doubles is not taken for the middle. Multiplying by 256 is exact.
    function Read (S : String; Base : Radix) return Number is
       Bytes : array (1 .. 128) of Byte := [others => 0];  --  the exact value, lowest first: rounding is for the end
       Count : Natural range 0 .. Bytes'Last := 0;
@@ -67,6 +74,7 @@ package body Numerals with SPARK_Mode is
 
    function Is_All_Below (S : String; Base : Positive) return Boolean is (for all C of S => Digit (C) < Base);
 
+   --  S (1 .. N) is Image without underscores, Mark the place of the first # in it.
    function Value (Image : String) return Number is
       S    : String (1 .. Integer'Min (Image'Length, Max_Length)) := [others => ' '];
       N    : Natural := 0;

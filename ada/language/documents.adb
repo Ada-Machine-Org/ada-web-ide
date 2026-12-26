@@ -3,7 +3,8 @@ package body Documents is
 
    Waiting : Part_Lists.List;  --  collected, but not in a node yet
 
-   --  The nodes without parts that every document needs
+   --  The nodes without parts that every document needs, in the order in which Reset makes them. The first node is
+   --  Nothing.
    Hard_Node       : constant Node := 1;
    Empty_Line_Node : constant Node := 2;
    Line_Node       : constant Node := 3;
@@ -91,7 +92,9 @@ package body Documents is
           When_Flat   => ((if Always then N else 0), False),
           others      => <>)));
 
-   --  A node over Parts (A .. B - 1), seen as a sequence
+   --  A node over Parts (A .. B - 1), seen as a sequence. Each Reach goes on through the parts until one of them has a
+   --  possible break. The second loop goes from the end to the beginning, because a comment matters only if something
+   --  solid is behind it.
    function Sum (A, B : Natural) return Description is
       D      : Description := (A => A, B => B, others => <>);
       Behind : Boolean := False;  --  is something solid behind this part?
@@ -135,6 +138,8 @@ package body Documents is
       return D;
    end Sum;
 
+   --  The node of this kind over the parts that D describes as a sequence: what a group, a fill and so on report about
+   --  themselves is different.
    function Made (Kind : Kinds; D : Description) return Node is
       R : Description := (D with delta Kind => Kind);
    begin
@@ -147,7 +152,7 @@ package body Documents is
             R.When_Flat := R.When_Broken;
          when Fill =>
             if not D.Broken then
-               R.Width := Add (R.Width, Natural'Max (0, D.B - D.A - 1));
+               R.Width := Add (R.Width, Natural'Max (0, D.B - D.A - 1));  --  the blanks between the parts
                R.When_Broken :=
                  ((if D.B > D.A then Nodes.Data (Parts.Data (D.A)).Width else 0), D.B - D.A > 1 or else D.Can_Break);
             end if;
@@ -169,7 +174,7 @@ package body Documents is
 
    function "&" (L, R : Node) return Node is (if L = Nothing then R elsif R = Nothing then L else List ([L, R]));
 
-   --  The parts of a sequence become the parts of the node around it.
+   --  The parts of a sequence become the parts of the node around it, which saves a level.
    function Around (Kind : Kinds; Inside : Node) return Node is
       A : constant Natural := Parts.Count;
    begin

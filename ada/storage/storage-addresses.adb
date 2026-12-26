@@ -3,6 +3,7 @@ with Storage.Strings; use Storage.Strings;
 
 package body Storage.Addresses is
 
+   --  The answer { error }
    function Failed (Message : String) return JSON.Value is
    begin
       return R : constant JSON.Value := JSON.New_Object do
@@ -10,7 +11,8 @@ package body Storage.Addresses is
       end return;
    end Failed;
 
-   --  Capitals do not matter in what is cut off: a scheme or the start of a host.
+   --  S without the prefix, if it has it. Capitals do not matter in what is cut off: a scheme or the start of a host.
+   --  Prefix is in lower case.
    function After (S, Prefix : String) return String is
      (if Starts (Lower (S), Prefix) then S (S'First + Prefix'Length .. S'Last) else S);
 
@@ -24,9 +26,13 @@ package body Storage.Addresses is
       return S;
    end Up_To;
 
+   --  A part of the path to a repository. "." and ".." would lead to another place in the address of the API.
    function Is_Name (S : String) return Boolean is
      (S /= "" and then S not in "." | ".." and then (for all C of S => C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '_' | '-'));
 
+   --  All forms are brought to one, a list of parts: host, owner, ..., name, and what follows. On GitHub the name is
+   --  always the third part; on GitLab groups may be nested, and "-" separates the path of the repository from the
+   --  page within it.
    function Repository (Text : String) return JSON.Value is
       Plain : constant String := Up_To (Up_To (Trimmed (Text), '?'), '#');
       Web   : constant String := After (After (After (Plain, "https://"), "http://"), "ssh://");
@@ -52,7 +58,8 @@ package body Storage.Addresses is
       if Web = Plain and then not Ssh and then Natural (Parts.Length) = 2
         and then (for all C of Parts (1) => C /= '.')
       then
-         Parts.Prepend ("github.com");                      --  owner/name; a host has a point, or a scheme or git@ before it
+         --  owner/name; a host has a point in it, or a scheme or git@ before it
+         Parts.Prepend ("github.com");
       end if;
       if Parts.Is_Empty or else Lower (Parts (1)) not in "github.com" | "gitlab.com" then
          return Failed ("Enter the address of a repository on github.com or gitlab.com. Other hosts are not supported.");

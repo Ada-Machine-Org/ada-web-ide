@@ -1,10 +1,4 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
---  Calls, besides those of Storage.Layout:
---     address { text } -> { host, repo, rest } or { error }          branch { name } -> "" or what is wrong
---     merge { docs : [ { id, base, ours, theirs } ], settings : { base, ours, theirs }, choices : { key : "ours" | "theirs" } } ->
---        { docs, settings, conflicts : [ { key, id, name, ours, theirs } ], theirs }
---     Texts are laid out alike beforehand, so that white space makes no difference. null means that there is no such document.
---     conflicts has those without a choice; "theirs" lists the documents that the other side changed.
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Storage.Addresses;
 with Storage.Layout;
@@ -13,6 +7,7 @@ with Storage.Strings; use Storage.Strings;
 
 package body Storage is
 
+   --  The call "merge", see the specification
    function Merge (Args : JSON.Value) return JSON.Value is
       Docs      : constant JSON.Value := JSON.New_Object;
       Conflicts : constant JSON.Value := JSON.New_Array;
@@ -36,6 +31,9 @@ package body Storage is
          return "";
       end Choice;
 
+      --  Whole documents first: only if all three versions exist and all differ, their texts have to be merged.
+      --  One that a side removed while the other changed it is a conflict as a whole, and so is one that both
+      --  added differently.
       procedure Merge_Doc (D : JSON.Value) is
          Id    : constant String := D.Str ("id");
          Base  : constant JSON.Value := D.Get ("base");
@@ -80,11 +78,14 @@ package body Storage is
          end if;
       end Merge_Doc;
 
+      --  Each setting on its own. Without a base theirs takes its place: then nothing counts as changed by them, and
+      --  ours stay, except that the releases in "lock" are joined.
       procedure Merge_Settings (S : JSON.Value) is
          Base  : constant JSON.Value := (if S.Get ("base").Is_Null then S.Get ("theirs") else S.Get ("base"));
          Ours  : constant JSON.Value := S.Get ("ours");
          Other : constant JSON.Value := S.Get ("theirs");
 
+         --  Targets or crates, merged as sets: ours without those that the other side removed, then those that it added
          function List (Name : String) return JSON.Value is
             B : constant String_Vectors.Vector := To_Vector (Base.Get (Name));
             T : constant String_Vectors.Vector := To_Vector (Other.Get (Name));
@@ -123,7 +124,8 @@ package body Storage is
             return R;
          end Entries;
 
-         --  Crates from Alire in the versions of the other side, plus those that only this side has. Adding a crate works out new ones.
+         --  Crates from Alire in the versions of the other side, plus those that only this side has. Adding a crate
+         --  works out new ones.
          function Releases return JSON.Value is
             R : constant JSON.Value := JSON.New_Array;
             T : constant JSON.Value := Other.Get ("lock");
@@ -140,6 +142,7 @@ package body Storage is
             return R;
          end Releases;
       begin
+         --  If each side removed what the other one kept, no target is left. A project needs one, so ours stay.
          Settings.Set ("targets", (if List ("targets").Length = 0 then Ours.Get ("targets") else List ("targets")));
          Settings.Set ("crates", List ("crates"));
          Settings.Set ("ci", Entries ("ci"));

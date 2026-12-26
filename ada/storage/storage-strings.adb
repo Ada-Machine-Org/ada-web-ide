@@ -76,6 +76,8 @@ package body Storage.Strings is
       return R;
    end Unit_Case;
 
+   --  The index of the last "/", or that before the first character, so that the slices in Folder and File are
+   --  right without one
    function Slash (Path : String) return Natural is
    begin
       for I in reverse Path'Range loop

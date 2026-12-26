@@ -4,12 +4,14 @@ with JSON;
 
 package body Storage.Manifests is
 
+   --  Above the comments of the IDE, when they are added to a manifest that has none
    Heading : constant String := "# Read by the IDE only";
 
+   --  S without the quotes, if a pair encloses it. Escapes are not resolved.
    function Unquoted (S : String) return String is
      (if S'Length >= 2 and then S (S'First) in '"' | ''' and then S (S'Last) = S (S'First) then S (S'First + 1 .. S'Last - 1) else S);
 
-   --  The two sides of "key = value"; both "" if the line is something else
+   --  The two sides of "key = value". Key is "" if the line is something else, Value if there is no "=".
    function Key (Line : String) return String is
       Equals : constant Natural := Find (Line, "=", Line'First);
    begin
@@ -54,6 +56,7 @@ package body Storage.Manifests is
       return "";
    end Crate_Name;
 
+   --  The value in the first comment "# <Name> = <value>", or ""
    function Named (Text, Name : String) return String is
    begin
       for Line of Split (Text, LF) loop
@@ -67,7 +70,8 @@ package body Storage.Manifests is
    function Title (Text : String) return String is
       Crate : constant String := Crate_Name (Text);
 
-      --  The rules are those of Projects.Unit in ada/delivery.
+      --  The rules are those of Projects.Unit in ada/delivery: at most 48 characters count (Longest there), and "_app"
+      --  follows if the name was taken.
       function Fits (S : String) return Boolean is
          Last : Natural := Natural'Min (S'Last, S'First + 47);
       begin
@@ -148,6 +152,10 @@ package body Storage.Manifests is
       return "";
    end Line_For;
 
+   --  Two passes over the lines. The first finds the last line of the dependencies and of the pins, behind which
+   --  new ones go; the second copies the text, replaces the comments, leaves out what is to be removed and adds
+   --  the rest at those places. What has no place yet is added at the end: the tables with their headings, then
+   --  the comments. Empty lines at the end of the file are dropped first.
    function Changed
      (Text : String; Targets : String_Vectors.Vector; Runtime : String; Add, Remove : String_Vectors.Vector; Like : String := "") return String
    is
@@ -207,6 +215,8 @@ package body Storage.Manifests is
             elsif Name = "runtime" then
                Append (R, Runtime_Line & New_Line);
                Runtime_Done := True;
+
+            --  A dependency goes if it is in Remove, a pin only if it also is exactly the one that the IDE writes.
             elsif not ((Inside or else (Pinned and then Trimmed (Line) = Trimmed (Line_For (Like, Key (Line), Pins => True))))
                        and then Key (Line & " ") /= "" and then Remove.Contains (Key (Line)))
             then

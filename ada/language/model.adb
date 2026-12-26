@@ -4,11 +4,12 @@ use Tokens;
 
 package body Model is
 
-   Order : Number_Lists.List;  --  scopes, outer ones first
+   Order : Number_Lists.List;  --  scopes, outer ones first; only used in Paint_Scopes
 
+   --  Finds the closing parenthesis of each opening one
    procedure Match (T : Tree; Matching : in out Number_Lists.List) is
       Size : constant Natural := T.Source.List.Count;
-      Top  : Integer := None;  --  a stack within Matching: each open one names the one around it
+      Top  : Integer := None;  --  a stack within Matching: each open one names the one around it until it is closed
       Up   : Integer;
    begin
       Number_Lists.Clear (Matching);
@@ -41,6 +42,7 @@ package body Model is
       function V (K : Integer) return Words is (Word_At (T.Source, K)) with Inline;
       function Kind (K : Integer) return Kinds is (Kind_At (T.Source, K)) with Inline;
 
+      --  What Declare_Item has to know besides the item; Formals it sets itself
       type Options is record
          Is_Library, Is_Private : Boolean := False;
          Formals                : Integer := None;
@@ -64,7 +66,8 @@ package body Model is
 
       function Close (K : Integer) return Integer is (if V (K) = Open_Paren then U.Matching.Data (K) else Size - 1);
 
-      function Find (A, B : Integer; W : Words) return Integer is  --  outside parentheses; -1 if there is none
+      --  Outside parentheses; -1 if there is none
+      function Find (A, B : Integer; W : Words) return Integer is
          K : Integer := A;
       begin
          while K < B loop
@@ -130,7 +133,8 @@ package body Model is
          return Count;
       end Declare_Objects;
 
-      --  ( ... ; ... ): the parameters are the symbols made by this call.
+      --  ( ... ; ... ): the parameters are the symbols made by this call. Nothing else is declared meanwhile, which is
+      --  why First_Parameter and Parameters can describe them.
       procedure Declare_Parameters (Open : Integer; Into : Integer; Form : Symbol) is
          Last    : constant Integer := Close (Open);
          From    : Integer := Open + 1;
@@ -207,6 +211,7 @@ package body Model is
          return 0;
       end List_Of;
 
+      --  The name behind end, if there is one: of A.B.C only the last part, which is what S is called
       procedure Add_End (I : Positive; S : Integer) is
          E : constant Token_Range := T.Parts.Data (T.Items.Data (I).Last_Part).End_Name;
       begin
@@ -280,6 +285,8 @@ package body Model is
          end if;
       end Declare_Formal;
 
+      --  Declares item Id in scope Outside, a library unit in no scope. Returns its symbol, the first one of several
+      --  objects, or None if it declares nothing.
       function Declare_Item (Id : Positive; Outside : Integer; Given : Options) return Integer is
          I         : constant Item := T.Items.Data (Id);
          O         : Options := Given;
@@ -354,6 +361,8 @@ package body Model is
                     Tok,
                     Into);
                return S;
+
+            --  A stub of a subprogram has a profile; one of another unit has only its name.
             when Subprogram | Subprogram_Body | Entry_Spec | Entry_Body | Stub =>
                if I.Kind = Stub and then V (I.What) not in K_Procedure | K_Function then
                   return
@@ -387,7 +396,9 @@ package body Model is
                   end if;
                   K := Close (K) + 1;
                elsif I.Kind = Entry_Spec and then V (K) = Open_Paren and then V (Close (K) + 1) = Open_Paren then
-                  K := Close (K) + 1;  --  behind the index of a family
+                  --  Behind the index of a family. Without parameters behind it, the index is read as if it were some,
+                  --  but has no names to declare.
+                  K := Close (K) + 1;
                end if;
                if V (K) = Open_Paren then
                   Read_Parameters (S, K, Mine);
@@ -492,6 +503,8 @@ package body Model is
          end loop;
       end Declare_Items;
 
+      --  Labels, blocks, loops, accept statements and extended returns, also those inside other statements. A statement
+      --  that declares something for its own inside gets a scope. Declarations of a block are left to Declare_Items.
       procedure Declare_Statements (First : Natural; Into : Integer) is
          Id      : Natural := First;
          Inner   : Integer;
@@ -558,8 +571,10 @@ package body Model is
          end loop;
       end Declare_Statements;
 
-      --  What the statements of an item declare, those of its exception handlers
-      --  included. `when E : others =>` declares E for its handler.
+      --  What the statements of an item declare, those of its exception handlers included. `when E : others =>`
+      --  declares E for its handler. In the parts of an item, the line of an arm is followed by the list of its
+      --  statements, and that by the line of the next arm or of the end: the parser gives no item where the end is
+      --  missing.
       procedure Declare_Statement_Parts (Id : Positive; Into : Integer) is
          P       : Natural := T.Items.Data (Id).Parts;
          Inner   : Integer := Into;
@@ -575,7 +590,7 @@ package body Model is
             elsif T.Parts.Data (P).Is_Arm then
                K := T.Parts.Data (P).Line.First;
                if Kind (K + 1) = Identifier and then V (K + 2) = Colon then
-                  --  up to the line behind the statements of this arm
+                  --  up to that line behind the statements
                   Inner :=
                     New_Scope (None, Into, K, T.Parts.Data (T.Parts.Data (T.Parts.Data (P).Next).Next).Line.First);
                   Ignored :=
@@ -589,7 +604,11 @@ package body Model is
          end loop;
       end Declare_Statement_Parts;
 
-      function Scope_Around (From, To : Integer) return Integer is  --  the latest one that holds From .. To - 1
+      --  The latest scope that holds From .. To - 1. Scopes nest, and those found in the tree were made from the
+      --  outside in, so the latest is the innermost.
+      --  A scope that Declare_Handlers has made reaches further than its handler. It is found instead of older ones
+      --  inside it, also as the parent of what is declared there afterwards.
+      function Scope_Around (From, To : Integer) return Integer is
          R : Integer := 0;
       begin
          for I in 0 .. U.Scopes.Count - 1 loop
@@ -618,6 +637,7 @@ package body Model is
          end loop;
       end Read_Withs;
 
+      --  The context clauses belong to scope 0. Only the first unit is declared; the page reports a second one.
       procedure Declare_Units is
          Id : Natural := T.First;
          S  : Integer;
@@ -663,7 +683,9 @@ package body Model is
          end loop;
       end Declare_Callbacks;
 
-      --  `when E : others =>` where the text around it cannot be parsed yet
+      --  `when E : others =>` that Declare_Statement_Parts has not seen, because the text around it cannot be parsed
+      --  yet or belongs to a second unit. The scope begins at when and ends with the scope around it, because the end
+      --  of the handler is not known; so it also holds the handlers that follow.
       procedure Declare_Handlers is
          Outer   : Integer;
          Ignored : Integer;
@@ -684,8 +706,10 @@ package body Model is
          end loop;
       end Declare_Handlers;
 
-      --  Quantified expressions and iterated associations introduce a name inside their
-      --  parentheses or brackets, declare expressions any number of them.
+      --  Quantified expressions and iterated associations introduce a name inside their parentheses or brackets,
+      --  declare expressions any number of them. The scope of a name ends with the parenthesis or bracket around it. In
+      --  a declare expression each declaration ends with a semicolon; the expression behind begin has none, which ends
+      --  the loop.
       procedure Declare_In_Expressions is
          N, E, D : Integer;
          Ignored : Integer;
@@ -737,7 +761,9 @@ package body Model is
       end Declare_In_Expressions;
 
       --  The innermost scope of each token: outer ones first, each paints over those
-      --  around it.
+      --  around it. That is right because scopes nest: sorted by their beginning, and the longer one first where that
+      --  is the same, none comes ahead of one that is around it. Of two equal ones the later one stays on top.
+      --  An insertion sort, since most scopes are made in this order.
       procedure Paint_Scopes is
          J : Integer;
 
@@ -778,6 +804,8 @@ package body Model is
       Context := New_Scope (None, None, 0, Size);
       pragma Assert (Context = 0);
       Declare_Units;
+
+      --  These three look for the scope around a place, so they come after the scopes of the tree.
       Declare_Callbacks;
       Declare_Handlers;
       Declare_In_Expressions;

@@ -5,15 +5,19 @@ with Fixes; use Fixes;
 
 package body Manifests is
 
+   --  Versions that src/platform/targets.js does not name. Native is the compiler of the computer, which checks the
+   --  sources for the ESP32-C3.
    GPRbuild : constant String := "=26.0.1";
    Native   : constant String := "=16.1.0";
    AVR_RTS  : constant String := "=2.0.1";
 
+   --  A line for the dependencies
    procedure Depends (T : in out Text; Crate, Version : String) is
    begin
       Line (T, Crate & " = """ & Version & """");
    end Depends;
 
+   --  A line for the pins. Up leads from the crate to the folder of the project: "" or "../../".
    --  The community index has other crates named rp2040_hal, bme280 and avrada_rts. The range keeps the first two out
    --  (2.7.1 and 1.0.0 there; "^0.1.0-dev" would let 0.7.0 in). avrada_rts has the same version in both places,
    --  so only the pin decides. A pin wins over every index.
@@ -26,8 +30,11 @@ package body Manifests is
    function Unit_Case (S : String) return String is
      [for I in S'Range => (if I = S'First or else S (I - 1) = '_' then Ada.Characters.Handling.To_Upper (S (I)) else S (I))];
 
+   --  At most 72 characters
    function Description (S : String) return String is (if S'Length > 72 then S (S'First .. S'First + 71) else S);
 
+   --  What every manifest begins with. Storage.Manifests in ada/storage finds the project's name in the
+   --  description of the shared one.
    procedure Head (T : in out Text; Name, About : String) is
    begin
       Line (T, "# Written by the Ada Machine IDE from targets, runtime and crates. Once edited by hand it stays as it is.");
@@ -44,8 +51,11 @@ package body Manifests is
       Line (T, "disabled = true");
    end No_Configuration;
 
+   --  Can all selected targets use the crate? Then it belongs to the shared crate, else to the crates of those
+   --  that can.
    function On_All (P : Project; On : Board_Set) return Boolean is (On = Selected (P));
 
+   --  The crates of Ada Machine that the shared crate depends on, one call for each
    procedure For_Own (P : Project; Visit : not null access procedure (Name : String)) is
       procedure Added (Name, Version : String; On : Board_Set) is
          pragma Unreferenced (Version);
@@ -156,6 +166,8 @@ package body Manifests is
       Atomic, Cortex, Tasks_Here : Boolean := False;
       Missing  : Text;
 
+      --  Looks at the crates before anything is written: which of them need a setting, and which this board cannot
+      --  use
       procedure Note (Name, Version : String; On : Board_Set) is
          pragma Unreferenced (Version);
       begin
@@ -197,7 +209,8 @@ package body Manifests is
       end if;
       case B is
          when Pico =>
-            --  rp2040_hal expects 125 MHz, the runtime's default, fixed here. One core, like the runtime in the browser.
+            --  rp2040_hal expects 125 MHz, the runtime's default, fixed here: 12 MHz / 1 * 125 / 6 / 2.
+            --  One core, like the runtime in the browser.
             declare
                R : constant String := Fact_Name (Runtime);
             begin

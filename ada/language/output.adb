@@ -13,6 +13,7 @@ package body Output is
       Integer_Lists.Append (Numbers, N);
    end Put;
 
+   --  Three flags as the lowest bits, A first
    function Bits (A, B, C : Boolean := False) return Integer is
      (Boolean'Pos (A) + 2 * Boolean'Pos (B) + 4 * Boolean'Pos (C));
 
@@ -29,6 +30,7 @@ package body Output is
             Put (Bits (C.Verbatim, C.Blank, C.Own));
          end;
       end loop;
+
       --  Comments come in the order of the text, so a token only says how many of them
       --  are its own.
       Put (S.List.Count);
@@ -52,10 +54,13 @@ package body Output is
       Put (R.Last);
    end Put;
 
-   --  The page counts items in the order in which they are sent
+   --  The page counts items in the order in which they are sent, which is not that of Tree.Items. Order has the number
+   --  the page gives to each item of the last tree; it stays for the declarations that follow.
    Sent  : Natural := 0;
    Order : Integer_Lists.List;
 
+   --  A list of items from First on, with all that is inside. Lengths are only known at the end of a list, so they are
+   --  written over a 0 that was put in their place.
    procedure Put_Items (T : Tree; First : Natural) is
       Count_At : constant Natural := Numbers.Count;
       I        : Natural := First;

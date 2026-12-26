@@ -8,6 +8,8 @@ package body Catalogue is
 
    package Values is new Ada.Containers.Indefinite_Ordered_Maps (String, JSON.Value, "=" => JSON."=");
 
+   --  All_Crates and Indexes are as Open got them; null before that, which counts as an empty list. By_Name refers to
+   --  the same crates.
    All_Crates : JSON.Value := JSON.Null_Value;
    Indexes    : JSON.Value := JSON.Null_Value;
    By_Name    : Values.Map;
@@ -52,6 +54,7 @@ package body Catalogue is
       return L;
    end Providers;
 
+   --  Indexes have a folder for the first two letters: index/bi/bits/bits-1.0.0.toml
    function Address (Crate, Version : String) return String is
      (Indexes.Item (By_Name (Crate).Int ("x") + 1).Str ("raw") & "index/" & Crate (Crate'First .. Crate'First + 1)
        & "/" & Crate
@@ -80,10 +83,13 @@ package body Catalogue is
       package Hits is new Ada.Containers.Vectors (Positive, Hit);
       package Sorting is new Hits.Generic_Sorting;
 
+      --  Names of crates have "_"; the words, tags, descriptions and licences are written that way too, so "cortex-m"
+      --  finds cortex_m, and "apache-2.0" finds the licence.
       Words : constant Lists.Vector := Split (Replace (Lower (Trim (Text)), "-", "_"), ' ');
       Found : Hits.Vector;
 
-      --  0 if one of the words is nowhere
+      --  0 if one of the words is nowhere. Each word counts once, at the best place it is found: name, tag,
+      --  description, licence. A crate the page can use starts with 3 instead of 1, so it comes first among equals.
       function Score (C : JSON.Value) return Natural is
          Name        : constant String := C.Str ("n");
          Description : constant String := Replace (Lower (C.Str ("d")), "-", "_");

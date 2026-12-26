@@ -7,12 +7,15 @@ with Unicode_Text;
 
 package body Syntax is
 
-   Syntax_Error : exception;
+   Syntax_Error : exception;  --  never leaves Parse: Read_Items handles it
 
    No_Words       : constant Word_Set := [others => False];
    At_End         : constant Word_Set := [K_End => True, others => False];
    Begin_Or_End   : constant Word_Set := [K_Begin | K_End => True, others => False];
    Private_Or_End : constant Word_Set := [K_Private | K_End => True, others => False];
+
+   --  Keywords that begin or end something of their own. Where one turns up while a semicolon or another word is looked
+   --  for, that is missing; see Scan for the exceptions.
    Barrier        : constant Word_Set :=
      [K_Begin
       | K_Loop
@@ -35,25 +38,32 @@ package body Syntax is
 
    function Only (W : Words) return Word_Set is ([for X in Words => X = W]);
 
+   --  Recursive descent, with P as the place. Each function that reads an item is called with P at its first token and
+   --  leaves P behind its last one. A is where the item begins, which is ahead of P if there is a label or a word such
+   --  as `overriding` in front.
    procedure Parse (T : in out Tree) is
       S     : Source renames T.Source;
       P     : Integer := 0;  --  the token to read next
-      Depth : Natural := 0;
+      Depth : Natural := 0;  --  of the calls of Read_Item and of variant parts, at most Max_Depth
 
       Failed_At      : Integer := 0;  --  of the latest Syntax_Error
       Failed_Because : Unbounded_String;
       Failed_Missing : Boolean := False;
 
-      type Chain is record  --  a list that is being built
+      --  A list that is being built
+      type Chain is record
          First, Last : Natural := 0;
       end record;
 
+      --  Short names: how many tokens there are; word, kind and text of token K; is the next one the keyword W?
       function Size return Integer is (S.List.Count) with Inline;
       function V (K : Integer) return Words is (Word_At (S, K)) with Inline;
       function K_Of (K : Integer) return Kinds is (Kind_At (S, K)) with Inline;
       function Here (W : Keywords) return Boolean is (Is_Keyword (S, P, W)) with Inline;
       function Img (K : Integer) return String is (if K in 0 .. Size - 1 then Image (S, K) else "");
 
+      --  A syntax error at token K, or at the last one if K is behind it. A message that begins with "missing" is
+      --  about the place behind that token.
       procedure Fail (Message : String; K : Integer) with No_Return is
       begin
          Failed_At := Integer'Min (K, Size - 1);
@@ -98,7 +108,8 @@ package body Syntax is
          Add_Part (I, (Is_List => True, First => First, Indent => Indent, Role => Role, others => <>));
       end Add_List;
 
-      procedure Put_First (I : Positive; Value : Part) is  --  a part ahead of the others
+      --  A part ahead of the others, of which there must be some
+      procedure Put_First (I : Positive; Value : Part) is
          Id : constant Natural := T.Parts.Count;
       begin
          Part_Lists.Append (T.Parts, Value);
@@ -120,8 +131,13 @@ package body Syntax is
       --  Searching --
       ---------------
 
-      --  Index of the first token outside parentheses, from K on, that is one of Plain
-      --  or a keyword of Kw not after Not_After.
+      --  Index of the first token outside parentheses, from K on, that is one of Plain or a keyword of Kw not after
+      --  Not_After. If there is none ahead of the next semicolon outside parentheses, What is missing.
+      --
+      --  While somebody types, a line often lacks its end, and the next line must not become part of it. So the search
+      --  also fails at a keyword of Barrier, with the place behind the token before it. Such keywords are allowed
+      --  inside parentheses if they can belong to an expression there, and behind words they can follow within a line,
+      --  as in `access procedure` or `use type`.
       function Scan (K : Integer; Plain, Kw : Word_Set; What : String; Not_After : Words := No_Word) return Integer is
          D : Integer := 0;
       begin
@@ -182,7 +198,9 @@ package body Syntax is
 
       function Same_Name (A, B : String) return Boolean is (Unicode_Text.Lower (A) = Unicode_Text.Lower (B));
 
-      --  `end [name] ;` or `end if;`
+      --  `end [name] ;` or `end if;`, the last part of item I.
+      --  Word is what has to follow `end`, or No_Word. Name is what may follow; if it is given, another name is an
+      --  error, and if it is "", any name is accepted. Opener is the token that is closed, for the message.
       procedure Closing (I : Positive; Word : Words; Name : String; Opener : Integer) is
          A        : constant Integer := P;
          End_Name : Token_Range;
@@ -224,8 +242,16 @@ package body Syntax is
          Add_Part (I, (Line => (A, P), Closes => True, End_Name => End_Name, others => <>));
       end Closing;
 
+      --  Any item, chosen by its first token
       function Read_Item return Positive;
 
+      --  Items up to a keyword of Stops at the beginning of one, or the end of the text; the first of them, or 0.
+      --  Whoever calls it looks at which keyword stands there.
+      --
+      --  This is also where parsing goes on after a syntax error. The item that failed becomes one of kind Error, which
+      --  reaches behind the next semicolon after the failure, or up to a keyword of Stops ahead of that. It always has
+      --  at least one token, so the loop ends. The innermost list handles the error, so what is around it is still
+      --  read. Items made for the part that failed stay in T.Items, but nothing refers to them.
       function Read_Items (Stops : Word_Set) return Natural is
          List : Chain;
       begin
@@ -250,6 +276,7 @@ package body Syntax is
                         To_String (Failed_Because),
                         After => Failed_Missing,
                         By_Parser => True);
+
                      --  Resynchronise after the next semicolon that follows the
                      --  failure.
                      P := Integer'Max (Failed_At, At_Token);
@@ -274,13 +301,15 @@ package body Syntax is
          return List.First;
       end Read_Items;
 
-      procedure Keyword_Line (I : Positive) is  --  a keyword on a line of its own, such as begin or else
+      --  A keyword on a line of its own, such as begin or else
+      procedure Keyword_Line (I : Positive) is
       begin
          Add_Line (I, P, P + 1);
          P := P + 1;
       end Keyword_Line;
 
-      procedure Arms (I : Positive; Indent : Natural) is  --  `when ... =>`
+      --  `when ... =>`
+      procedure Arms (I : Positive; Indent : Natural) is
          A : Integer;
       begin
          if not Here (K_When) and then not Here (K_End) then
@@ -304,7 +333,8 @@ package body Syntax is
          end if;
       end Handled;
 
-      function Qualified (From : Integer) return Integer is  --  A.B.C -> the token behind it
+      --  A.B.C -> the token behind it
+      function Qualified (From : Integer) return Integer is
          K : Integer := From;
       begin
          if K_Of (K) not in Identifier | Text then
@@ -317,6 +347,7 @@ package body Syntax is
          return K;
       end Qualified;
 
+      --  The components of record I up to `end`, or up to `when` in a variant, whose own variant parts are nested.
       procedure Components (I : Positive; Indent : Natural) is
          Run : Natural;
       begin
@@ -395,6 +426,7 @@ package body Syntax is
          return I;
       end Read_Package;
 
+      --  A body with declarations and statements; Is_At is the word is, Name what may follow its end.
       function Read_Body (A, Is_At : Integer; Kind : Item_Kinds; Name : String) return Positive is
          I        : constant Positive := New_Item (Kind, A);
          Begin_At : Integer;
@@ -451,7 +483,8 @@ package body Syntax is
          return I;
       end Read_Subprogram;
 
-      function Read_Concurrent (A : Integer) return Positive is  --  task and protected
+      --  Task and protected
+      function Read_Concurrent (A : Integer) return Positive is
          What             : constant Integer := P;
          Is_Task          : constant Boolean := Here (K_Task);
          Is_Body, Is_Type : Boolean;
@@ -500,6 +533,7 @@ package body Syntax is
          Name   : constant String := (if Label < 0 then "" else Img (Label));
          I      : Positive;
 
+         --  The line from From to Word, which ends the condition or the like. A `then` after `and` does not.
          function Head (From : Integer; Word : Words) return Token_Range is
          begin
             P :=
@@ -602,11 +636,13 @@ package body Syntax is
          return I;
       end Read_Compound;
 
+      --  The item is that of the unit. The word generic and the formals become its first two parts.
       function Read_Generic (A : Integer) return Positive is
          List : Chain;
          I    : Positive;
 
-         function Formal_End return Integer is  --  formals may contain procedure, package, function and type
+         --  Formals may contain procedure, package, function and type
+         function Formal_End return Integer is
             D : Integer := 0;
          begin
             for K in P .. Size - 1 loop
@@ -648,6 +684,7 @@ package body Syntax is
          return I;
       end Read_Generic;
 
+      --  Without the check of the depth
       function Read_One return Positive is
          A : constant Integer := P;
          K : Integer;
@@ -668,6 +705,7 @@ package body Syntax is
                T.Items.Data (I).Label := A;
                return I;
             end if;
+
             --  Object, number, exception and component declarations, or a statement.
             return Simple (Plain, A, Semi (P));
          end if;
@@ -801,8 +839,8 @@ package body Syntax is
          return I;
       end Read_Item;
 
-      --  Two operands in a row: what is missing between them is a semicolon, or an
-      --  operator.
+      --  Two operands in a row: what is missing between them is a semicolon, or an operator.
+      --  Expressions are flat ranges of tokens, so Read_Items does not notice this.
       procedure Find_Neighbours is
          D : Integer := 0;
       begin
@@ -840,11 +878,13 @@ package body Syntax is
          end loop;
       end Find_Neighbours;
 
-      procedure Sort_Problems is  --  by place; the order of those at one place stays
+      --  By place; the order of those at one place stays
+      procedure Sort_Problems is
          L    : Problem_Lists.List renames S.Problems;
          Left : Problem_Lists.List;  --  not on the stack, since there can be a hundred thousand
 
-         procedure Sort (A, B : Integer) is  --  A .. B - 1
+         --  A .. B - 1
+         procedure Sort (A, B : Integer) is
             M : constant Integer := (A + B) / 2;
          begin
             if B - A < 2 then
@@ -885,6 +925,8 @@ package body Syntax is
       Item_Lists.Append (T.Items, (others => <>));
       Part_Lists.Append (T.Parts, (others => <>));
       T.First := (if Size > 0 then Read_Items (No_Words) else 0);
+
+      --  Each of the following checks is only made if no problem is known so far, not even one of the lexer.
       if S.Too_Deep >= 0 and then S.Problems.Count = 0 then
          declare
             X : Token renames S.List.Data (S.Too_Deep);

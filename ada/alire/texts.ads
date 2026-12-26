@@ -1,5 +1,4 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
---  Small helpers for text, shared by the packages of this module.
 
 with Ada.Characters.Handling;
 with Ada.Containers.Indefinite_Ordered_Maps;
@@ -7,6 +6,8 @@ with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Strings.Fixed;
 
+--  Small helpers for text, shared by the packages of this module. Strings are UTF-8; Lower, Upper and Mixed work byte
+--  by byte as if they were Latin-1, so they are meant for names in ASCII.
 package Texts is
 
    package Lists is new Ada.Containers.Indefinite_Vectors (Positive, String);
@@ -23,10 +24,17 @@ package Texts is
    function Contains (S, Part : String) return Boolean is (Ada.Strings.Fixed.Index (S, Part) > 0);
    function Image (I : Integer) return String is (Trim (I'Image));
 
-   function Split (S, Separator : String) return Lists.Vector;                   --  empty parts are left out
+   --  Empty parts are left out, so the answer is empty if S has nothing but separators. An empty Separator divides
+   --  nothing.
+   function Split (S, Separator : String) return Lists.Vector;
    function Split (S : String; Separator : Character) return Lists.Vector is (Split (S, String'(1 => Separator)));
-   function Replace (S, Old, By : String) return String;                         --  S itself if Old is empty
-   function Mixed (S : String) return String;                                    --  rp2040_hal -> Rp2040_Hal
+
+   --  Replaces every Old, from left to right; what By brings in is not looked at again. S itself if Old is empty.
+   function Replace (S, Old, By : String) return String;
+
+   --  A capital at the start and after "_" and ".", all else in lower case: rp2040_hal -> Rp2040_Hal
+   function Mixed (S : String) return String;
+
    function Join (L : Lists.Vector; Between : String) return String;
 
 end Texts;
