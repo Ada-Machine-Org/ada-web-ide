@@ -12,6 +12,8 @@
 
 Copyright (C) 2026 the Ada Machine IDE authors, except where a file says otherwise.
 `data/library.json` contains package specs and a sample project from [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), under the same licence as the rest of `data/`.
+`data/crates.json` lists the crates of the [Alire community index](https://github.com/alire-project/alire-index), GPL-3.0, and of the [Ada Machine index](https://github.com/RREE/ada-machine-index): names, descriptions, tags, licences and versions, without the authors.
+Crates that you add are loaded from their authors' repositories, are not part of this repository, and keep their own licences.
 
 ## Name and logo
 

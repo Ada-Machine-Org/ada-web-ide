@@ -122,10 +122,28 @@ package body Storage is
             end loop;
             return R;
          end Entries;
+
+         --  Crates from Alire in the versions of the other side, plus those that only this side has. Adding a crate works out new ones.
+         function Releases return JSON.Value is
+            R : constant JSON.Value := JSON.New_Array;
+            T : constant JSON.Value := Other.Get ("lock");
+            O : constant JSON.Value := Ours.Get ("lock");
+         begin
+            for I in 1 .. T.Length loop
+               R.Append (T.Item (I));
+            end loop;
+            for I in 1 .. O.Length loop
+               if not (for some K in 1 .. T.Length => T.Item (K).Str ("name") = O.Item (I).Str ("name")) then
+                  R.Append (O.Item (I));
+               end if;
+            end loop;
+            return R;
+         end Releases;
       begin
          Settings.Set ("targets", (if List ("targets").Length = 0 then Ours.Get ("targets") else List ("targets")));
          Settings.Set ("crates", List ("crates"));
          Settings.Set ("ci", Entries ("ci"));
+         Settings.Set ("lock", Releases);
          if Ours.Str ("runtime") = Other.Str ("runtime") or else Base.Str ("runtime") = Other.Str ("runtime") then
             Settings.Set ("runtime", Ours.Get ("runtime"));
          elsif Base.Str ("runtime") = Ours.Str ("runtime") then

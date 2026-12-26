@@ -76,4 +76,5 @@ WORK=/path/to/work experiments/native-compiler/check.sh          # needed: its r
 WORK=/path/to/work experiments/browser-compiler/setup.sh         # about an hour on 4 cores, 12 GB
 cd experiments/browser-compiler
 WORK=/path/to/work node check.mjs ../../compiler                 # build in Node, run in emulators
+WORK=/path/to/work node crates.mjs /path/to/images               # seven crates of the Alire index in one program, needs GitHub
 ```

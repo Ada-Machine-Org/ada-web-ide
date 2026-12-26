@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded;   use Ada.Strings.Unbounded;
 with Archives;
 with Bridge;                  use Bridge;
 with JSON;
+with Locks;
 with Manifests;               use Manifests;
 with Projects;                use Projects;
 with Scripts;                 use Scripts;
@@ -22,6 +23,9 @@ package body Delivery is
       Files.Set (Crate (P) & ".gpr", Shared_Project (P));
       Files.Set ("ada-machine.sh", Build_Script (P));
       Files.Set (".gitignore", Scripts.Ignore);
+      if P.Get ("lock").Length > 0 then
+         Files.Set (Locks.File, Locks.Text (P.Get ("lock")));
+      end if;
       for B in Boards loop
          if Selected (P) (B) then
             declare
@@ -81,6 +85,8 @@ package body Delivery is
                R.Append (One);
             end;
          end loop;
+      elsif Name = "lock" then
+         return Locks.Read (Args.Str);
       elsif Name = "zip" then
          Answer (Archives.Zip (Args.Get ("files"), Args.Str ("folder")));
       else

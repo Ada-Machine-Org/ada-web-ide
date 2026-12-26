@@ -14,7 +14,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 |---|---|---|
 | Simple like Arduino IDE | One window, one source view, no tabs. Check, Upload, Targets, Runtime. Results open below only when needed | Works |
 | Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml`, project files and file names are derived and need no editing | Works |
-| Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Partly.** Search over eight real index entries, checks per target. The derived crates, project files and build script build every sample with alr 2.1.0 for the Pico and the Uno; for the ESP32-C3 they only check the sources. No solver and no crate sources in the browser |
+| Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Mostly.** Search over the whole community index, a solver, and the sources of crates written in Ada alone and hosted on GitHub, compiled with the project. The solver agrees with alr 2.1.0 on 772 of 799 crates. The derived crates build every sample with alr 2.1.0 for the Pico and the Uno; for the ESP32-C3 they only check the sources. To be tried: file lists from the live GitHub API |
 | Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks, so far only in an emulator); its messages appear among the problems. ESP32-C3 with tasks and embedded are simulated |
 | Git or disk | Git over the REST APIs of github.com and gitlab.com, without a proxy; folders over the File System Access API | **Works.** Committing has only been tried against imitations of both hosts |
 | WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **Uno** (Web Serial): upload works on a real board. ESP32-C3 and the monitor work in emulators, not yet tried on boards |
@@ -87,7 +87,9 @@ The page is plain ES modules without a build step. Its logic in JavaScript is a 
 | Part | Language | Today's prototype |
 |---|---|---|
 | Parser, formatter, symbol model, refactorings | Ada, WebAssembly | `src/ada/` |
-| Projects, targets, runtime limits, Alire manifests and solver, CI templates | Ada, WebAssembly | `src/platform/` |
+| Alire: manifests, version sets, solver, project files, checksums | Ada, WebAssembly | Done: `ada/alire/`, called through `src/platform/alire.js` |
+| Derived files, CI templates, storage and merging | Ada, WebAssembly | Done: `ada/delivery/`, `ada/storage/` |
+| Projects, targets, runtime limits | Ada, WebAssembly | `src/platform/` |
 | Upload protocols, the monitor's decoder | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | Done: `ada/devices/` and `ada/esp/`, called from `src/device/` |
 | Build plan | Ada, WebAssembly | `src/compiler/` |
 | Editor, tree, panels, dialogs, browser interfaces | TypeScript | `src/ui/` |
@@ -135,6 +137,8 @@ Alire cannot make a dependency depend on the board, so a project with several ta
 
 ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a similar way. A crate that supports only some targets is refused when it is added, and reported if a target is added later. The Ada module `delivery` writes them, together with `ada-machine.sh`, which builds everything and runs GNATprove. "Derived files" in the project menu shows them, with copy, download and the whole project as .zip; they are stored with the project. The Ada Machine crates are fetched at a fixed commit and pinned by path, because no index offers them in a form that can be built.
 
+Crates from the index are planned once for the project: `ada-machine.lock` holds version, commit and a checksum over the sources of every crate. Versions stay until a crate is added or removed. Undo brings back crates and versions together. A lock counts only for the project it came with: sources in the browser are used if repository, commit, settings and checksum are those of its lock. The manifest names the versions that the plan chose. A crate that a board cannot run is reported by the compiler at its `with` clause.
+
 ## Flashing
 
 | Target | Path | State |
@@ -156,7 +160,7 @@ ada-machine's spikes already split `spike1_pico` and `spike1_pico_board` in a si
 - **Disk:** Chrome's folder access, Chromium only. The IDE keeps the folder handle and offers Reconnect after a reload. It writes only the project's own files, compares them before writing, and never opens `.git`. Changes by other programs are noticed when the page gets the focus.
 - **Git:** the REST APIs of github.com and gitlab.com, directly from the page. Public repositories open without a token. Committing needs a personal access token, which is kept in memory only: on GitHub Contents: Read and write for the one repository, on GitLab the scope `api`. Sign-in without a token would need a small service for GitHub.
 - **Conflicts:** versions are merged by declaration, statements by lines. Where both sides changed the same place, the person chooses. Nothing is pushed by force.
-- **Alire:** the index can be read from the browser. Crate archives on GitHub cannot, but single files can, from `raw.githubusercontent.com` at the commit the index pins. That covers crates hosted on GitHub without a proxy; others need one or a mirror. The Ada Machine crates are not in the index yet. Its `rp2040_hal` and `bme280` are different crates with the same names, which needs a decision before Ada Machine publishes.
+- **Alire:** the search list comes with the page (`data/crates.json`, rebuilt with `tools/build-catalogue.mjs`). Manifests and single source files are read from `raw.githubusercontent.com`, file lists from `api.github.com` (60 an hour for each IP address without a login). Each file is checked against the git checksum in the list. Not checked: the manifests, that the list belongs to the commit, and the archive checksums in the index. Crates with C or assembler, submodules, their own scripts or origins outside GitHub are refused with the reason; a mirror could widen this. Ada Machine's own index has only `machine` so far, with an address that a page cannot reach.
 
 ## Costs of each subprogram
 
@@ -214,6 +218,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 - Access tokens and USB serial numbers can be personal data. Keep tokens in memory by default, and do not send serial numbers anywhere. Opening or committing shows the host the person's IP address; the dialog says so.
 - A Git or crate proxy processes addresses, tokens and source code. Whoever runs it needs a legal basis, a privacy notice and a deletion period, and usually a processing agreement with the hosting company. Prefer the hosts' APIs without a proxy, and do not log request contents.
 - **Shared sessions:** the participants, the relay and the STUN server can see IP addresses, and source, names and cursor positions can be personal data. Before a session starts, the IDE says so and asks. Names are free to choose and need not be real. Whoever runs the relay needs a legal basis and a privacy notice, and should log nothing. The sentence that source stays in this browser then holds only outside a session.
+- **Crates:** adding one tells GitHub the IP address and which crate it is. The dialog says so before anything is sent. Manifests contain names and e-mail addresses of maintainers; they are left out of the search list and are not stored.
 - Fonts and editor are part of the page, so opening it contacts no third party. Keep it that way.
 
 ## Order of work
@@ -224,7 +229,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, Blink on a real Uno, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: UART and I2C on real boards, moving the build logic from JavaScript to Ada |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators, and the upload also with a real Uno. Open: the older Uno bootloader and the monitor with real boards, and the other operating systems** |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts. **Works; reading was checked against the real hosts, committing only against imitations. Next: a commit to a real test repository, and a real folder on Windows, macOS and Linux** |
-| 5. Alire | Dependency solver and fixed build plan for pure Ada crates |
+| 5. Alire | Dependency solver and fixed build plan for pure Ada crates. **Done**, except for a try against the live GitHub API. Open: more origins than GitHub |
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the experiment](#parser) succeeds, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |

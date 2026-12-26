@@ -8,6 +8,7 @@ import { toast, menu, popover, ask, palette, closeAll, changesOf, setHome } from
 import * as D from './dialogs.js'
 import * as S from './storing.js'
 import { derived, addCI } from './delivery.js'
+import { addCrate, restore as restoreCrates, complete, crateMenu } from './crates.js'
 import * as R from '../ada/refactor.js'
 import { format } from '../ada/format.js'
 import { signature } from '../ada/model.js'
@@ -96,7 +97,7 @@ const act = {
     p.name !== 'board' ? { label: 'Delete', run: () => app.deletePackage(p.name) } : { label: 'Board has one variant per target', disabled: true }].filter(Boolean),
   symbol: s => [{ label: 'Go to declaration', key: 'F12', run: () => app.goto(s) }, app.bodyOf(s) && { label: 'Go to body', run: () => app.goto(app.bodyOf(s)) }, { label: 'Find references', key: 'Shift+F12', run: () => { app.goto(s, { focus: false }); app.references() } }, 'line',
     { label: 'Rename…', key: 'F2', run: symRename(s) }, s.kind === 'subprogram' && { label: 'Move to package…', key: 'F6', run: () => move(s) }].filter(Boolean),
-  crate: (el, n, c, preset) => menu(el, [{ head: c ? c.description : 'Source not loaded in the click dummy' }, ...(c ? D.crateSpec(app, c) : []), !preset && 'line', !preset && { label: 'Remove crate', run: () => app.apply(removeCrate(n)) }], n),
+  crate: (el, n, c, preset) => menu(el, [{ head: c ? c.description : 'Its sources are not here, so names from it are accepted unchecked' }, ...crateMenu(app, n), ...(c ? D.crateSpec(app, c) : []), !preset && 'line', !preset && { label: 'Remove crate', run: () => app.apply(removeCrate(n)) }], n),
   event: (name, tid) => { const [p, e] = [name.split('.').slice(0, -1).join('.').toLowerCase(), name.split('.').pop().toLowerCase()], us = [docId(p, 'spec'), docId(p, 'spec', tid), docId(p, 'body'), docId(p, 'body', tid)].map(d => app.analysis().units.get(d)).filter(Boolean); const s = us.flatMap(u => u.symbols).find(x => x.lower === e); s ? app.goto(s) : toast(`${name} is no longer declared.`) },
 }
 
@@ -154,10 +155,10 @@ addEventListener('beforeunload', e => { if (busy || espBusy || boards.busy || ap
 const writing = () => busy || espBusy || boards.busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
-  app.editor.layout(); app.refresh(); closeAll()
+  app.editor.layout(); app.refresh(); closeAll(); if (!complete(app, () => make(send))) return
   waiting = boards.waiting = null
   const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map(); costs.begin(app, kitOf)
-  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => { const prog = program(stored, id); return [id, { kit: kitOf(id, prog), prog }] }))
+  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => { const prog = program(stored, id, library); return [id, { kit: kitOf(id, prog), prog }] }))
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
   panel.show('build')
   const flash = async id => {
@@ -237,7 +238,7 @@ const commands = [
   C('Change', 'Fixes and refactorings', 'Mod+.', () => actions(), ['Alt+Enter']), C('Change', 'Rename', 'F2', () => rename()), C('Change', 'Move to package', 'F6', () => move()), C('Change', 'Extract procedure', 'Mod+Shift+E', extractProc), C('Change', 'Extract constant', 'Mod+Shift+K', extractConst),
   C('Change', 'Named or positional arguments', 'Mod+Shift+A', named), C('Change', 'Organize with clauses', 'Mod+Shift+L', withs), C('Change', 'Create missing bodies', null, () => docInfoSafe(app.doc) && !app.isMain(app.doc) ? bodies() : toast('Open one of your packages first.')), C('Change', 'Comment lines', 'Mod+/', () => app.editor.comment(), ['Mod+Shift+/']), C('Go to', 'Find in package', 'Mod+F', () => app.editor.find()), C('Change', 'Undo', 'Mod+Z', () => app.undo()), C('Change', 'Redo', 'Mod+Y', () => app.redo(), ['Mod+Shift+Z']),
   C('Project', 'Commit or save', 'Mod+S', save), C('Project', 'New package', null, () => newPackage()), C('Project', 'Delete this package', null, () => { const i = docInfoSafe(app.doc); if (!i || app.isMain(app.doc) || i.name === 'board') return toast('Open one of your packages first.'); app.deletePackage(i.name) }),
-  C('Project', 'Add crate', null, () => D.addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => S.openGit(app)), C('Project', 'Open folder on disk', null, () => S.openDisk(app)), C('Project', 'Get changes of others', null, () => S.pull(app)), C('Project', 'Derived files', null, () => derived(app)), C('Project', 'Add CI template', null, () => addCI(app)),
+  C('Project', 'Add crate', null, () => addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => S.openGit(app)), C('Project', 'Open folder on disk', null, () => S.openDisk(app)), C('Project', 'Get changes of others', null, () => S.pull(app)), C('Project', 'Derived files', null, () => derived(app)), C('Project', 'Add CI template', null, () => addCI(app)),
   C('View', 'Commands', 'Mod+Shift+P', () => palette('>', sources), ['F1']), C('View', 'Package list', 'Alt+1', () => side(true)), C('View', 'Source', 'Alt+2', () => app.editor.view.focus()), C('View', 'Results', 'Alt+3', () => { panel.show(panel.tab); $('tabs').querySelector('[aria-selected=true]').focus() }),
   C('View', 'Close results', null, closePanel), C('View', 'Ligatures on or off', null, ligatures), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'What is real here', null, about),
 ]
@@ -290,7 +291,7 @@ function closePanel() { const had = $('panel').contains(document.activeElement);
 $('side').addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('side-open')) { side(false); if (innerWidth <= 820) $('nav-toggle').focus(); else app.editor.view.focus() } })
 const on = (id, f) => { $(id).onclick = f }
 on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimePop); on('find', () => palette('', sources))
-on('add-package', () => newPackage()); on('add-crate', () => D.addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
+on('add-package', () => newPackage()); on('add-crate', () => addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
 on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about)
 on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => S.openGit(app) }, { label: 'Open folder on disk…', run: () => S.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit…' : app.storage.kind === 'disk' ? (app.away ? 'Reconnect folder' : 'Save to folder') : 'Store project…', key: 'Mod+S', run: save }, app.storage.kind !== 'browser' && { label: 'Get changes of others', run: () => S.pull(app) }, { label: 'Derived files…', run: () => derived(app) }, { label: 'Add CI template…', run: () => addCI(app) }], 'Project'))
 on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, 'line', { label: 'What is real here', run: about }]))
@@ -304,6 +305,7 @@ setHome(el => { const r = el?.dataset?.key && [...$('tree').querySelectorAll('[r
 for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => { if (e === 'pagehide' || document.hidden) app.flush() })
 app.on(what => {
   if (what === 'load') { app.away = false; runNo++; boards.reset(); panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
+  if (what === 'project' && app.project) restoreCrates(app)
   if (!app.project || !app.doc) return
   if (what === 'refs') return panel.show('refs')
   if (what === 'apart') { if (!choosing?.open) choosing = D.apart(app, () => S.connect(app)); return }
