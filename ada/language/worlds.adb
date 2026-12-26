@@ -1103,8 +1103,9 @@ package body Worlds is
 
    --  Declarations named N selected from R: a package, object, call, protected object, ...
    --  Opaque, not undeclared, wherever a declaration could be missing for another reason than a mistake in the name: R
-   --  or its type is not here, its text has syntax errors, the type is private or has no components, or it is tagged
-   --  and N can be an operation. Two cases go beyond the members in the text: an instance also has the formals, and a
+   --  or its type is not here, its text has syntax errors, the type is private or has no components, it is tagged and N
+   --  can be an operation, or it extends a type that is not here, such as Ada.Finalization.Controlled, and N can be a
+   --  component or an operation. Two cases go beyond the members in the text: an instance also has the formals, and a
    --  library unit has its child units. With_Inherited is False where what is declared outright has to be found first,
    --  in all packages.
    function Member (W : in out World; R : Ref; N : Name; With_Inherited : Boolean := True) return Meanings is
@@ -1159,6 +1160,7 @@ package body Worlds is
             return
               (if not Is_Declared (M)
                     and then (Is_Open
+                                or else Is_Opaque (Parent_Type (W, T))
                                 or else First_In (T.U, Members_Of (T)) = None
                                 or else Sym (T).Is_Private
                                 or else Is_Written_As_Private (T))

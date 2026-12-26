@@ -361,6 +361,7 @@ Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-e
 ## Known limits of the analysis
 
 - It covers names, arguments, literal ranges, missing bodies and runtime limits. It does not check types in full, so the compiler can find problems that the IDE does not.
+- What is selected from an object of a tagged type is never reported as undeclared if it could be an operation. The same holds for a type that extends one whose package is not in the project, such as `Ada.Finalization.Controlled`: its components and operations are not known.
 - Overloads are chosen by number and names of arguments, and by type where that is plain. Where it is not, Rename refuses instead of guessing.
 - On ada-machine's own 231 Ada files, layout changed no token and gave the same result when repeated. On 1,569 files of the GNAT 13 runtime, 64 did not parse (preprocessor lines and rare syntax), and 12 checks of repeated or back-and-forth layout found a difference in white space. No token changed.
 

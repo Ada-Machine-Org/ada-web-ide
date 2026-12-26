@@ -167,6 +167,15 @@ test('only literals and operations of the parent type are handed down, and a use
   for (const l of ['use Q;', 'package R renames Q; use R;', 'use all type Q.T;']) wrong(`procedure M is package Q renames Lost; ${l} begin null; end M;`, '"Lost" is undefined')
   wrong('procedure M is type R is record A : Integer; end record; for R use record A at 0 range 0 .. 31; B at 4 range 0 .. 31; end record; begin null; end M;', '"B" is not declared in "R"')
 })
+test('a type that extends one of a package that is not here may have any component and operation', () => {
+  const own = k => `with Ada.Finalization; package P is type C is new Ada.Finalization.Controlled with ${k}; overriding procedure Finalize (X : in out C); procedure Mine (X : in out C); end P;`, rec = 'record N : Integer; end record'
+  const calls = 'X.Finalize; X.Mine; X.N := 1; X.Initialize;', used = 'with Ada.Finalization; use Ada.Finalization; package P is type C is new Limited_Controlled with record N : Integer; end record; procedure Mine (X : in out C); end P;'
+  for (const l of [[own(rec), `with P; procedure M is X : P.C; begin ${calls} end M;`], [own('null record'), 'with P; procedure M is X : P.C; begin X.Finalize; X.Mine; end M;'], [used, `with P; procedure M is X : P.C; begin ${calls} end M;`],
+    [own(rec), 'with P; package Q is type D is new P.C with record K : Integer; end record; procedure Other (X : D); end Q;', `with Q; procedure M is X : Q.D; begin X.Other; X.K := 2; ${calls} end M;`]]) assert.deepEqual(world(l).problems, [], l.at(-1))
+  const { us, w } = world([own(rec), 'with P; procedure M is X : P.C; begin X.N := Nn; end M;']), r = w.resolve(us[1]), n = us[1].tree.toks.findIndex(t => t.s === 'N')
+  assert.equal(r.refs.get(n)?.name, 'N', 'its own components keep their meaning'); assert.deepEqual(r.problems.map(p => p.msg), ['"Nn" is undefined'])
+  assert.deepEqual(world(['procedure M is type A is record N : Integer; end record; type C is new A; X : C; begin X.Finalize; X.N := 1; end M;']).problems, ['"Finalize" is not declared in "X"'])
+})
 test('a component clause for something that is no component names the components there are', () => {
   const near = src => { const { us: [u], w } = world([src]); return w.resolve(u).problems.map(p => [p.msg, p.owner.name, p.near]) }, use = 'use record Alhpa at 0 range 0 .. 31; Beta at 4 range 0 .. 31; end record;'
   const parts = 'record Alpha, Beta : Integer; end record;', want = [['"Alhpa" is not declared in "R"', 'R', ['Alpha', 'Beta']]]
