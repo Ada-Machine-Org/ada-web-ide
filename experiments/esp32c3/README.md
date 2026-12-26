@@ -10,7 +10,7 @@ Question from [PLAN.md](../../PLAN.md): can the IDE build a program for the ESP3
 - **Runtime:** `light-rv32im` from GNAT-FSF-builds, compiled by the IDE's compiler. [`support/`](support) has the start code and the linker script.
 - **Time:** ada-machine's `esp32c3_hal` has no clock. [`data/crates/esp32c3_hal`](../../data/crates/esp32c3_hal) adds `ESP32C3.Clock`, which reads the system timer.
 - **Image and upload protocol** are written in Ada (`ada/esp`), from Espressif's documentation. `src/device/esp.js` has only the serial port.
-- **Order of writing:** the first sector is erased first and written last, after the rest was compared. An upload that breaks off leaves no program that starts half.
+- **Order of writing:** the first sector is erased first and written last, after the rest was compared. If it does not arrive intact, it is erased again. An upload that breaks off before the first sector is written leaves no program that starts half.
 
 ## What was tested, and against what
 

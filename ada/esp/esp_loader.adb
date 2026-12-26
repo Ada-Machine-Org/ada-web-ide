@@ -1,6 +1,7 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Interfaces; use Interfaces;
 with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
 with Esp_Digests;
 with Esp_Image;
@@ -20,7 +21,9 @@ package body Esp_Loader is
 
    type Phases is
      (Idle, Greet, Identify, Calm_Watchdogs, Attach_Flash, Describe_Flash,
-      Erase_First, Begin_Rest, Write_Rest, Compare_Rest, Begin_First, Write_First, Compare_First, Restart);
+      Erase_First, Begin_Rest, Write_Rest, Compare_Rest, Begin_First, Write_First, Compare_First,
+      Erase_Again,                                         --  after a failure, a first sector that may be damaged
+      Restart);
 
    type Register_Write is record
       Address, Value, Mask : Unsigned_32;
@@ -49,6 +52,8 @@ package body Esp_Loader is
    Escaped : Boolean := False;
    Heard   : String (1 .. 4096) := [others => ' '];        --  what the ROM says after the restart
    Said    : Natural := 0;
+   Title   : Unbounded_String;                             --  what to say after Erase_Again
+   Text    : Unbounded_String;
 
    function Size return Natural is (Program.all'Length);
    function Rest return Natural is (Integer'Max (0, Size - Sector));
@@ -61,7 +66,7 @@ package body Esp_Loader is
    function Name return String is
      (case Phase is
          when Idle | Greet | Identify | Calm_Watchdogs | Attach_Flash | Describe_Flash => "Connect",
-         when Erase_First | Begin_Rest | Begin_First => "Erase",
+         when Erase_First | Begin_Rest | Begin_First | Erase_Again => "Erase",
          when Write_Rest | Write_First => "Write",
          when Compare_Rest | Compare_First => "Compare",
          when Restart => "Start");
@@ -75,7 +80,7 @@ package body Esp_Loader is
             when Write_Rest => Index,
             when Compare_Rest | Begin_First => Blocks (Rest),
             when Write_First => Blocks (Rest) + Index,
-            when Compare_First | Restart => Blocks (Rest) + Blocks (First));
+            when Compare_First | Erase_Again | Restart => Blocks (Rest) + Blocks (First));
       use type JSON.Number;
    begin
       return (if Phase = Restart then 1.0
@@ -125,6 +130,21 @@ package body Esp_Loader is
       end return;
    end Failure;
 
+   function Go_To (Next : Phases) return JSON.Value;
+
+   --  The upload ends here. A first sector that was not found to be right is erased before that, if the board still answers.
+   function Give_Up (Title, Text : String; Gone : Boolean := False) return JSON.Value is
+   begin
+      if Phase = Erase_Again then
+         return Failure (To_String (Esp_Loader.Title), To_String (Esp_Loader.Text));
+      elsif Phase in Write_First | Compare_First and then not Gone then
+         Esp_Loader.Title := To_Unbounded_String (Title);
+         Esp_Loader.Text := To_Unbounded_String (Text);
+         return Go_To (Erase_Again);
+      end if;
+      return Failure (Title, Text);
+   end Give_Up;
+
    --  A board that will never take the program, so that the page can ask for another one
    function Unfit (Title, Text : String) return JSON.Value is
    begin
@@ -136,12 +156,12 @@ package body Esp_Loader is
    By_Hand : constant String :=
      "Hold BOOT, press and let go of RESET, then let go of BOOT, and try again.";
 
-   function Lost return JSON.Value is
+   function Lost (Gone : Boolean) return JSON.Value is
      (if Phase in Greet | Identify
       then Failure ("The ESP32-C3 does not answer",
                     By_Hand & " If that does not help, look for another program or browser tab that uses the port, "
                     & "and for a USB cable without data lines.")
-      else Failure ("The upload stopped", "At """ & Name & """: the board does not answer any more. " & By_Hand));
+      else Give_Up ("The upload stopped", "At """ & Name & """: the board does not answer any more. " & By_Hand, Gone));
 
    --------------
    -- Commands --
@@ -254,7 +274,7 @@ package body Esp_Loader is
          --  4 MB, in blocks, sectors and pages of the usual size
          when Describe_Flash =>
            Ask (Set_Params, Words ([0, 16#40_0000#, 16#1_0000#, Sector, 256, 16#FFFF#]), Wait => 3_000),
-         when Erase_First    => Begin_Flash (0, Sector),
+         when Erase_First | Erase_Again => Begin_Flash (0, Sector),
          when Begin_Rest     => Begin_Flash (Sector, Rest),
          when Write_Rest     => Send_Block (Sector, Rest),
          when Compare_Rest   => Compare (Sector, Rest),
@@ -319,7 +339,7 @@ package body Esp_Loader is
         = Esp_Digests.MD5 (Program (Program'First + Offset .. Program'First + Offset + Length - 1)));
 
    function Damaged return JSON.Value is
-     (Failure ("The program did not arrive intact",
+     (Give_Up ("The program did not arrive intact",
                "What the board holds differs from what was sent. Try again. If it stays like this, try another cable; "
                & "the flash memory may also be worn out."));
 
@@ -348,6 +368,7 @@ package body Esp_Loader is
             return (if Same (Data, Sector, Rest) then Go_To (Begin_First) else Damaged);
          when Compare_First =>
             return (if Same (Data, 0, First) then Go_To (Restart) else Damaged);
+         when Erase_Again => return Give_Up ("", "");      --  with what was said before
          when Idle | Restart =>
             raise Program_Error with "unexpected answer";
       end case;
@@ -361,7 +382,7 @@ package body Esp_Loader is
          Tries := Tries + 1;
          return Send;
       end if;
-      return Failure ("The upload stopped", "At """ & Name & """: " & Reason (Code) & ". Try again. " & By_Hand);
+      return Give_Up ("The upload stopped", "At """ & Name & """: " & Reason (Code) & ". Try again. " & By_Hand);
    end Refused;
 
    --  Whether the frame answers the last command. Others do not count: the ROM answers a greeting several times,
@@ -407,7 +428,7 @@ package body Esp_Loader is
       elsif Phase = Restart then
          return Listen;
       elsif Gone then
-         return Lost;
+         return Lost (Gone);
       end if;
 
       --  C0 stands between frames, never inside. What does not fit into a frame is not from the loader.
@@ -455,7 +476,7 @@ package body Esp_Loader is
          Attempt := Attempt + 1;
          return Reset_And_Greet;
       end if;
-      return Lost;
+      return Lost (Gone);
    end Next;
 
    -----------

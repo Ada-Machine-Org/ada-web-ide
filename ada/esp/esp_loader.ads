@@ -3,7 +3,8 @@
 --  Only one upload at a time. Start and Next return a step, see Esp.
 --
 --  Order: the first sector is erased first and written last, after the rest was compared. The boot ROM starts nothing
---  without it, so an upload that is broken off never leaves half a program that runs.
+--  without it, so an upload that is broken off never leaves half a program that runs. If the first sector itself
+--  is not found to be right, it is erased again.
 with Bridge; use Bridge;
 with JSON;
 

@@ -60,6 +60,18 @@ test('a broken upload leaves no program that could start half', async () => {
   let b = await fails('unplugged', /stopped/, /does not answer any more/); assert.ok(b.flash.slice(0, 4096).every(x => x === 255))
   b = await fails('damaged', /not arrive intact/, /Try again/); assert.ok(b.flash.slice(0, 4096).every(x => x === 255))
 })
+test('a first sector that is not found to be right is erased again', async () => {
+  const stops = async (answers, re) => {                                            // without a clock: silence is as long as Ada wants to wait
+    const b = new FakeEsp(), answer = b.answer.bind(b); b.answer = (op, ...x) => answers(op, () => answer(op, ...x), () => answer(op, [], 9)); let got = []; b.out = { enqueue: x => got.push(...x) }
+    let r = esp.exchange('start', { usb: true }, bytes(1000)); while (r.value.state === 'go') { for (const l of r.value.lines ?? []) await b.setSignals({ dataTerminalReady: l.dtr, requestToSend: l.rts }); r.data.forEach(x => b.take(x)); r = esp.exchange('next', { ms: got.length ? 1 : r.value.wait, gone: false }, Uint8Array.from(got.splice(0))) }
+    assert.equal(r.value.state, 'failed'); assert.match(`${r.value.title}: ${r.value.text}`, re); return b.flash.slice(0, 4096)
+  }
+  const b = new FakeEsp('damaged'); await assert.rejects(write(b, bytes(1000)), e => /not arrive intact/.test(e.title) && /worn out\.$/.test(e.message)); assert.ok(b.flash.slice(0, 4096).every(x => x === 255), 'damaged')
+  for (const op of [3, 0x13]) { const at = op === 3 ? 'Write' : 'Compare'
+    assert.ok((await stops((o, go, refuse) => o === op ? refuse() : go(), new RegExp(`stopped: At "${at}": the flash memory could not be read`))).every(x => x === 255), `${at} refused`)
+    assert.ok((await stops((o, go) => o === op || go(), new RegExp(`stopped: At "${at}": the board does not answer any more`))).every(x => x === 255), `${at} without an answer`) }
+  let mute = false; await stops((o, go) => { mute ||= o === 0x13; mute || go() }, /At "Compare": the board does not answer any more/)                         // nor to the erasing
+})
 test('a damaged block is sent again; silence after the restart is said', async () => {
   const b = new FakeEsp('noisy'); await write(b, bytes(9000)); assert.deepEqual(b.flash.slice(0, 9000), bytes(9000)); assert.ok(b.noise > 1)
   const r = await write(new FakeEsp('quiet'), bytes(600)); assert.equal(r.started, false); assert.match(r.text, /Press RESET/)
