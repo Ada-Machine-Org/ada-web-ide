@@ -35,7 +35,8 @@ package body Excerpts is
          end loop;
       end Add;
 
-      procedure Copy (A, B : Integer) is  --  tokens A .. B - 1 and the comments between them
+      --  Copies tokens A .. B - 1 and the comments between them.
+      procedure Copy (A, B : Integer) is
          Last : constant Integer := Integer'Min (B, Size) - 1;
       begin
          if A in 0 .. Last then

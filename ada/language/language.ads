@@ -34,9 +34,9 @@
 --  The calls about texts and worlds that stay in the module (unit, world, drop, resolve, name, visible, members,
 --  follow, type, lookup, withed) are described in World_Calls.
 --
---  Errors: broken Ada is no error, it leads to problems. Constraint_Error for an unknown call or symbol; JSON.Format_Error if
---  arguments are missing or of the wrong kind (format looks at them only if the text has no syntax error);
---  Assertion_Error (Ada.Assertions) if the text has more than Tokens.Max_Length bytes.
+--  Errors: broken Ada is no error, it leads to problems. Constraint_Error for an unknown call or symbol;
+--  JSON.Format_Error if arguments are missing or of the wrong kind (format looks at them only if the text has no syntax
+--  error); Assertion_Error (Ada.Assertions) if the text has more than Tokens.Max_Length bytes.
 package Language is
    pragma Elaborate_Body;
 end Language;
