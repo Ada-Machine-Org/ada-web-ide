@@ -163,14 +163,18 @@ package body Connections is
                else (case Size is
                         when 2 => Character'Pos (Part (Part'First)) mod 32 * 64 + Bits (1),
                         when 3 => (Character'Pos (Part (Part'First)) mod 16 * 64 + Bits (1)) * 64 + Bits (2),
-                        when 4 => 16#1_0000#,       --  none of these is looked at
+                        when 4 => ((Character'Pos (Part (Part'First)) mod 8 * 64 + Bits (1)) * 64 + Bits (2)) * 64
+                                  + Bits (3),
                         when others => Character'Pos (Part (Part'First))));
-            --  Control characters, blanks of all kinds, fillers without a shape, and what changes the direction
+            --  Control characters, blanks of all kinds, fillers and marks without a shape, and what changes the
+            --  direction
             Hidden : constant Boolean :=
               (Size = 1 and then Code >= 16#7F#)
-              or else Code in 0 .. 16#20# | 16#7F# .. 16#A0# | 16#AD# | 16#61C# | 16#115F# .. 16#1160# | 16#1680#
-                | 16#180E# | 16#2000# .. 16#200F# | 16#2028# .. 16#202F# | 16#205F# .. 16#206F# | 16#2800# | 16#3000#
-                | 16#3164# | 16#FEFF# | 16#FFA0#;
+              or else Code in 0 .. 16#20# | 16#7F# .. 16#A0# | 16#AD# | 16#34F# | 16#61C# | 16#115F# .. 16#1160#
+                | 16#1680# | 16#17B4# .. 16#17B5# | 16#180B# .. 16#180F# | 16#2000# .. 16#200F# | 16#2028# .. 16#202F#
+                | 16#205F# .. 16#206F# | 16#2800# | 16#3000# | 16#3164# | 16#FE00# .. 16#FE0F# | 16#FEFF# | 16#FFA0#
+                | 16#FFF0# .. 16#FFFB# | 16#1_BCA0# .. 16#1_BCA3# | 16#1_D173# .. 16#1_D17A#
+                | 16#E_0000# .. 16#E_0FFF#;
          begin
             if Hidden then
                Blank := Count > 0;

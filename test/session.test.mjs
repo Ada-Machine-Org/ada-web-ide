@@ -313,5 +313,5 @@ test('connection data: only what is needed, and only what is harmless', () => {
   for (const [i, v] of [[0, 'a\r\na=x'], [0, 'a'], [1, 'short'], [2, print.slice(1)], [2, print.toLowerCase()], [3, []], [3, [['x\r\na=y', 1, '1', 'host']]], [3, [['10.0.0.1', 70000, '1', 'host']]], [3, [['10.0.0.1', 7, '1', 'relay']]], [3, Array(17).fill(e[3][0])]]) assert.throws(() => m.call('description', { essence: e.with(i, v), offer: true }), JSON.stringify(v).slice(0, 60))
   assert.equal(m.call('shown', { name: '  Ada\n\u202e L.  \u200b 😀 ' }), 'Ada L. 😀'); assert.equal([...m.call('shown', { name: 'ü'.repeat(99) })].length, 40); assert.throws(() => m.call('shown', { name: ' \u200b' }), /type a name/)
   assert.equal(m.call('shown', { name: 'a'.repeat(39) + ' bc' }), 'a'.repeat(39)); assert.equal(m.call('shown', { name: 'a'.repeat(38) + ' bc' }), 'a'.repeat(38) + ' b')
-  for (const c of '\u061c\u3000\u1680\u180e\u205f\u2800\u3164') { assert.equal(m.call('shown', { name: `Ä${c}中` }), 'Ä 中', c.codePointAt(0).toString(16)); assert.throws(() => m.call('shown', { name: c }), /type a name/) }
+  for (const c of '\u061c\u3000\u1680\u180e\u205f\u2800\u3164\u034f\u17b4\u180b\ufe0f\ufffb\u{1d173}\u{e0061}') { assert.equal(m.call('shown', { name: `Ä${c}中` }), 'Ä 中', c.codePointAt(0).toString(16)); assert.throws(() => m.call('shown', { name: c }), /type a name/) }
 })
