@@ -11,6 +11,7 @@ import { derived, addCI } from './delivery.js'
 import { addCrate, restore as restoreCrates, complete, crateMenu } from './crates.js'
 import * as R from '../ada/refactor.js'
 import { format } from '../ada/format.js'
+import { lex } from '../ada/syntax.js'
 import { signature } from '../ada/model.js'
 import { docId, docInfo } from '../platform/project.js'
 import { program, place, merge, misfit, doubtful, tasking } from '../platform/program.js'
@@ -41,39 +42,53 @@ const proj = () => { app.analysis(); return [app.project, library] }
 const own = () => { const l = app.symsAt(); return l.length && l.every(s => s.unit.doc) ? l : null }
 const editable = () => app.doc && !app.readOnly(app.doc)
 
+// In a shared session the source may change while a box is open. Cursor and selection move along with it, so the place is read
+// from the editor each time, and compared with what the box was opened for.
+const CHANGED = 'Somebody changed this place. Start again.'
+const nameHere = () => { app.analysis(); const s = app.symAt()?.sym; return s && `${s.unit.name}.${s.name}` }
+const textHere = () => { const [a, b] = selection(), T = lex(app.editor.text).toks; return (a === b ? [T[app.tokAt(a)]] : T.filter(t => t.from >= a && t.to <= b)).map(t => t?.s).join(' ') }
+const same = (what, f) => { const was = what(); return (...a) => app.doc && !app.readOnly(app.doc) && what() === was ? f(...a) : { error: CHANGED } }
+/** Put the cursor on a symbol from a list, unless something else is there by now. */
+const onto = sym => { app.goto(sym, { focus: false }); app.analysis(); if (app.symAt()?.sym.lower === sym.lower) return true; toast(CHANGED, 'error'); return false }
+
 function rename(sym = null) {
-  if (sym) app.goto(sym, { focus: false })
+  if (sym && !onto(sym)) return
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
   const s = app.symAt()?.sym; if (!s) return toast('Put the cursor on a name first.')
-  const doc = app.doc, pos = app.editor.pos
-  const first = R.rename(...proj(), doc, pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
+  const first = R.rename(...proj(), app.doc, app.editor.pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
   ask(anchor(), { title: `Rename ${s.name}`, value: s.name, action: 'Rename', check: { label: 'Also in comments' }, run: r => app.apply(r.plan),
-    compute: (v, c) => { const p = R.rename(...proj(), doc, pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${new Set(p.occ.map(o => docInfo(o.doc).name)).size} packages`) } })
+    compute: same(nameHere, (v, c) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${new Set(p.occ.map(o => docInfo(o.doc).name)).size} packages`) }) })
 }
 const others = () => [...app.analysis().units.values()].filter(u => u.main?.kind === 'package' && u.part === 'spec' && !u.board).map(u => u.name)
 function move(sym = null) {
-  if (sym) app.goto(sym, { focus: false })
+  if (sym && !onto(sym)) return
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
-  const doc = app.doc, pos = app.editor.pos, l = own(), an = app.analysis()
+  const l = own(), an = app.analysis()
   if (!l || !R.movable(an, l)) return toast('Put the cursor on a subprogram declared in one of your packages.')
   const from = l[0].unit.name, opts = others().filter(n => n !== from)
-  ask(anchor(), { title: `Move ${l[0].name} from ${from} to package`, value: opts[0] || 'Helpers', options: opts, hint: 'Pick a package or type the name of a new one.', action: 'Move', compute: v => planned(R.moveSubprogram(...proj(), doc, pos, v)), run: r => app.apply(r.plan) })
+  ask(anchor(), { title: `Move ${l[0].name} from ${from} to package`, value: opts[0] || 'Helpers', options: opts, hint: 'Pick a package or type the name of a new one.', action: 'Move', compute: same(nameHere, v => planned(R.moveSubprogram(...proj(), app.doc, app.editor.pos, v))), run: r => app.apply(r.plan) })
 }
 const selection = () => { const s = app.editor.view.state.selection.main; return [s.from, s.to] }
 function extractProc() {
-  const doc = app.doc, [a, b] = selection(), bad = editable() ? R.extractProcedure(...proj(), doc, a, b, 'New_Step').error : 'This package is read-only.'; if (bad) return toast(bad, 'error')
-  ask(anchor(), { title: 'Extract procedure', value: 'New_Step', action: 'Extract', compute: v => planned(R.extractProcedure(...proj(), doc, a, b, v)), run: r => app.apply(r.plan) })
+  const bad = editable() ? R.extractProcedure(...proj(), app.doc, ...selection(), 'New_Step').error : 'This package is read-only.'; if (bad) return toast(bad, 'error')
+  ask(anchor(), { title: 'Extract procedure', value: 'New_Step', action: 'Extract', compute: same(textHere, v => planned(R.extractProcedure(...proj(), app.doc, ...selection(), v))), run: r => app.apply(r.plan) })
 }
 function extractConst() {
-  const doc = app.doc, [a, b] = selection(), first = editable() ? R.extractConstant(...proj(), doc, a, b, 'New_Constant') : { error: 'This package is read-only.' }; if (first.error) return toast(first.error, 'error')
-  ask(anchor(), { title: 'Extract constant', value: 'New_Constant', action: 'Extract', check: { label: 'Replace every equal expression in this subprogram', value: true }, compute: (v, all) => planned(R.extractConstant(...proj(), doc, a, b, v, { all })), run: r => app.apply(r.plan) })
+  const first = editable() ? R.extractConstant(...proj(), app.doc, ...selection(), 'New_Constant') : { error: 'This package is read-only.' }; if (first.error) return toast(first.error, 'error')
+  ask(anchor(), { title: 'Extract constant', value: 'New_Constant', action: 'Extract', check: { label: 'Replace every equal expression in this subprogram', value: true }, compute: same(textHere, (v, all) => planned(R.extractConstant(...proj(), app.doc, ...selection(), v, { all }))), run: r => app.apply(r.plan) })
 }
 const direct = f => () => editable() ? app.apply(f()) : toast('This package is read-only.')
 const named = direct(() => R.toggleNamed(...proj(), app.doc, app.editor.pos))
 const withs = direct(() => { const p = proj(); return R.organizeWiths(...p, app.analysis(), app.doc) })
 const bodies = direct(() => R.createBody(...proj(), docId(docInfoSafe(app.doc).name, 'spec', docInfoSafe(app.doc).board)))
 const removeCrate = n => ({ title: `Remove crate ${n}`, next: { docs: app.project.docs, crates: app.project.crates.filter(x => x !== n) }, focus: {} })
-const fixes = p => p.code === 'no-board' ? [] : p.code === 'crate-target' ? [{ title: `Remove ${p.crate}`, run: () => removeCrate(p.crate) }] : R.quickFixes(...proj(), app.analysis(), p)
+const fixesNow = p => p.code === 'no-board' ? [] : p.code === 'crate-target' ? [{ title: `Remove ${p.crate}`, run: () => removeCrate(p.crate) }] : R.quickFixes(...proj(), app.analysis(), p)
+/** Fixes for a problem. If the source has changed when one is chosen, it is worked out anew for the same problem at its new place. */
+const fixes = p => {
+  const alike = () => (app.analysis().problems.get(p.doc) || []).filter(q => q.code === p.code && q.msg === p.msg), was = app.project.docs[p.doc], l = alike(), k = l.indexOf(p)
+  const again = f => { const now = alike(), g = k >= 0 && now.length === l.length && fixesNow(now[k]).find(x => x.title === f.title); return g ? g.run() : { error: CHANGED } }
+  return fixesNow(p).map(f => ({ ...f, run: () => app.project.docs[p.doc] === was ? f.run() : again(f) }))
+}
 function actions(at = null) {
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
   const pos = app.editor.pos, [a, b] = selection(), P = proj(), an = app.analysis(), here = (an.problems.get(app.doc) || []).filter(p => p.from <= pos && pos <= p.to), fx = here.flatMap(fixes), l = own(), t = R.toggleNamed(...P, app.doc, pos)
@@ -322,6 +337,6 @@ app.mount($('editor'))
 if (!app.restore()) START()
 S.connect(app); addEventListener('focus', () => S.look(app))
 draw()
-shared.back = () => { if (!app.restore()) START() }; fromAddress(shared)
+shared.back = () => { if (!app.restore()) START(); S.connect(app) }; shared.recall(); fromAddress(shared)
 window.adaIde = { app, setSpeed, commands }     // for the browser tests
 

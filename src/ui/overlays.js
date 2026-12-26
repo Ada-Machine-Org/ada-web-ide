@@ -15,8 +15,10 @@ export function toast(msg, kind = '', action) {
   toastT = setTimeout(() => { el.hidden = true }, kind === 'error' ? 8000 : 5000)
 }
 
-let closeFloat = null, openAt = null
-export const closeAll = () => { const c = closeFloat; closeFloat = null; openAt = null; c?.() }
+let closeFloat = null, openAt = null, asking = null, due = 0
+export const closeAll = () => { const c = closeFloat; closeFloat = null; openAt = null; asking = null; c?.() }
+/** Somebody else has changed the source: what the open refactoring box shows is worked out anew. */
+export const recheck = () => { if (asking && !due) due = setTimeout(() => { due = 0; asking?.() }, 120) }
 function float(el, anchor, { focusBack = true } = {}) {
   const again = closeFloat && openAt === anchor; closeAll(); if (again) return null       // its own button closes it
   const back = document.activeElement; openAt = anchor
@@ -72,7 +74,7 @@ export function ask(anchor, { title, value = '', action, hint, compute, run, opt
     h('label', { for: 'ask' }, title), h('div.row', input, ok), options.length > 0 && h('datalist', { id: 'ask-list' }, options.map(o => h('option', { value: o }))), hint && h('p.dim', hint), tick, out, detail)
   form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeAll() } })
   input.addEventListener('input', () => { ok.disabled = true; clearTimeout(timer); timer = setTimeout(now, 120) })
-  float(form, anchor); now(); input.focus(); input.select(); return form
+  float(form, anchor); asking = () => form.isConnected && now(); now(); input.focus(); input.select(); return form
 }
 
 // ---- palette ---------------------------------------------------------------

@@ -2,13 +2,14 @@
 // Shared sessions in the page: dialogs, the list of people, and the project of the app as the desk of a session (src/session/session.js).
 // While a session runs it is app.session, and the app asks it before it edits, saves or undoes.
 import { h, $, fill, icon, plural, keepFocus } from './dom.js'
-import { dialog, toast, popover, closeAll } from './overlays.js'
+import { dialog, toast, popover, closeAll, recheck } from './overlays.js'
 import { setOthers, takeEdited } from './others.js'
 import { reflow } from './editor.js'
 import { STORE, docInfoSafe, unitCase } from './app.js'
 import { Transaction } from '../../vendor/codemirror.js'
 import { formatEdits, format } from '../ada/format.js'
 import { whereIs } from '../ada/model.js'
+import { label } from '../ada/refactor.js'
 import { docInfo } from '../platform/project.js'
 import { target, PROFILES, TARGETS } from '../platform/targets.js'
 import { load } from '../core/ada.js'
@@ -23,6 +24,8 @@ const copyRow = (id, label, value) => { const [i, f] = field(id, label, value, {
 const patient = (promise, ms, message) => { let t; return Promise.race([promise, new Promise((_, no) => { t = setTimeout(() => no(new LinkError(message)), ms) })]).finally(() => clearTimeout(t)) }
 const module = async () => { try { return await load('session') } catch (e) { console.warn(e); throw new LinkError('The part of the page for shared sessions could not be loaded. Check the connection and try again.') } }
 const possible = () => { if (supported()) return true; toast(isSecureContext ? 'This browser cannot connect to other browsers directly.' : `Shared sessions need a secure connection. Open https://${location.host}${location.pathname} instead.`, 'error'); return false }
+/** The host's project as it was when a session started, until the person has decided about it */
+const BEFORE = `${STORE}/before-session`
 let myName = ''                                  // only until the page is closed
 
 export class Shared {
@@ -43,10 +46,17 @@ export class Shared {
   }
   edited(id) { if (!this.applying && !this.over) this.s?.touched(id) }
   cursor() { if (!this.over) this.s?.at() }
-  undo(redo) { if (this.refuses('edit')) return; if (!this.s.undo(redo)) toast(redo ? 'Nothing of yours to redo.' : 'Nothing of yours to undo.') }
+  undo(redo) {
+    if (this.refuses('edit')) return
+    // What is not shared is only in the history of the editor.
+    this.s.flush(); const ed = this.app.editor; if (this.s.holds(this.app.doc)) return void ((redo ? ed.redo() : ed.undo()) || toast(redo ? 'Nothing of yours to redo.' : 'Nothing of yours to undo.'))
+    if (!this.s.undo(redo)) toast(redo ? 'Nothing of yours to redo.' : 'Nothing of yours to undo.')
+  }
   /** Packages came, went or changed together. renamed: old id -> new id */
   project(renamed, undo = true) { if (!this.applying && this.s && !this.over) this.s.project({ renamed: renamed || new Map(), undo }) }
   heard(what) {
+    if (what === 'saved' && this.app.saved === false && this.copied) { this.uncopy(); this.app.save() }      // the draft needs the room
+    if (what === 'load' && !this.applying && this.ready) this.forget()
     if (this.app.session !== this) return
     if (what === 'project' && !this.guest) this.project(null, false)
     if (what === 'doc') this.draw()
@@ -58,7 +68,7 @@ export class Shared {
   desk() {
     const app = this.app
     return {
-      docs: () => app.project.docs, settings: () => ({ name: app.project.name, targets: [...app.project.targets], profile: app.project.profile, crates: [...app.project.crates], lock: planned(app.project) }),
+      docs: () => app.project.docs, settings: () => ({ name: app.project.name, targets: [...app.project.targets], profile: app.project.profile, crates: [...app.project.crates], lock: planned(app.project), ci: { ...app.project.ci } }),
       busy: () => app.editor.view.composing, cursor: () => { if (!app.doc || app.readOnly(app.doc)) return null; const r = app.editor.view.state.selection.main; return { doc: app.doc, anchor: r.anchor, head: r.head } },
       near: name => name === app.doc ? takeEdited(app.editor.view.state) : null,
       focus: (name, pos) => app.open(name, null, { pos, history: false }), change: c => this.change(c),
@@ -76,7 +86,7 @@ export class Shared {
       if (c.settings) this.settings(c.settings)
       app.dirty = true; app.stale = true
       if (!app.doc) { app.open(app.mainDoc() || Object.keys(app.project.docs)[0], null, { focus: false, history: false }); toast('The package you were looking at was deleted.') }
-      app.save(); if (structure) app.emit('project'); clearTimeout(app.pending); app.pending = setTimeout(() => app.refresh(), 160)
+      recheck(); app.save(); if (structure) app.emit('project'); clearTimeout(app.pending); app.pending = setTimeout(() => app.refresh(), 160)
     } finally { this.applying = false }
   }
   /** Lay the text out again, but not the line in which somebody is typing here. */
@@ -88,8 +98,8 @@ export class Shared {
   /** The host's plan of crates from Alire: addresses in it lead to GitHub or are left out. The guest loads the sources from there, after a click. */
   trusted(lock) { return this.reader?.call('lock', JSON.stringify({ crates: lock || [] })) ?? [] }
   /** Settings from the host, as far as this version of the page knows them */
-  known(s) { const t = s.targets.filter(target); return { name: s.name, targets: t.length ? t : [TARGETS[0].id], profile: PROFILES.some(p => p.id === s.profile) ? s.profile : PROFILES[0].id, crates: [...s.crates], lock: { crates: this.trusted(s.lock) } } }
-  settings(s) { const app = this.app, p = Object.assign(app.project, this.known(s)); app.wanted = p.profile; if (!p.targets.includes(app.board)) app.board = p.targets[0] }
+  known(s) { const t = s.targets.filter(target); return { name: s.name, targets: t.length ? t : [TARGETS[0].id], profile: PROFILES.some(p => p.id === s.profile) ? s.profile : PROFILES[0].id, crates: [...s.crates], lock: { crates: this.guest ? this.trusted(s.lock) : s.lock || [] }, ci: { ...s.ci } } }
+  settings(s) { const app = this.app, was = app.project.profile, p = Object.assign(app.project, this.known(s)); if (this.guest || p.profile !== was) app.wanted = p.profile; if (!p.targets.includes(app.board)) app.board = p.targets[0] }
   /** Make the source view editable or not, as things are now. */
   again() { const app = this.app, id = app.doc, pos = app.editor.pos; if (!id) return; app.states.clear(); app.doc = null; app.editor.doc = null; app.open(id, null, { pos, focus: false, history: false }) }
 
@@ -100,9 +110,12 @@ export class Shared {
     if (what === 'left') toast(`${d.name} has left the session.`)
     if (what === 'shaky' && d.shaky) toast(d.name ? `The connection to ${d.name} is interrupted.` : 'The connection to the host is interrupted.', 'error')
     if (what === 'problem') toast(d, 'error')
+    if (what === 'held') toast(`${label(d.name)} is not shared now: ${d.why}. What others change in it does not arrive here until this is corrected.`, 'error')
+    if (what === 'freed') toast(`${label(d.name)} is shared again.`)
+    if (what === 'dropped') toast(`Somebody else deleted or replaced ${label(d.name)}. What you had not shared of it is gone.`, 'error')
     if (what === 'people' && d?.changed) { this.again(); toast(this.s.mayEdit ? 'You may edit now.' : 'You may only read now.') }
     if (what === 'ended') { this.again(); this.over && this.ended(WHY[d]) }
-    if (/people|at|ended|left/.test(what)) { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(() => this.draw()) }
+    if (/people|at|ended|left|held|freed|dropped/.test(what)) { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(() => this.draw()) }
   }
   where(c) { const u = this.app.analysis().units.get(c.doc); let w = ''; try { w = u && whereIs(u, c.head) } catch { /* broken text */ } const i = docInfoSafe(c.doc); return (w || u?.name || unitCase(i.name)) + (i.board ? ` (${target(i.board)?.short || i.board})` : '') }
   draw() {
@@ -123,16 +136,19 @@ export class Shared {
     for (const [row, l] of by) row.querySelector('.name').after(h('span.here-too', { title: `${l.map(c => c.name).join(', ')} ${l.length > 1 ? 'are' : 'is'} here` }, l.map(c => h(`i.p${c.colour}`, [...c.name][0]))))
   }
   status() {
-    const n = this.s ? this.s.people.length - 1 : 0, b = $('session'); fill(b, icon('people', 15), this.over ? 'Session ended' : n ? `Shared with ${n}` : 'Shared, nobody here'); b.classList.toggle('live', !this.over)
+    const n = this.s ? this.s.people.length - 1 : 0, b = $('session'), held = this.held(); fill(b, icon('people', 15), this.over ? 'Session ended' : held.length ? `${held.length > 1 ? `${held.length} packages` : held[0]} not shared` : n ? `Shared with ${n}` : 'Shared, nobody here'); b.classList.toggle('live', !this.over)
     if (!this.guest) return
     fill($('st-storage'), icon('people', 15), this.over ? 'The session has ended' : 'The host saves this project'); $('st-saved').textContent = 'Not kept in this browser'
   }
+  /** Packages whose text cannot be shared at the moment */
+  held() { return this.s ? Object.keys(this.app.project.docs).filter(d => this.s.holds(d)).map(label) : [] }
   list() {
     const s = this.s, at = new Map((this.seen || []).map(c => [c.who, c]))
     return [h('h2', 'Shared session'), h('ul.people', s.people.map(p => { const c = at.get(p.who), me = p.who === s.me
       return h('li', h(`i.p${p.colour}`, [...p.name][0]), h('span.who', h('b', p.name), h('small', [me ? 'you' : p.who === 1 ? 'host' : null, !p.edit && 'reads only'].filter(Boolean).join(', '), c && h('button.link', { onclick: () => { closeAll(); this.app.open(c.doc, null, { pos: c.head }) } }, this.where(c)))),
         !s.guest && !me && [h('select', { 'aria-label': `What ${p.name} may do`, onchange: e => s.allow(p.who, e.target.value === 'edit') }, h('option', { value: 'edit', selected: p.edit }, 'may edit'), h('option', { value: 'read', selected: !p.edit }, 'may read')), h('button', { onclick: () => s.remove(p.who) }, 'Remove')]) })),
-    h('p.dim.fine', s.guest ? 'Everybody compiles in their own browser. Only the host saves, commits and uploads.' : 'Everybody compiles in their own browser. Only you save, commit and upload. Undo takes back your own changes only.'),
+    this.held().length > 0 && h('p.bad', `Not shared now: ${this.held().join(', ')}. What others change there does not arrive here until this is corrected.`),
+    h('p.dim.fine', s.guest ? 'Everybody compiles in their own browser. Only the host saves, commits and uploads.' : 'Everybody compiles in their own browser. Only you save, commit and upload. Undo takes back your own changes only. After the session, it takes back everything that was changed in the packages.'),
     h('div.does', s.guest ? h('button', { onclick: () => { closeAll(); this.leave() } }, 'Leave…') : [h('button.primary', { disabled: s.people.length > MAX_GUESTS, title: s.people.length > MAX_GUESTS ? `${MAX_GUESTS} guests at most` : null, onclick: () => { closeAll(); this.invite() } }, 'Invite…'), h('button', { onclick: () => { closeAll(); this.end() } }, 'End session')])]
   }
   people() { if (this.over) return this.ended(''); this.pop = h('div'); fill(this.pop, this.list()); popover($('session'), 'Shared session', this.pop) }
@@ -143,10 +159,11 @@ export class Shared {
     if (!possible()) return
     const app = this.app, [name, f] = field('share-name', 'Your name for this session', myName)
     dialog('Share this project', () => [h('p', 'Others work on this project together with you, each in their own browser. The source goes directly from browser to browser, encrypted. No server stores it.'),
-      h('p', h('b', 'What the others see: '), 'your IP address, the name you enter here, the source of this project and where your cursor is. The name need not be real.'), f,
+      h('p', h('b', 'What the others see: '), 'your IP address, the name you enter here, the source and settings of this project with its CI files, and where your cursor is. The name need not be real.'), f,
       h('p.dim.fine', 'This works within one network only, such as the same Wi-Fi: without a server in between, browsers do not find each other across the internet.')],
     [{ label: 'Cancel' }, { label: 'Start session', primary: true, run: async fail => {
-      try { const m = await module(); app.editor.layout(); this.m = m; this.s = Session.host(m, this.desk(), name.value, (w, d) => this.told(w, d)) } catch (e) { this.s = null; return fail(e instanceof LinkError ? e.message : `${e.message[0].toUpperCase()}${e.message.slice(1)}.`) }
+      try { const m = await module(); app.editor.layout(); this.m = m; this.before = this.here(); this.s = Session.host(m, this.desk(), name.value, (w, d) => this.told(w, d)) } catch (e) { this.s = null; this.before = null; return fail(e instanceof LinkError ? e.message : `${e.message[0].toUpperCase()}${e.message.slice(1)}.`) }
+      try { localStorage.setItem(BEFORE, JSON.stringify(this.before)); this.copied = true } catch { /* full or blocked: it is kept as long as the page is open */ }
       myName = this.s.name; app.session = this; this.s.at(true); app.emit('width'); setTimeout(() => this.invite())
     } }])
   }
@@ -174,18 +191,40 @@ export class Shared {
       this.asked = { d, dlg }; dlg.addEventListener('close', () => { if (!said) d.refuse(); this.asked = null; done() })
     }))
   }
-  end() { const app = this.app; this.close(); this.own(); toast('The session has ended.'); app.save() }
+  end() {
+    const app = this.app, held = (this.s.flush(), this.held()), before = this.before; this.close(); this.own(); const changed = before && this.step(before); if (changed) { app.undoStack.push(changed); app.emit('project') } else this.forget(); app.save()
+    toast(`The session has ended.${held.length ? ` What others changed in ${held.join(', ')} while it was not shared is missing here.` : ''}${changed ? ' Undo takes back everything that was changed in the packages.' : ''}`, held.length ? 'error' : '')
+  }
   /** Undo starts anew: the steps from before do not fit what others have changed since. */
   own() { const app = this.app; app.undoStack = []; app.redoStack = []; this.seen = []; this.again(); app.editor.view.dispatch({ effects: setOthers.of([]) }); app.emit('project') }
+  here() { const p = this.app.canonicalProject(); return { name: p.name, docs: p.docs, crates: [...p.crates], lock: { crates: p.lock?.crates || [] } } }
+  /** The way back to an earlier version, as one step of Undo; null if it is the same */
+  step(before) {
+    const app = this.app, now = this.here(), docs = { ...before.docs }, text = o => JSON.stringify([Object.entries(o.docs).sort(), o.crates])
+    for (const [d, t] of Object.entries(now.docs)) if (app.project.targets.includes(docInfo(d).board)) docs[d] ??= t      // came with a target, and that stays
+    if (text({ ...before, docs }) === text(now)) return null
+    return { title: 'Shared session', before: { ...before, docs, states: new Map(), doc: [app.doc, 'main#body', ...Object.keys(docs)].find(d => docs[d] !== undefined), tok: 0 }, after: { ...app.snapshot(), lock: now.lock }, docs: now.docs }
+  }
+  uncopy() { this.copied = false; try { localStorage.removeItem(BEFORE) } catch { /* blocked */ } }
+  forget() { this.before = null; this.uncopy() }
+  /** After the page was opened: is there a version from before a session? The person decides, once. */
+  recall() {
+    let b = null; this.ready = true; if (/^#join=/.test(location.hash)) return
+    try { b = JSON.parse(localStorage.getItem(BEFORE)); if (!b) return; for (const d of Object.keys(b.docs)) { docInfo(d); b.docs[d] = format(b.docs[d]) } if (!Array.isArray(b.crates) || !Array.isArray(b.lock.crates)) throw new Error('damaged') } catch { return this.forget() }
+    const app = this.app, way = b.name === app.project.name && Object.keys(b.docs).length && this.step(b); if (!way) return this.forget()
+    dialog('Changed in a shared session', () => h('p', `${app.project.name} was changed in a shared session. This browser still has the version from before it. Restoring that takes back everything since then; Redo brings it back.`),
+      [{ label: 'Keep the changes', primary: true, run: () => this.forget() }, { label: 'Restore the version from before', run: () => { this.forget(); app.undoStack.push(way); app.undoProject() } }])
+  }
 
   // ---- guest ---------------------------------------------------------------------
   join(hash) {
     if (this.app.session) return toast('End the running session first, then open the link again.', 'error')
     if (!possible()) return
-    const app = this.app, [name, f] = field('share-name', 'Your name for this session', myName)
+    const app = this.app, [name, f] = field('share-name', 'Your name for this session', myName); app.flush()
     dialog('Join a shared session', () => [h('p', 'Somebody has invited you to a project. Its source comes directly from the host’s browser, encrypted.'),
       h('p', h('b', 'What the others see: '), 'the host sees your IP address. The host and the other guests see the name you enter here, where your cursor is and what you change. The name need not be real.'), f,
-      h('p.dim.fine', 'Your own draft stays in this browser and is there again after the session. You and the host have to be in the same network.')],
+      h(app.saved === false ? 'p.bad' : 'p.dim.fine', app.saved === false ? 'Your own draft could not be stored in this browser. It comes back after the session only if you keep this page open.' : 'Your own draft stays in this browser and is there again after the session.'),
+      h('p.dim.fine', 'You and the host have to be in the same network.')],
     [{ label: 'Cancel' }, { label: 'Join', primary: true, run: async fail => {
       try { const m = await module(); myName = m.call('shown', { name: name.value }); const { code, line } = await answer(m, hash); this.m = m; setTimeout(() => this.reply(code, line)) } catch (e) { return fail(e instanceof LinkError ? e.message : `${e.message[0].toUpperCase()}${e.message.slice(1)}.`) }
     } }])
@@ -199,26 +238,31 @@ export class Shared {
     }).catch(e => { if (dlg.open) { fill(steps); wait.textContent = e.message; wait.className = 'bad' } })
   }
   enter(s) {
-    const app = this.app; app.flush(); this.s = s; app.session = this; this.applying = true
+    const app = this.app; app.flush(); this.kept = app.saved === false ? { project: app.canonicalProject(), storage: app.storage, base: app.base, settings: app.baseSettings, wanted: app.wanted, doc: app.doc } : null; this.s = s; app.session = this; this.applying = true
     try {
       const { docs, settings } = s.contents(); for (const n of Object.keys(docs)) docs[n] = format(docs[n])
       app.load({ ...this.known(settings), docs }, { kind: 'session' }); s.learn()
     } finally { this.applying = false }
     s.at(true); this.draw(); toast(`You are in the project ${app.project.name}. ${s.mayEdit ? 'You may edit it.' : 'You may read it.'}`)
   }
-  draft() { try { return JSON.parse(localStorage.getItem(STORE))?.project?.name } catch { return null } }
+  /** Back to the own project, from memory if the browser could not store it */
+  home() {
+    const app = this.app, k = this.kept; if (!k) return this.back(); this.kept = null
+    app.load(k.project, k.storage, k.base, k.settings); app.wanted = k.wanted; if (k.project.docs[k.doc] !== undefined) app.open(k.doc, null, { focus: false })
+  }
+  draft() { if (this.kept) return this.kept.project.name; try { return JSON.parse(localStorage.getItem(STORE))?.project?.name } catch { return null } }
   ended(why) { this.goodbye('The session has ended', `${why} The project is still on your screen.`.trim(), []) }
   leave() { this.goodbye('Leave the session?', 'The others go on without you.', [{ label: 'Stay' }]) }
   goodbye(title, text, more) {
-    const app = this.app, own = this.draft(), out = f => { const p = { ...app.canonicalProject() }; this.applying = true; try { this.close(); f(p) } finally { this.applying = false } app.emit('project') }
-    dialog(title, () => [h('p', text), h('p', own ? `This browser keeps one draft, at the moment your project ${own}. A copy of the shared project would take its place.` : 'A copy is kept as a draft in this browser.')],
-      [...more, { label: own ? `Back to ${own}` : 'Start over', primary: true, run: () => out(() => this.back()) }, { label: own ? `Keep a copy instead of ${own}` : 'Keep a copy', run: () => out(p => { app.load(p, { kind: 'browser' }, {}, null); toast(`${p.name} is now yours. It is not stored anywhere else yet.`) }) }])
+    const app = this.app, own = this.draft(), ci = Object.keys(app.project.ci || {}), out = f => { const p = { ...app.canonicalProject() }; this.applying = true; try { this.close(); f(p) } finally { this.applying = false } app.emit('project') }
+    dialog(title, () => [h('p', text), h('p', this.kept ? `This browser could not store your project ${own}. It is only in this open page, and a copy of the shared project would replace it.` : own ? `This browser keeps one draft, at the moment your project ${own}. A copy of the shared project would take its place.` : 'A copy is kept as a draft in this browser.'), ci.length > 0 && h('p.dim.fine', `A copy contains the CI files of the host: ${ci.join(', ')}. Once you commit them, your hoster runs them.`)],
+      [...more, { label: own ? `Back to ${own}` : 'Start over', primary: true, run: () => out(() => this.home()) }, { label: own ? `Keep a copy instead of ${own}` : 'Keep a copy', run: () => out(p => { this.kept = null; app.load(p, { kind: 'browser' }, {}, null); toast(`${p.name} is now yours. It is not stored anywhere else yet.`) }) }])
   }
 }
 /** A link of a session in the address: take it, and take it out of the address. */
 export function fromAddress(shared) {
   const look = () => { if (!/^#join=/.test(location.hash)) return; const hash = location.hash; history.replaceState(null, '', location.pathname + location.search); shared.join(hash) }
   addEventListener('hashchange', look); look()
-  addEventListener('beforeunload', e => { if (shared.s && !shared.over && (shared.guest || shared.s.guests.size)) e.preventDefault() })
+  addEventListener('beforeunload', e => { if (shared.s && !shared.over && (shared.guest || shared.s.guests.size) || shared.kept) e.preventDefault() })
   addEventListener('pagehide', () => shared.s?.end())
 }

@@ -185,7 +185,9 @@ Several people work on one project at the same time. The host presses Share sess
 - Each link is for one guest. The host chooses reading or editing when connecting, and can change it later. The host sees who is there, can remove people and can make the link invalid.
 - Everybody compiles in their own browser. Only the host commits, saves to the host's folder and uploads to the host's boards. Problems and builds are not shared.
 - Others' cursors are shown by symbol (`Climate.Measure`) as well as in the source.
-- Undo takes back only one's own changes.
+- Undo takes back only one's own changes. After the session, one step of Undo takes the host back to the packages and crates from before it. That version is also kept in the host's browser, and offered when the page is opened again.
+- A text that cannot be exchanged, such as a line of more than 8000 bytes, stays with whoever wrote it, and the page says so. What others change in that package waits until the text is corrected; then both are merged.
+- A guest's change that would take the host's page long to apply is refused, and a guest who sends too many is removed.
 
 **Exchange of changes.** Everybody's source is laid out for their own window, so text positions mean nothing to the others. What is exchanged is the sequence of tokens and comments. Two people may type at the same time, which calls for a data structure that merges edits (CRDT). It is our own, in Ada (`ada/session/`), after the replicated growable array (RGA): the logic belongs in Ada, its atoms are tokens rather than characters, and undo has to take back only one's own changes. A refactoring travels as one change across all packages. Two refactorings at once can still contradict each other, for example a rename and a new use of the old name; the analysis then shows it as a problem.
 
