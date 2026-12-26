@@ -22,7 +22,19 @@ const ROUNDS = +process.env.ROUNDS || 1, SEED = +process.env.SEED || 1, next = r
 /** Only a difference is turned into text, since there are many comparisons. */
 function same(actual, expected, what, src) { if (JSON.stringify(actual) !== JSON.stringify(expected)) { try { assert.deepEqual(actual, expected) } catch (e) { e.message = `${what}\n${JSON.stringify(src.slice(0, 2000))}\n${e.message}`; throw e } } }
 const sorted = o => Array.isArray(o) ? o.map(sorted) : o && typeof o === 'object' ? Object.fromEntries(Object.keys(o).sort().map(k => [k, sorted(o[k])])) : o
-function compare(name, src, widths, keep = -1) {
+// Where the Ada version is right and the JavaScript one was not. Such texts have tests of their own below, and are not compared:
+// a line feed as a character literal, a number of 80 or more characters, an underscore in an exponent.
+const CORRECTED = /'\n'|\d[\w.#]{79}|[eE][+-]?\d+_\d/
+/** These separators were illegal characters. The reference gets blanks in their place, outside of strings and comments. */
+function spaced(src) {
+  if (!/[\v\x85\xa0]/.test(src)) return src
+  const c = src.split(''); for (const e of OldSyntax.lex(src).errors) if (/^illegal character "[\v\x85\xa0]"$/.test(e.msg)) c[e.from] = ' '
+  return c.join('')
+}
+function compare(name, text, widths, keep = -1) {
+  if (CORRECTED.test(text)) return
+  const src = spaced(text)
+  if (src !== text) { same(Syntax.lex(text).errors, OldSyntax.lex(src).errors, `errors with other separators in ${name}`, text); same(Syntax.lex(text).toks, OldSyntax.lex(src).toks, `tokens with other separators in ${name}`, text) }
   const { tailBlank, ...lexed } = OldSyntax.lex(src); same(Syntax.lex(src), lexed, `lex ${name}`, src)
   same(sorted(Syntax.parse(src)), sorted(OldSyntax.parse(src)), `parse ${name}`, src)
   const d = declarations(OldModel.declare(src, {}), Model.declare(src, {})); if (d) assert.fail(`declarations of ${name}\n${JSON.stringify(src.slice(0, 2000))}\n${d}`)
@@ -77,9 +89,33 @@ test('an accept statement belongs to the entry with the same parameters', () => 
 test('a text with a hundred thousand errors does not stop the module', () => {
   const l = Syntax.parse("\x01' ".repeat(100000)).errors; assert.equal(l.length, 100001); assert.ok(l.every((e, i) => !i || l[i - 1].from <= e.from)); assert.deepEqual(Syntax.parse('X := 1;').errors, [])
 })
+test('both kinds of parentheses count together when nested too deeply', () => {
+  const deep = n => `X := ${'(['.repeat(n)}1${'])'.repeat(n)};`
+  assert.deepEqual(Syntax.parse(deep(100)).errors, []); assert.deepEqual(Syntax.parse(deep(101)).errors.map(e => [e.from, e.msg]), [[5 + 200, 'nested too deeply']])
+})
+test('numbers of any length, and underscores in an exponent', () => {
+  const long = `2#${Array(16).fill('1010').join('_')}#`, numbers = src => { const r = Syntax.lex(src); return [r.toks.filter(t => t.k === 'num').map(t => t.s), r.errors.map(e => e.msg)] }
+  for (const n of [long, `16#${'F'.repeat(100000)}#`, '1'.repeat(300), '1E1_0', '1.5e-1_0_0', '16#1#E0_1']) assert.deepEqual(numbers(`X := ${n};`), [[n], []])
+  assert.deepEqual(numbers('1E1_'), [['1E1'], ['illegal character "_"']]); assert.deepEqual(numbers('1E1__0'), [['1E1', '0'], ['illegal character "_"', 'illegal character "_"']])
+  const problems = n => { const u = Model.declare(`procedure P is type T is range 0 .. ${long}; X : T := ${n}; begin null; end P;`, { part: 'body' }); return new Model.World([u], null).resolve(u).problems.map(p => p.code) }
+  assert.deepEqual(problems(long), []); assert.deepEqual(problems(long.replace('#1', '#11')), ['range']); assert.deepEqual(problems('1E1_0'), []); assert.deepEqual(problems('9'.repeat(300000)), [])
+})
+test('a line feed is no character literal, and its line counts', () => {
+  const r = Syntax.lex("X := '\n';\n\nY"); assert.deepEqual(r.errors, [{ from: 5, to: 6, msg: 'line break in character literal' }])
+  assert.deepEqual(r.toks.map(t => [t.s, t.col]), [['X', 0], [':=', 2], ["'", 5], ["'", 0], [';', 1], ['Y', 0]])
+  assert.deepEqual(Syntax.lex("X := T'\n('a');").errors, [])
+})
+test('the separators U+000B, U+0085 and U+00A0 are white space', () => {
+  for (const c of ['\v', '\x85', '\xa0']) {
+    const src = `X${c}:=${c}1;${c}--  a\n${c}Y := "${c}";`, blank = src.replaceAll(c, ' ')
+    const places = s => Syntax.lex(s).toks.map(t => [t.k, t.from, t.to, t.col, t.blank]); assert.deepEqual(Syntax.parse(src).errors, []); assert.deepEqual(places(src), places(blank))
+    assert.equal(Format.format(src), `X := 1;  --  a\nY := "${c}";\n`)
+  }
+  assert.equal(Syntax.lex('a \x86 b').errors[0].msg, 'illegal character "\x86"')
+})
 test('parentheses that overlap are an error, since no layout can be right', () => { assert.equal(Syntax.parse('X := A (B [1) + 2];').errors[0].msg, 'unexpected ")"'); assert.equal(Format.formatEdits('X := A (B [1) + 2];'), null) })
 
-const part = f => f.endsWith('b') ? 'body' : 'spec', twice = l => [OldModel, Model].map(M => l.map(([src, meta]) => M.declare(src, meta)))
+const part = f => f.endsWith('b') ? 'body' : 'spec', twice = l => [OldModel, Model].map(M => l.map(([src, meta]) => M.declare(CORRECTED.test(src) ? '' : spaced(src), meta)))
 const crates = twice(library.crates.flatMap(c => Object.entries(c.specs).map(([file, src]) => [src, { crate: c.name, file, part: 'spec', origin: 'crate' }])))
 const projects = [...library.projects.map(p => ({ ...p.src, ...Object.values(p.boards)[0] })), project].map(p => Object.entries(p).map(([f, src]) => [src, { doc: f, part: part(f), origin: 'project' }]))
 const count = { texts: 0, unlike: 0 }

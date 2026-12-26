@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Tests the click dummy and publishes it on GitHub Pages.
+# Tests the click dummy, proves the Ada units marked SPARK_Mode, and publishes the site on GitHub Pages.
 # Needs once: Settings > Pages > Source: GitHub Actions.
 name: Pages
 
@@ -35,8 +35,38 @@ jobs:
         with:
           path: _site
 
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ARCHIVE: gnatprove-x86_64-linux-16.1.0-1
+      SHA256: 82528bef29857e239373fcc36732837d743f5a00805d502c70455422ffc97191
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/gnatprove.tar.gz
+          key: ${{ env.ARCHIVE }}-${{ env.SHA256 }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: curl -fsSL --retry 3 -o ~/gnatprove.tar.gz "https://github.com/alire-project/GNAT-FSF-builds/releases/download/gnatprove-16.1.0-1/$ARCHIVE.tar.gz"
+      # Brings its own gprbuild, compiler front end and runtime, so no GNAT is installed.
+      - name: Unpack GNATprove
+        run: |
+          echo "$SHA256  $HOME/gnatprove.tar.gz" | sha256sum -c
+          tar -xzf ~/gnatprove.tar.gz -C "$RUNNER_TEMP"
+      - run: GNATPROVE="$RUNNER_TEMP/$ARCHIVE/bin/gnatprove" OBJ="$RUNNER_TEMP/prove" tools/prove-ada.sh
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gnatprove
+          path: ${{ runner.temp }}/prove/*/gnatprove/gnatprove.out
+
   deploy:
-    needs: build
+    needs: [build, prove]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

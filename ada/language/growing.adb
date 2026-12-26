@@ -1,30 +1,48 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Unchecked_Deallocation;
 
-package body Growing is
+package body Growing with SPARK_Mode is
+
+   pragma Suppress (All_Checks);  --  proved to be free of errors
+   pragma Unevaluated_Use_Of_Old (Allow);
 
    procedure Free is new Ada.Unchecked_Deallocation (Elements, Elements_Access);
 
+   function Has_Room (L : List) return Boolean is (L.Data /= null and then L.Count <= L.Data'Last)
+     with Inline;
+
+   --  All of the new room is filled with E, so that no element is ever without a value. E may
+   --  be an element of L itself, passed by reference: after Free it must not be read again.
+   procedure Grow (L : in out List; E : Element)
+   with
+     Always_Terminates,
+     Pre  => Is_Valid (L) and then L.Count < Max_Count,
+     Post =>
+       Is_Valid (L)
+         and then Has_Room (L)
+         and then L.Count = L.Count'Old
+         and then L.Data (L.Count) = E
+         and then (for all I in 0 .. L.Count - 1 => L.Data (I) = Model (L)'Old (I))
+   is
+      Room : constant Positive := Integer'Max (64, 2 * L.Count);
+      Data : constant Elements_Access := new Elements'(0 .. Room - 1 => E);
+   begin
+      if L.Data /= null then
+         Data (0 .. L.Count - 1) := L.Data (0 .. L.Count - 1);
+         Free (L.Data);
+      end if;
+      L.Data := Data;
+   end Grow;
+
    procedure Append (L : in out List; E : Element) is
    begin
-      if L.Count = L.Data'Length then
-         Reserve (L, 2 * L.Count);
+      if not Has_Room (L) then
+         Grow (L, E);
+      else
+         L.Data (L.Count) := E;
       end if;
-      L.Data (L.Count) := E;
       L.Count := L.Count + 1;
    end Append;
-
-   procedure Reserve (L : in out List; Room : Natural) is
-      Old : Elements_Access := L.Data;
-   begin
-      if Room > Old'Length then
-         L.Data := new Elements (0 .. Room - 1);
-         for I in 0 .. L.Count - 1 loop
-            L.Data (I) := Old (I);
-         end loop;
-         Free (Old);
-      end if;
-   end Reserve;
 
    procedure Clear (L : in out List) is
    begin

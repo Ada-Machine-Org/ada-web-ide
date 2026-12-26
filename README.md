@@ -12,13 +12,13 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 - **Shared sessions:** up to four guests edit the same project, browser to browser, within one network. So far only tried on one computer.
 - **Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them.
 
-**Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). [This workflow](.github/workflows/pages.yml) tests and publishes every push to `main`.
+**Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). [This workflow](.github/workflows/pages.yml) tests every push to `main`, proves the Ada units marked `SPARK_Mode`, and then publishes it.
 
 ## Run
 
 ```
 npm start                 # http://localhost:8137, no installation needed
-npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, crates, shared sessions, Ada modules, the language core against its former JavaScript
+npm test                  # formatter, analysis, refactorings, compiler messages, upload, storage, crates, shared sessions, Ada modules, the rules for proved units, the language core against its former JavaScript
 npm run test:browser      # clicks through every requirement; needs Playwright and Chromium
 PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
@@ -70,7 +70,10 @@ The logic in `ada/` is compiled to `wasm/`, and both are in the repository. Afte
 ```
 WORK=<folder of experiments/native-compiler/setup.sh> tools/build-ada.sh [module]
 npm test
+tools/prove-ada.sh        # needs GNATprove 16.1.0 in PATH, or GNATPROVE=<its bin/gnatprove>
 ```
+
+GNATprove shows that the lexer (`Tokens`, with `Unicode_Text` and `Unicode_Tables`), the reading of numbers (`Numerals`) and the lexer's lists (`Growing`) in `ada/language/` have no run-time error, for any text up to 128 MB. Only there are run-time checks switched off, except for preconditions, because callers may be unproved. The checks of `Growing` are also off for its other element types, which are not proved. Heap and stack running out, correct results and all other units are not covered. `pragma Suppress` anywhere else is refused, see [the plan](PLAN.md#proof-with-gnatprove). GNATprove for Linux is [a download of 473 MB](https://github.com/alire-project/GNAT-FSF-builds/releases/tag/gnatprove-16.1.0-1) that needs no GNAT.
 
 ## Experiments
 

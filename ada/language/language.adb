@@ -38,6 +38,9 @@ package body Language is
          Output.Put (Edits.List.Data (I).Length);
       end loop;
       Output.Send;
+      if Edits.Inserted.Count = 0 then
+         return JSON."+" ("");
+      end if;
       declare
          Inserted : String (1 .. Edits.Inserted.Count) with Import, Address => Edits.Inserted.Data (0)'Address;
       begin

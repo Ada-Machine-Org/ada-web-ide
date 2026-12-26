@@ -12,7 +12,6 @@ package body Model is
       Up   : Integer;
    begin
       Number_Lists.Clear (Matching);
-      Number_Lists.Reserve (Matching, Size);
       for K in 0 .. Size - 1 loop
          Number_Lists.Append (Matching, K);
          case Word_At (T.Source, K) is
@@ -754,8 +753,10 @@ package body Model is
             end loop;
             Order.Data (J) := I;
          end loop;
-         Number_Lists.Reserve (U.Scope_At, Size);
-         U.Scope_At.Count := Size;
+         Number_Lists.Clear (U.Scope_At);
+         for K in 0 .. Size - 1 loop
+            Number_Lists.Append (U.Scope_At, 0);
+         end loop;
          for I in 0 .. Order.Count - 1 loop
             for K in U.Scopes.Data (Order.Data (I)).A .. Integer'Min (U.Scopes.Data (Order.Data (I)).B, Size) - 1 loop
                U.Scope_At.Data (K) := Order.Data (I);

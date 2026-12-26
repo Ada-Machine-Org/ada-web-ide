@@ -3,13 +3,16 @@ with Ada.Characters.Handling;
 with Unicode_Tables;
 use Unicode_Tables;
 
-package body Unicode_Text is
+package body Unicode_Text with SPARK_Mode is
+
+   pragma Suppress (All_Checks);  --  proved to be free of run-time errors
 
    function Units (S : String) return Natural is
       N : Natural := 0;
    begin
-      for C of S loop
-         N := N + Units (C);
+      for I in S'Range loop
+         N := N + Units (S (I));
+         pragma Loop_Invariant (N <= 2 * (I - S'First + 1));
       end loop;
       return N;
    end Units;
@@ -30,7 +33,8 @@ package body Unicode_Text is
           S'Length = 3 and then S (S'First + 1) = Character'Val (16#80#) and then S (S'Last) = Character'Val (16#80#),
         when Character'Val (16#EF#) =>
           S'Length = 3 and then S (S'First + 1) = Character'Val (16#BB#) and then S (S'Last) = Character'Val (16#BF#),
-        when others => False);
+        when others => False)
+   with Pre => S'Length > 0;
 
    function Space_At (S : String; I : Integer) return Natural is
    begin
@@ -64,35 +68,12 @@ package body Unicode_Text is
       end if;
    end Space_Before;
 
-   type Code_Points is array (Positive range <>) of Natural;
+   --  A code point, or Stray plus a byte that belongs to no well-formed character
+   Stray : constant := 16#11_0000#;
+   subtype Code is Natural range 0 .. Stray + 16#FF#;
+   type Code_List is array (Positive range <>) of Code;
 
-   function Decode (S : String) return Code_Points is
-      R : Code_Points (1 .. S'Length) := [others => 0];
-      N : Natural := 0;
-   begin
-      for C of S loop
-         declare
-            B : constant Natural := Character'Pos (C);
-         begin
-            if B in 16#80# .. 16#BF# and then N > 0 then
-               R (N) := R (N) * 64 + B - 16#80#;
-            else
-               N := N + 1;
-               R (N) :=
-                 (if B < 16#80#
-                  then B
-                  elsif B < 16#E0#
-                  then B - 16#C0#
-                  elsif B < 16#F0#
-                  then B - 16#E0#
-                  else B - 16#F0#);
-            end if;
-         end;
-      end loop;
-      return R (1 .. N);
-   end Decode;
-
-   function Encode (C : Natural) return String is
+   function Encode (C : Code) return String is
      (if C < 16#80#
       then [Character'Val (C)]
       elsif C < 16#800#
@@ -101,18 +82,68 @@ package body Unicode_Text is
       then [Character'Val (16#E0# + C / 4096),
             Character'Val (16#80# + C / 64 mod 64),
             Character'Val (16#80# + C mod 64)]
-      else [Character'Val (16#F0# + C / 2**18),
+      elsif C < Stray
+      then [Character'Val (16#F0# + C / 2**18),
             Character'Val (16#80# + C / 4096 mod 64),
             Character'Val (16#80# + C / 64 mod 64),
-            Character'Val (16#80# + C mod 64)]);
+            Character'Val (16#80# + C mod 64)]
+      else [Character'Val (C - Stray)])
+   with Post => Encode'Result'Length in 1 .. 4;
+
+   function First_Of (S : String) return Code  --  what S begins with
+   with Pre => S'Length > 0, Post => Encode (First_Of'Result)'Length <= S'Length
+   is
+      Lead : constant Natural := Character'Pos (S (S'First));
+      Size : constant Positive :=
+        (case Lead is when 16#C0# .. 16#DF# => 2, when 16#E0# .. 16#EF# => 3, when others => 4);
+
+      function Bits (I : Positive) return Natural is (Character'Pos (S (S'First + I)) mod 64)
+      with Pre => I < S'Length;
+
+      C : Natural;
+   begin
+      if Lead < 16#80# then
+         return Lead;
+      elsif Lead >= 16#C0# and then Size <= S'Length then
+         C :=
+           (case Size is
+              when 2 => Lead mod 32 * 64 + Bits (1),
+              when 3 => Lead mod 16 * 4096 + Bits (1) * 64 + Bits (2),
+              when others => Lead mod 8 * 2**18 + Bits (1) * 4096 + Bits (2) * 64 + Bits (3));
+         --  Well-formed is what encodes back to the same bytes.
+         if C < Stray and then Encode (C) = S (S'First .. S'First + (Size - 1)) then
+            return C;
+         end if;
+      end if;
+      return Stray + Lead;
+   end First_Of;
+
+   function Decode (S : String) return Code_List
+   with Post => Decode'Result'First = 1 and then Decode'Result'Length <= S'Length
+   is
+      R    : Code_List (1 .. S'Length) := [others => 0];
+      N    : Natural := 0;
+      Done : Natural := 0;  --  bytes
+   begin
+      while Done < S'Length loop
+         pragma Loop_Invariant (N <= Done);
+         pragma Loop_Variant (Increases => Done);
+         N := N + 1;
+         R (N) := First_Of (S (S'First + Done .. S'Last));
+         Done := Done + Encode (R (N))'Length;
+      end loop;
+      return R (1 .. N);
+   end Decode;
 
    function Contains (L : Range_List; C : Natural) return Boolean is
       A : Integer := L'First;
       B : Integer := L'Last;
    begin
       while A <= B loop
+         pragma Loop_Invariant (A >= L'First and then B <= L'Last);
+         pragma Loop_Variant (Decreases => B - A);
          declare
-            M : constant Integer := (A + B) / 2;
+            M : constant Integer := A + (B - A) / 2;
          begin
             if C < L (M).First then
                B := M - 1;
@@ -131,13 +162,18 @@ package body Unicode_Text is
    function Is_Ignorable (C : Natural) return Boolean is
      (if C < 16#80# then Character'Val (C) in ''' | '.' | ':' | '^' | '`' else Contains (Case_Ignorable, C));
 
-   function Lower_Of (C : Natural) return Natural is
+   function Lower_Of (C : Code) return Code is
       A : Integer := Unicode_Tables.Lower'First;
       B : Integer := Unicode_Tables.Lower'Last;
    begin
+      if C < 16#80# then
+         return (if Character'Val (C) in 'A' .. 'Z' then C + 32 else C);
+      end if;
       while A <= B loop
+         pragma Loop_Invariant (A >= Unicode_Tables.Lower'First and then B <= Unicode_Tables.Lower'Last);
+         pragma Loop_Variant (Decreases => B - A);
          declare
-            M : constant Integer := (A + B) / 2;
+            M : constant Integer := A + (B - A) / 2;
             L : Mapping renames Unicode_Tables.Lower (M);
          begin
             if C < L.First then
@@ -145,54 +181,55 @@ package body Unicode_Text is
             elsif C > L.Last then
                A := M + 1;
             else
-               return (if (C - L.First) mod L.Step = 0 then C + L.Offset else C);
+               return (if (C - L.First) mod L.Step = 0 then L.To + (C - L.First) else C);
             end if;
          end;
       end loop;
       return C;
    end Lower_Of;
 
-   function Lower_Wide (S : String) return String is
-      P : constant Code_Points := Decode (S);
+   --  A sigma that ends a word has a form of its own.
+   function Ends_Word (P : Code_List; I : Positive) return Boolean
+   with Pre => I in P'Range and then P'Last < Integer'Last
+   is
+      K : Integer := I - 1;
+   begin
+      while K >= P'First and then Is_Ignorable (P (K)) loop
+         pragma Loop_Invariant (K < I);
+         pragma Loop_Variant (Decreases => K);
+         K := K - 1;
+      end loop;
+      if K < P'First or else not Is_Cased (P (K)) then
+         return False;
+      end if;
+      K := I + 1;
+      while K <= P'Last and then Is_Ignorable (P (K)) loop
+         pragma Loop_Invariant (K > I);
+         pragma Loop_Variant (Increases => K);
+         K := K + 1;
+      end loop;
+      return K > P'Last or else not Is_Cased (P (K));
+   end Ends_Word;
 
-      --  A sigma that ends a word has a form of its own.
-      function Ends_Word (I : Positive) return Boolean is
-         K : Integer := I - 1;
-      begin
-         while K >= P'First and then Is_Ignorable (P (K)) loop
-            K := K - 1;
-         end loop;
-         if K < P'First or else not Is_Cased (P (K)) then
-            return False;
-         end if;
-         K := I + 1;
-         while K <= P'Last and then Is_Ignorable (P (K)) loop
-            K := K + 1;
-         end loop;
-         return K > P'Last or else not Is_Cased (P (K));
-      end Ends_Word;
-
-      R : String (1 .. 4 * P'Length);
+   function Lower_Wide (S : String) return String
+   with Pre => S'Length <= Natural'Last / 4
+   is
+      P : constant Code_List := Decode (S);
+      R : String (1 .. 4 * P'Length) := [others => ' '];
       N : Natural := 0;
-      procedure Put (T : String) is
-      begin
-         R (N + 1 .. N + T'Length) := T;
-         N := N + T'Length;
-      end Put;
    begin
       for I in P'Range loop
-         case P (I) is
-            when 16#41# .. 16#5A# =>
-               Put ([Character'Val (P (I) + 32)]);
-            when 0 .. 16#40# | 16#5B# .. 16#7F# =>
-               Put ([Character'Val (P (I))]);
-            when 16#130# =>
-               Put ("i" & Encode (16#307#));
-            when 16#3A3# =>
-               Put (Encode (if Ends_Word (I) then 16#3C2# else 16#3C3#));
-            when others =>
-               Put (Encode (Lower_Of (P (I))));
-         end case;
+         pragma Loop_Invariant (N <= 4 * (I - 1));
+         declare
+            T : constant String :=
+              (case P (I) is
+                 when 16#130# => "i" & Encode (16#307#),
+                 when 16#3A3# => Encode (if Ends_Word (P, I) then 16#3C2# else 16#3C3#),
+                 when others => Encode (Lower_Of (P (I))));
+         begin
+            R (N + 1 .. N + T'Length) := T;
+            N := N + T'Length;
+         end;
       end loop;
       return R (1 .. N);
    end Lower_Wide;

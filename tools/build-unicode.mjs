@@ -13,24 +13,25 @@ const list = (l, per) => { const t = l.map(x => `(${x.join(', ')})`), o = []; fo
 const table = (name, l) => `   ${name} : constant Range_List :=\n     [\n${list(l, 6)}];\n`
 console.log(`--  SPDX-License-Identifier: AGPL-3.0-or-later
 --  Written by tools/build-unicode.mjs from Unicode ${process.versions.unicode}. Not edited by hand.
-package Unicode_Tables is
+package Unicode_Tables with SPARK_Mode is
 
    pragma Style_Checks (Off);
 
    type Range_Of is record
       First, Last : Natural;
    end record;
-   type Range_List is array (Positive range <>) of Range_Of;
+   subtype Table_Index is Positive range 1 .. 1_000;
+   type Range_List is array (Table_Index range <>) of Range_Of;
 
-   type Mapping is record
-      First, Last, Step : Natural;
-      Offset : Integer;
+   type Mapping is record  --  First, First + Step .. Last become To, To + Step and so on
+      First, Last, To : Natural range 0 .. 16#1_FFFF#;
+      Step            : Positive range 1 .. 2;
    end record;
-   type Mapping_List is array (Positive range <>) of Mapping;
+   type Mapping_List is array (Table_Index range <>) of Mapping;
 
    Lower : constant Mapping_List :=
      [
-${list(lower, 5)}];
+${list(lower.map(([first, last, step, d]) => [first, last, first + d, step]), 5)}];
 
 ${table('Cased', ranges(c => /\p{Cased}/u.test(c)))}
 ${table('Case_Ignorable', ranges(c => /\p{Case_Ignorable}/u.test(c)))}

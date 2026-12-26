@@ -14,8 +14,6 @@ package body Units is
       Symbols : Symbol_Lists.List renames U.D.Symbols;
       Scopes  : Scope_Lists.List renames U.D.Scopes;
    begin
-      Name_Lists.Reserve (U.Values, Size (U));
-      Flag_Lists.Reserve (U.Flag, Size (U));
       for K in 0 .. Size (U) - 1 loop
          Name_Lists.Append
            (U.Values, Name_Of (if Kind (U, K) in Text | Char then Image (U, K) else Unicode_Text.Lower (Image (U, K))));
