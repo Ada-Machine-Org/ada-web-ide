@@ -27,6 +27,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico and the Uno; the stack was compared with emulators, not with a board |
+| Code in the mouse-over looks as in the editor | Same colours, ligatures and layout as the source view, laid out for the width of the pop-up ([plan](#code-in-the-mouse-over)) | Planned; today plain text in the code font |
 | Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([details](#shared-sessions-stretch-goal)) | **Works within one network**, with a link and a reply code; tried only with several browser windows on one computer. Different networks need a relay |
 
 Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
@@ -244,6 +245,16 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 - **Starting point:** ada-machine's own workflow, which builds with Alire and fails on GNATprove errors, not on unproved checks. Whether projects should be stricter is open.
 - **Data protection:** CI logs show commit authors to everyone who can read the repository. Templates need no access tokens beyond what the hoster provides to the job.
 
+## Code in the mouse-over
+
+Code that appears when the mouse rests on a name is formatted like in the editor. Planned, not started.
+
+- **Same rules, not a copy of them:** the text goes through the same formatter, colours and fonts as the source view: Fira Code with ligatures and raised exponents, comments in JetBrains Mono Italic, the light or dark theme, and the ligature switch of the menu.
+- **Layout follows the width of the pop-up:** a long parameter list is broken and aligned as in a narrow editor, not cut off or wrapped anywhere.
+- **What counts as code:** the declaration at the top, and names of the program within the text around it. Descriptions from comments and the costs stay ordinary text.
+- **Also elsewhere:** other places that show Ada outside the editor use the same function: suggestions while typing, previews of refactorings, comparisons before saving and the [descriptions of the runtimes](#descriptions-of-the-runtimes).
+- **Tests:** the formatter's result for the pop-up has the same tokens as the declaration, and a browser test compares colours and fonts of a declaration in the pop-up with the same one in the editor.
+
 ## Descriptions of the runtimes
 
 The runtime menu shows one line per runtime. That is enough to choose if you know them, not if you don't. Planned, not started.
@@ -293,6 +304,7 @@ The page becomes a web app that can be installed and works without a network. A 
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([plan](#offline-web-app)) |
 | 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([plan](#descriptions-of-the-runtimes)) |
+| 11. Code in the mouse-over | A declaration in the pop-up has the same colours, fonts and layout as in an editor of that width ([plan](#code-in-the-mouse-over)) |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
 
 ## Licences
