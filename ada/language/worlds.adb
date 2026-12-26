@@ -1065,8 +1065,9 @@ package body Worlds is
       return P;
    end Parent_Type;
 
-   --  Is the type that T is made from, which is opaque, one of a package in Library_Set? Either `new Interfaces.Unsigned_8`
-   --  says so, or, for `new Unsigned_8`, the use clauses there name no other package without a spec.
+   --  Is the type that T is made from, which is opaque, one of a package in Library_Set? Either `new
+   --  Interfaces.Unsigned_8` says so, or, for `new Unsigned_8`, the use clauses there name no other package without a
+   --  spec.
    function Is_From_Library (W : in out World; T : Ref) return Boolean is
       K     : constant Integer := Parent_At (T);
       Last  : constant Integer := Name_At (W, T.U, K).Tok;

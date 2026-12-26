@@ -14,8 +14,8 @@ package Catalogue is
    --  { crates: [{ n: name, d: description, t: [tag], l: licences, v: [version, newest first], w: why the page
    --    cannot use it, h: host of the sources, p: [name it also provides], x: index }], indexes: [{ name, commit, raw }] }
    --  x counts from 0 and is left out for the first index; t, l, w and p are left out if there is nothing to say,
-   --  h for GitHub and if there is a w. d, t, l, w and h are about the newest version. v is empty for what only the operating system provides. raw is the
-   --  address of the index's files, with "/" at the end.
+   --  h for GitHub and if there is a w. d, t, l, w and h are about the newest version. v is empty for what only the
+   --  operating system provides. raw is the address of the index's files, with "/" at the end.
    procedure Open (C : JSON.Value);
 
    function Has (Crate : String) return Boolean;

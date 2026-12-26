@@ -11,8 +11,9 @@ package Sources is
    --  Release, Releases: from package Releases; Releases are all of the solution, because they may set values for
    --  each other.
    --  Tree: [{ path, sha, size, type }], the files of the repository as GitHub and GitLab list them; type is "blob"
-   --  for a file and "commit" for a submodule. size may be missing, as GitLab does not give it.  Files: { path: text }, those read so far.  Paths count from the top of the
-   --  repository. Taken: { file: crate }, names of files other crates already have.
+   --  for a file and "commit" for a submodule. size may be missing, as GitLab does not give it.  Files: { path: text },
+   --  those read so far.  Paths count from the top of the repository. Taken: { file: crate }, names of files other
+   --  crates already have.
    --  Answers { need: [path] }, { refuse: reason } or
    --  { files: [{ path, file, sha, size }], generated: { file: text }, switches: [switch], notes: [sentence],
    --  max_bytes }:

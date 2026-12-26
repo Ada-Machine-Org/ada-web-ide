@@ -3,7 +3,8 @@
 with JSON;
 
 --  Where single files of a crate can be read: GitHub and gitlab.com serve them to a page, also without a token. Their
---  archives cannot be read by a page, and other hosts are refused.  Releases.Read asks this for the [origin] of a manifest.
+--  archives cannot be read by a page, and other hosts are refused.  Releases.Read asks this for the [origin] of a
+--  manifest.
 package Origins is
 
    --  Origin is the table of the manifest, settled for one system, or null if there is none. The answer is
