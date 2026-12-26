@@ -105,16 +105,16 @@ Compiler and analysis then run in workers, so that the source view never waits.
 
 ### Parser
 
-**Decided on 2026-12-25: our own parser is ported to Ada. Libadalang is tried separately for name resolution and refactoring.**
+**Decided on 2026-12-25: our own parser is ported to Ada. Libadalang is tried separately for name resolution and refactoring.** [Experiment 5](experiments/libadalang/README.md) recommends it for these; whether to load another 2.4 MB is not decided.
 
 | Option | For | Against |
 |---|---|---|
 | **Own parser** (`src/ada/`), ported to Ada | Made for source that is being typed and for layout at any width; small: about 2,150 lines with formatter, symbol model and refactorings | Covers what the IDE needs, not all of Ada |
-| [Libadalang](https://github.com/AdaCore/libadalang) (Apache-2.0 WITH LLVM-exception) | All of Ada with name resolution, recovers from errors, keeps comments and positions | About 756,000 lines, mostly generated. Needs GMP, iconv and GNATcoll. Not tried in WebAssembly |
+| [Libadalang](https://github.com/AdaCore/libadalang) (Apache-2.0 WITH LLVM-exception) | All of Ada with name resolution, recovers from errors, keeps comments and positions | About 756,000 lines, mostly generated. As WebAssembly a 2.4 MB download, 12 to 31 MB of memory, which grows with every edit, so it has to be started anew now and then |
 | [AdaDesigner](https://gitlab.com/adalabs/adadesigner) (GPL-3.0-or-later) | A model for a diagram of package dependencies | Has no parser: it calls Libadalang. Refactoring is a goal, not built yet |
 
 - **Editing and layout** run on every keystroke, so they use the own parser in any case.
-- **The experiment** builds Libadalang for WebAssembly and measures download, memory, and time to analyse a project after an edit. If the figures are acceptable, it takes over name resolution and refactoring. If not, the ported symbol model stays.
+- **The experiment** succeeded: after an edit, all references of a name take at most 22 ms and all names of the edited unit at most 54 ms. In the crates Libadalang and the symbol model differ in 78 names, and Libadalang is right each time. Proposal: it takes over navigation and refactoring in its own worker, and the symbol model answers until it is loaded.
 - **Errors:** GNAT in the browser has the last word either way.
 
 ## Compiler
@@ -236,7 +236,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts. **Works; reading was checked against the real hosts, committing only against imitations. Next: a commit to a real test repository, and a real folder on Windows, macOS and Linux** |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates. **Done**, except for a try against the live GitHub API. Open: more origins than GitHub |
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
-| 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the experiment](#parser) succeeds, else the symbol model |
+| 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the proposal](#parser) is accepted, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
 
