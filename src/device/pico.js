@@ -71,7 +71,7 @@ export async function write(dev, image, progress = () => {}, { patience = 10000,
       try {
         const t = await pico.transfer(now, r.data); ev = { event: t.status === 'ok' ? 'ok' : 'stall' }
         if (t.data) data = new Uint8Array(t.data.buffer, t.data.byteOffset, t.data.byteLength)
-      } catch (e) { if (e instanceof UploadError) throw e; cause = e; ev = e instanceof Silent ? { event: 'silent' } : { event: 'gone', message: e.message } }
+      } catch (e) { if (e instanceof UploadError && !now.undo) throw e; cause = e; ev = e instanceof Silent ? { event: 'silent' } : { event: 'gone', message: e.message } }
     }
   } finally { ada.call('picoboot.end', { id }); if (claimed) await Promise.race([dev.close().catch(() => {}), new Promise(r => setTimeout(r, 1000))]) }
 }

@@ -188,7 +188,9 @@ package body Devices.Picoboot is
          S.Text := To_Unbounded_String (Message);
          if Stuck then
             S.Stage := Preparing;
-            return Transfer ("reclaim");
+            return R : constant JSON.Value := Transfer ("reclaim") do
+               R.Set ("undo", True);            --  if it fails, that is not what to say
+            end return;
          end if;
          return Send (S, Erase);
       end if;

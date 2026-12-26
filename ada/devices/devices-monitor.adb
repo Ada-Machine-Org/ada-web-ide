@@ -208,8 +208,11 @@ package body Devices.Monitor is
    end Skip;
 
    --  Bytes needed to tell what begins here. Without a border, Skip has to see the number of an event that begins later.
+   --  If a known one begins at the next byte, it is whole one byte earlier.
    function Needed (S : Session) return Positive is
-     (if S.At_Border or else Known_At (S, S.First) then Record_Size else Record_Size + 2);
+     (if S.At_Border or else Known_At (S, S.First) then Record_Size
+      elsif Known_At (S, S.First + 1) then Record_Size + 1
+      else Record_Size + 2);
 
    --  A byte may have been lost in a stream without pauses. Then events are read in the wrong place from there on: their
    --  numbers are unknown, while known ones begin the same few bytes later each time. Once that has happened often enough,
@@ -294,7 +297,7 @@ package body Devices.Monitor is
       Count : Natural;
    begin
       if Quiet >= (if S.Mode = Events and then S.Run = 0 and then Known_At (S, S.First) then Long_Pause else Pause) then
-         if S.Run = 0 and then S.Last - S.First + 1 = Record_Size then
+         if S.Run = 0 and then S.Last - S.First + 1 >= Record_Size then
             Add_Event (S, Rows);                --  whole, and only waited for what might follow
          end if;
          Flush (S, Rows);

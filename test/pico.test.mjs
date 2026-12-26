@@ -32,6 +32,12 @@ test('what goes wrong is said in plain words', async () => {
   const h = new FakePico({ halted: true }); await write(h, image(600)); assert.ok(h.rebooted, 'a halted interface is put in order')
   await assert.rejects(write(new FakePico(), new Uint8Array(2 * 1024 * 1024 + 1)), e => /too large/.test(e.title))
 })
+test('what stopped the upload is said, even if the Pico cannot be opened again to erase the first sector', async () => {
+  for (let k = 6; k < 12; k++) {                                                                           // the transfers of WRITE and READ
+    const d = new FakePico({ hangAt: k }), open = d.open.bind(d); d.open = async () => { d.trouble.deny = d.count > 0; return open() }
+    await assert.rejects(write(d, image(600), undefined, { patience: 40 }), e => e.title === 'The upload stopped' && /At "(Write|Compare)"/.test(e.message), `stopped at ${k}`)
+  }
+})
 test('the reason comes from the Pico', async () => {
   const d = new FakePico(), out = d.transferOut.bind(d); d.transferOut = (n, x) => { if (x.byteLength === 32 && new DataView(x).getUint8(8) === 5) new DataView(x).setUint8(9, 4); return out(n, x) }
   await assert.rejects(write(d, image(600)), e => e.title === 'The upload stopped' && /At "Write": wrong command length/.test(e.message))

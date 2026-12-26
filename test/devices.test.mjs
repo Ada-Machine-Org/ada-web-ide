@@ -56,6 +56,8 @@ test('the monitor finds the events of Machine.Blocking.Log_Sink in the bytes', a
     assert.deepEqual(r.filter(x => x[0] !== 'bytes'), Array(5).fill(['Info', 0x1000, 2508]), `from byte ${cut}, ${size} at a time`)
   }
   f = await decoder(); assert.deepEqual([...f(event(0x7fff, 1)), ...f(null, 60)], [['Info', 0x7fff, 1]], 'a first event that is not declared')
+  f = await decoder(); assert.deepEqual([...f([1, ...event(0x1000, 1)]), ...f(null, 60)], [['bytes', '01'], ['Info', 0x1000, 1]], 'one byte before a known event, then a pause')
+  f = await decoder(); assert.deepEqual([...f([...event(0x7fff, 1), 2]), ...f(null, 60)], [['Info', 0x7fff, 1], ['bytes', '02']], 'a pause one byte after an event that is not declared')
   f = await decoder(); f(event(0x1000)); assert.deepEqual(f(event(0x1000, 5).slice(0, 4)), []); assert.deepEqual(f(event(0x1000, 5).slice(4), 100), [['Info', 0x1000, 5]], 'a page that was busy loses no event'); f(event(0x1000).slice(0, 5)); assert.deepEqual(f(event(0x1002), 500), [['bytes', '02 10 00 00 00'], ['Info', 0x1002, 0]])
 })
 test('after a lost byte in a stream without pauses, the events are found again', async () => {
