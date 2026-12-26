@@ -67,6 +67,20 @@ test('a key survives edits elsewhere', () => {
   const p = figures('uno'), of = () => [...keys(analyse(p, data).worlds.get('uno')).values()].filter(k => k.startsWith('figures.add')), a = of(); assert.equal(a.length, 4)
   p.docs['figures#body'] = p.docs['figures#body'].replace('Sink := N;', 'Sink := N + 1; Sink := N;'); assert.deepEqual(of(), a)
 })
+/** An ELF file for Thumb with one subprogram, "made", of these instructions. */
+function thumb(...code) {
+  const b = new DataView(new ArrayBuffer(300)), names = '\0made\0', part = (i, category, flags, offset, size, link) => [0, category, flags, 0, offset, size, link].forEach((x, k) => b.setUint32(100 + 40 * i + 4 * k, x, true))
+  b.setUint32(0, 0x464c457f, true); b.setUint8(4, 1); b.setUint8(5, 1); b.setUint16(18, 40, true); b.setUint32(32, 100, true); b.setUint16(46, 40, true); b.setUint16(48, 4, true); code.forEach((x, i) => b.setUint16(52 + 2 * i, x, true))
+  part(1, 1, 4, 52, 2 * code.length, 0); part(2, 2, 0, 260, 32, 3); part(3, 3, 0, 292, names.length, 0); [...names].forEach((c, i) => b.setUint8(292 + i, c.charCodeAt(0)))
+  b.setUint32(276, 1, true); b.setUint32(280, 1, true); b.setUint32(284, 2 * code.length, true); b.setUint8(288, 0x12); b.setUint16(290, 1, true); return new Uint8Array(b.buffer)
+}
+test('arithmetic with the smallest integer does not stop the analysis', async () => {
+  const m = await load('costs'), made = (...code) => m.exchange('analyse', { declared: [] }, thumb(...code)).value.subprograms[0]
+  // movs r0, #1; lsls r0, r0, #31 and then: negs r0, r0 | subs r1, r1, r0 with r1 = 0 | add sp, r0; push {r4}
+  const usual = made(0xb510, 0xbd10); assert.equal(usual.stack, 8); assert.equal(usual.dynamic, false)
+  for (const rest of [[0x4240], [0x2100, 0x1a09]]) { const s = made(0x2001, 0x07c0, ...rest, 0x4770); assert.equal(s.stack, 0); assert.equal(s.dynamic, false) }
+  for (const to of [[], [0x3801]]) { const s = made(0x2001, 0x07c0, ...to, 0x4485, 0xb410, 0x4770); assert.equal(s.stack, 4); assert.equal(s.dynamic, true, 'no such stack exists') }
+})
 test('what is not a program for these processors is refused', async () => {
   const m = await load('costs'); assert.throws(() => m.exchange('analyse', {}, new Uint8Array(100)), /not a 32-bit little-endian ELF file/); assert.throws(() => m.exchange('analyse', {}, new Uint8Array(0)), /ELF/)
 })

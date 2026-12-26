@@ -38,9 +38,12 @@ package body Stack_Flow with SPARK_Mode => Off is
    LR : constant := 14;
    PC : constant := 15;
 
+   Most : constant := 2 ** 24;                              --  no stack of these processors is as large, in bytes
+
    function To_Integer (W : Word) return Integer is (if W < 2 ** 31 then Integer (W) else -Integer (not W) - 1);
    function To_Word (I : Integer) return Word is (if I >= 0 then Word (I) else not Word (-(I + 1)));
    function Sum (A, B : Integer) return Integer is (To_Integer (To_Word (A) + To_Word (B)));
+   function Difference (A, B : Integer) return Integer is (To_Integer (To_Word (A) - To_Word (B)));
    function Bits (W : Word; First, Count : Natural) return Natural
      is (Natural (Shift_Right (W, First) and (2 ** Count - 1)));
 
@@ -230,7 +233,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          begin
             if N /= SP then
                S.R (N) := V;
-            elsif V.Kind = Stack then
+            elsif V.Kind = Stack and then V.Amount in -Most .. Most then
                S.Depth := -V.Amount;
                Note_Depth (A, S.Depth);
             else
@@ -242,7 +245,7 @@ package body Stack_Flow with SPARK_Mode => Off is
            (if X.Kind in Fixed | Stack and then Y.Kind = Fixed then (X.Kind, Sum (X.Amount, Y.Amount), 0)
             elsif X.Kind = Fixed and then Y.Kind = Stack then (Stack, Sum (X.Amount, Y.Amount), 0) else (others => <>));
          function Minus (X, Y : Value) return Value is
-           (if X.Kind in Fixed | Stack and then Y.Kind = Fixed then (X.Kind, Sum (X.Amount, -Y.Amount), 0)
+           (if X.Kind in Fixed | Stack and then Y.Kind = Fixed then (X.Kind, Difference (X.Amount, Y.Amount), 0)
             else (others => <>));
          function Number (N : Integer) return Value is ((Fixed, N, 0));
 
@@ -301,7 +304,7 @@ package body Stack_Flow with SPARK_Mode => Off is
                      when 8 | 10 | 11 => null;              --  tst, cmp, cmn
                      --  neg
                      when 9      =>
-                       S.R (Rd) := (if S.R (Rs).Kind = Fixed then Number (Sum (0, -S.R (Rs).Amount))
+                       S.R (Rd) := (if S.R (Rs).Kind = Fixed then Number (Difference (0, S.R (Rs).Amount))
                                     else (others => <>));
                      when 15     =>
                        S.R (Rd) := (if S.R (Rs).Kind = Fixed then Number (To_Integer (not To_Word (S.R (Rs).Amount)))
