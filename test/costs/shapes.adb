@@ -67,6 +67,9 @@ package body Shapes is
       end loop;
    end Say;
 
+   function Ping (N : Integer) return Integer is (if N = 0 then Sink else Pong (N - 1));
+   function Pong (N : Integer) return Integer is (if N = 0 then Sink + 1 else Ping (N - 1));
+
    procedure All_Of_Them (N : Integer) is
    begin
       for I in 0 .. 8 loop
@@ -78,5 +81,6 @@ package body Shapes is
       Sink := Integer (Ratio (Float (N), 3.0)) + Integer (Ratio (Long_Float (N), 3.0))
         + Integer (Ratio (Long_Long_Integer (N) * 1_000_000_007, 12_345_678_901) mod 1000);
       Say (N);
+      Sink := Ping (N) mod 1000;
    end All_Of_Them;
 end Shapes;

@@ -17,6 +17,20 @@ package Jobs is
       Two : Tiny (3);
    end record;
    D : Pair;
+   type Base is tagged limited record
+      First : Plain;
+   end record;
+   type More is new Base with record
+      Second : Plain;
+   end record;
+   E : More;
+   type Variants (Large : Boolean) is limited record
+      case Large is
+         when True  => Extra : Plain;
+         when False => null;
+      end case;
+   end record;
+   F : Variants (True);
    task type Sized (Room : Integer) with Storage_Size => Room;
    A : Sized (900);                                   --  known only when the program runs
 

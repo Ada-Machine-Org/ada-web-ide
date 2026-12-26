@@ -42,8 +42,8 @@
 --                   from instances, that of the deepest.
 --                   stacks: the tasks of this declaration, count more than one for an array; empty if the sizes could not
 --                   be found, because they are only known at run time. size: Storage_Size as the runtime takes it.
---                   fits: "yes", "no", "failing" (only too small once a check fails), "unknown" (total is a lower bound
---                   below the size, or without limit)
+--                   fits: "yes", "no", "failing" (only too small once a check fails), "unknown" (the need, or the
+--                   need once a check fails, is a lower bound below the size or without limit)
 --    start, only in programs with tasks and with room: { total, atLeast, why, failing, saved, fits } of the stack the
 --    program starts on, for elaboration and the start procedure
 --  All stack figures are in bytes. With "recursion", path ends where the circle closes.

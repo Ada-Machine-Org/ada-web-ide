@@ -32,7 +32,7 @@ const room = (c, x, k) => x.total === null ? `may need more than its ${bytes(k.s
   no: () => `needs ${depth(x)} bytes of stack${x.atLeast ? ` (${reasons(c, x)})` : ''}, but has only ${num(k.size)}`,
   failing: () => `uses at most ${num(x.total)} of its ${bytes(k.size)} of stack, but ${depth(x.failing)} if a check fails`,
   yes: () => `uses at most ${num(x.total)} of its ${bytes(k.size)} of stack`,
-  unknown: () => `uses at least ${num(x.total)} of its ${bytes(k.size)} of stack (${reasons(c, x)})`,
+  unknown: () => x.atLeast ? `uses at least ${num(x.total)} of its ${bytes(k.size)} of stack (${reasons(c, x)})` : `uses at most ${num(x.total)} of its ${bytes(k.size)} of stack; ${depth(x.failing)} if a check fails (${reasons(c, x.failing)})`,
 }[k.fits]())
 const several = (k, l) => l.length > 1 || k.count > 1 ? `${k.name}${k.count > 1 ? ` (${k.count} tasks)` : ''} ` : ''
 /** The stacks of a declared task, or of the tasks of its type, as text. */
@@ -78,7 +78,7 @@ function tasks(app, c, all, w) {
     const go = () => app.goto(w.completion.get(s) || s); if (d.task.stacks.length) for (const x of d.task.stacks) rows.push([x.name + (x.count > 1 ? ` (${x.count} tasks)` : ''), go, d.task, x]); else rows.push([path(s), go, d.task, null]) }
   const fails = rows.some(r => r[2].failing), saved = c.start?.saved ?? rows[0]?.[2].saved
   return rows.length ? [h('table.cost', { id: 'stacks' }, h('caption', 'Stack of each task, in bytes'), h('thead', h('tr', ['Task', 'Has', 'Needs', fails && 'If a check fails', 'Result', 'Why not certain'].filter(Boolean).map(x => h(/^(Has|Needs|If)/.test(x) ? 'th.n' : 'th', { scope: 'col' }, x)))),
-    h('tbody', rows.map(([name, go, x, k]) => h('tr', h('td', go ? h('button.link', { onclick: go }, name) : name), h('td.n', k ? num(k.size) : 'not known'), h('td.n', depth(x)), fails && h('td.n', x.failing ? depth(x.failing) : ''), h('td', { class: k?.fits === 'no' || k?.fits === 'failing' ? 'short' : '' }, k ? FITS[k.fits] : 'not compared'), h('td.dim', reasons(c, x)))))),
+    h('tbody', rows.map(([name, go, x, k]) => h('tr', h('td', go ? h('button.link', { onclick: go }, name) : name), h('td.n', k ? num(k.size) : 'not known'), h('td.n', depth(x)), fails && h('td.n', x.failing ? depth(x.failing) : ''), h('td', { class: k?.fits === 'no' || k?.fits === 'failing' ? 'short' : '' }, k ? FITS[k.fits] : 'not compared'), h('td.dim', reasons(c, x) || (x.failing ? reasons(c, x.failing) : '')))))),
     rows.some(r => r[3]?.fits === 'no') && h('p.note', 'A stack is too small. The program does not notice that: the task overwrites other variables. Give the task a larger Storage_Size, or make its variables smaller.'),
     h('p.dim.fine', `The needs include what the runtime adds to each task, and ${bytes(saved)} that an interrupt or a change of tasks saves there. Interrupt handlers are not included; they share a stack of their own, which is not compared. Tasks in crates are not listed.`)] : null
 }

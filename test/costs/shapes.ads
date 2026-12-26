@@ -10,5 +10,7 @@ package Shapes is
    function Ratio (A, B : Long_Float) return Long_Float with No_Inline;
    function Ratio (A, B : Long_Long_Integer) return Long_Long_Integer with No_Inline;
    procedure Say (N : Integer) with No_Inline;                       --  text
+   function Ping (N : Integer) return Integer with No_Inline;         --  this one and the next end with jumps to each other
+   function Pong (N : Integer) return Integer with No_Inline;
    procedure All_Of_Them (N : Integer);
 end Shapes;

@@ -248,8 +248,13 @@ package body Stack_Flow with SPARK_Mode => Off is
       end Go;
 
       --  Follows a jump. One to the start of another subprogram is noted as a call too, for the path that is shown.
+      --  Code that is not in the file, such as the ROM of the chip, is an unknown place.
       procedure Jump (Target : Word; S : State) is
       begin
+         if not Is_Code (Target) then
+            Add_Call (0, False, S.Depth);
+            return;
+         end if;
          if not Inside (Target) and then Starting (Target) /= None then
             Add_Call (Target, True, S.Depth, Jump => True);
          end if;
@@ -267,11 +272,15 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Switch;
 
-      --  The last instruction of a subprogram was a call: it does not return. Subprograms without a size may run into
-      --  the next one.
+      --  If the last instruction of a subprogram is a call, it does not return. This also holds in those that Self jumps
+      --  to. Subprograms without a size may run into the next one.
       procedure After_Call (Address, Next : Word; S : State) is
+         H : constant Integer := (if Inside (Address) then None else Holder (Address));
+         Last : constant Boolean := (if Inside (Address) then Self.Sized and then not Inside (Next)
+                                     else H /= None and then Subprograms (H).Sized
+                                       and then Next = Subprograms (H).Address + Word (Subprograms (H).Size));
       begin
-         if Inside (Next) or else not Inside (Address) or else not Self.Sized then
+         if not Last then
             Go (Next, S);
          end if;
       end After_Call;
@@ -908,6 +917,15 @@ package body Stack_Flow with SPARK_Mode => Off is
             R.Strange := True;
          end Stranger;
 
+         --  On to the next instruction. If data stands there, somebody wrote an instruction as a number.
+         procedure Go_On is
+         begin
+            if not Is_Code (Next) then
+               Stranger;
+            end if;
+            Go (Next, S);
+         end Go_On;
+
          --  What a call may change by the calling convention: ra, t0 to t6, a0 to a7. A return address in one of the
          --  others than ra stays: code that uses it after a call knows that the callee leaves it alone, as libgcc's
          --  division does.
@@ -988,7 +1006,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          procedure Branch (By : Integer) is
          begin
             Jump (Offset (A, By), S);
-            Go (Next, S);
+            Go_On;
          end Branch;
 
          function Bit (N : Natural) return Natural is (Bits (I, N, 1));
@@ -1075,7 +1093,7 @@ package body Stack_Flow with SPARK_Mode => Off is
                   end if;
                when others => Stranger;                     --  floating point, or later extensions
             end case;
-            Go (Next, S);
+            Go_On;
          end Compressed;
 
          Rd  : constant Natural := Bits (I, 7, 5);
@@ -1103,15 +1121,25 @@ package body Stack_Flow with SPARK_Mode => Off is
                Leave_By (Rd, X, Immediate);
                return;
             when 2#1100011# =>
+               if F3 in 2 | 3 then
+                  Stranger;
+               end if;
                Branch (Signed (4096 * Bit (31) + 2048 * Bit (7) + 32 * Bits (I, 25, 6) + 2 * Bits (I, 8, 4), 13));
                return;
             when 2#0000011# =>
                if F3 = 2 then
                   Load (Rd, X, Immediate);
                else
+                  if F3 in 3 | 6 | 7 then                                                          --  of 64-bit processors
+                     Stranger;
+                  end if;
                   Set (Rd, (others => <>));
                end if;
-            when 2#0100011# | 2#0001111# => null;                                                  --  stores, fences
+            when 2#0001111# => null;                                                               --  fences
+            when 2#0100011# =>                                                                     --  stores
+               if F3 > 2 then
+                  Stranger;
+               end if;
             when 2#0010011# =>
                if F3 in 1 | 5 then                                                                 --  shifts
                   if F7 = 0 or else (Other and then F3 = 5) then
@@ -1158,7 +1186,7 @@ package body Stack_Flow with SPARK_Mode => Off is
                   Set (Rd, (others => <>));
                end if;
          end case;
-         Go (Next, S);
+         Go_On;
       end RISC_V_Step;
 
       --  Looks at all that waits in the queue, and at what that leads to
@@ -1204,6 +1232,7 @@ package body Stack_Flow with SPARK_Mode => Off is
             Start.R (RA) := (Back, 0, 0);
             Start.R (T0) := (Back, 0, 0);                   --  for helpers that are called with "jal t0"
       end case;
+      R.Strange := Processor = RISC_V and then Self.Size > 0 and then not Is_Code (Self.Address);      --  see Go_On
       Go (Self.Address, Start);
       loop
          Work_Off;

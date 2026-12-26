@@ -173,6 +173,22 @@ package body Costs is
       return S;
    end Title;
 
+   --  The same for the name of a Task_Stack: "Jobs.D.One" for jobs__d.one
+   function Task_Title (Name : String) return String is
+      Dot : constant Natural := Index (Name, ".");
+      S   : String := (if Dot = 0 then "" else Name (Dot .. Name'Last));
+   begin
+      if Dot = 0 then
+         return Title (Name);
+      end if;
+      for I in S'First + 1 .. S'Last loop
+         if S (I - 1) in '.' | '_' then
+            S (I) := To_Upper (S (I));
+         end if;
+      end loop;
+      return Title (Name (Name'First .. Dot - 1)) & S;
+   end Task_Title;
+
    --  Stack -----------------------------------------------------------------------------------------------------------
 
    --  the return address: AVR's call pushes it, Thumb's and RISC-V's leave it in a register
@@ -313,11 +329,11 @@ package body Costs is
       end return;
    end Needs;
 
-   --  Whether a stack of Size bytes is enough. "no" also holds for a lower bound that is beyond it.
+   --  Whether a stack of Size bytes is enough, also when a check fails. "no" also holds for a lower bound that is beyond it.
    function Fits (Whole : Bounds; Size : Natural) return String is
      (if Whole (Usual).Total > Size then "no"
       elsif Whole (Failing).Total > Size then "failing"
-      elsif (for some W of Whole (Usual).Why => W /= None) then "unknown" else "yes");
+      elsif (for some B of Whole => (for some W of B.Why => W /= None)) then "unknown" else "yes");
 
    function At_Least (B : Bound) return Boolean
      is (B.Why (Recursion) = None and then (for some W of B.Why => W /= None));
@@ -476,7 +492,7 @@ package body Costs is
                   declare
                      O : constant JSON.Value := JSON.New_Object;
                   begin
-                     O.Set ("name", Title (To_String (T.Name)));
+                     O.Set ("name", Task_Title (To_String (T.Name)));
                      O.Set ("count", T.Count);
                      O.Set ("size", T.Size);
                      O.Set ("address", JSON.To_Value (JSON.Number (T.Address)));

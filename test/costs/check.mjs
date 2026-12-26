@@ -36,7 +36,7 @@ for (const f of files) {
   const r = riscv ? sh('node', [here + 'stack-esp32c3.mjs', f, process.env.SECONDS || '20'], env) : !avr ? sh('node', ['--import', here + 'stack-pico.mjs', here + '../../experiments/native-compiler/run-pico.mjs', f, out, '0x60', secs], env)
     : sensor ? sh(tmp + '/harness', ['--bus', /spi/.test(name) ? 'spi' : 'i2c', '--chip-id', '0x60', '--out', out, '--max-cycles', String(secs * 16e6), f], env) : sh(tmp + '/led', [f, secs], env)
   if (!existsSync(result)) { wrong(name, 'did not run', r.stderr.slice(0, 300)); continue }
-  const seen = avr ? readFileSync(result, 'utf8').trim().split('\n').map(l => l.split(' ').map(Number)) : Object.entries(JSON.parse(readFileSync(result))).map(([a, [d, c]]) => [+a, d, c]); let worst = ''
+  const seen = avr ? readFileSync(result, 'utf8').trim().split('\n').map(l => l.split(' ').map(Number)) : Object.entries(JSON.parse(readFileSync(result))).map(([a, [d, c]]) => [+a, d, c]); let worst = ''; if (!seen.length) wrong(name, 'nothing was measured', r.stderr.slice(0, 300))
   const failed = seen.some(([a]) => at.get(a)?.name === '__gnat_last_chance_handler')
   for (const [a, d] of seen) {
     let s = at.get(a); if (!s) continue

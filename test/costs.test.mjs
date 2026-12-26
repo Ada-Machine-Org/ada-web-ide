@@ -92,12 +92,15 @@ test('RISC-V: how the stack pointer moves, and what is not known', async () => {
   const by = see(0x40a10133, RET); assert.ok(by.dynamic); assert.ok(by.atLeast); assert.deepEqual(by.why.map(x => x.what), ['data'])      // sub sp,sp,a0
   const at = see(0x1101, 0x9502, up, RET); assert.equal(at.stack, 32); assert.ok(at.atLeast); assert.deepEqual(at.why.map(x => x.what), ['calls'])      // jalr a0
   const odd = see(0x1101, 0x0000000b, up, RET); assert.ok(odd.atLeast); assert.deepEqual(odd.why.map(x => x.what), ['unknown'])      // an instruction of some other chip
+  for (const x of [i(0, 10, 3, 10, 0x03), i(0, 10, 7, 10, 0x03), 0x00a53023, 0x00a52263]) assert.deepEqual(see(0x1101, x, up, RET).why.map(x => x.what), ['unknown'], x.toString(16))      // ld, a load and a branch that do not exist, sd
+  const rom = see(0x400007b7, i(0x40, 15, 0, 0, 0x67)); assert.ok(rom.atLeast, 'a jump into the ROM'); assert.deepEqual(rom.why.map(x => x.what), ['calls'])
   const to = see(0x1101, 0x8502, up, RET); assert.ok(to.atLeast, 'jr a0 may go anywhere')
 })
 test('RISC-V: tables of jumps, large frames, alignment, calls at the end, arithmetic of the runtime', async () => {
   const c = await costs(example('shapes', 'esp32c3'), 'esp32c3'), { one } = c, by = n => c.all.find(s => s.name === n)
   for (const [k, stack] of [['shapes.choose', 16], ['shapes.page', 4016], ['shapes.lined_up', 176], ['shapes.last', 0]]) { assert.equal(one(k).stack, stack, k); assert.equal(one(k).atLeast, false, k); assert.equal(one(k).dynamic, false, k) }
   assert.equal(one('shapes.choose').total, 16 + one('shapes.page').total, 'the table leads to every case'); assert.equal(one('shapes.last').total, one('figures.large').total, 'a jump at the end leaves nothing on the stack')
+  for (const k of ['shapes.ping', 'shapes.pong']) { assert.equal(one(k).total, 16, k); assert.equal(one(k).atLeast, false, k) }      // jumps back and forth
   assert.deepEqual(one('shapes.hand_over').why.map(x => x.what), ['calls']); assert.ok(one('shapes.hand_over').atLeast)
   for (const k of ['__divsf3', '__divdf3', '__muldf3', '__divdi3', '__moddi3', '__adddf3']) { assert.equal(by(k).atLeast, false, k); assert.ok(by(k).instructions > 100, k) }
   assert.ok(!c.all.some(s => s.why.some(w => w.what === 'unknown')))
@@ -106,12 +109,22 @@ test('stacks of tasks', async () => {
   const c = await costs(example('jobs', 'pico', 'light-tasking'), 'pico'), task = k => c.find(`jobs.${k} (`).task, told = k => task(k).stacks.map(({ name, count, size, fits }) => [name, count, size, fits])
   assert.deepEqual(told('bare'), [['Jobs.Bare', 1, 4096, 'yes']], 'the default of the runtime'); assert.deepEqual(told('counted'), [['Jobs.Counted', 1, 1536, 'yes']]); assert.deepEqual(told('short'), [['Jobs.Short', 1, 1024, 'no']])
   assert.deepEqual(told('endless'), [['Jobs.Endless', 1, 2048, 'unknown']]); assert.equal(task('endless').total, null); assert.deepEqual(task('endless').why.map(x => x.what), ['recursion'])
-  assert.deepEqual(told('plain'), [['Jobs.C', 3, 700, 'yes'], ['Jobs.D', 1, 700, 'yes']]); assert.deepEqual(told('shops.clerk'), [['Jobs.Shop.Clerk', 1, 800, 'yes']])
-  for (const k of ['tiny', 'sized']) { assert.deepEqual(told(k), [], 'known only when the program runs'); assert.ok(task(k).total > 0) }
+  assert.deepEqual(told('plain'), [['Jobs.C', 3, 700, 'yes'], ['Jobs.D.One', 1, 700, 'yes'], ['Jobs.E.First', 1, 700, 'yes'], ['Jobs.E.Second', 1, 700, 'yes'], ['Jobs.F.Extra', 1, 700, 'yes']], 'also what a tagged type inherits, and in a variant'); assert.deepEqual(told('shops.clerk'), [['Jobs.Shop.Clerk', 1, 800, 'yes']])
+  assert.deepEqual(told('tiny'), [['Jobs.D.Two', 1, 512, 'yes']], 'a discriminant that does not matter, and the least the runtime takes'); assert.deepEqual(told('sized'), [], 'known only when the program runs'); assert.ok(task('sized').total > 0)
   // More than the body: the runtime's part around it, and 36 bytes that an interrupt saves
   const body = c.one('jobs.bare'); assert.equal(task('bare').saved, 36); assert.ok(task('bare').total > body.total + 36); assert.equal(task('bare').atLeast, false); assert.equal(c.one('jobs.wait').name, 'jobs__wait'); assert.equal(c.find('jobs.wait (').task, undefined)
   assert.ok(c.start.atLeast && c.start.total > 36 && c.start.fits === 'unknown'); assert.ok(c.start.why.length)
   const none = await costs(example('figures', 'pico'), 'pico'); assert.equal(none.start, undefined)
+})
+test('it is not certain that a stack fits if the need after a failed check has no limit', async () => {
+  const p = project('blink', ['pico'], 'light-tasking'); p.docs['main#body'] = 'with Odd;\nprocedure Main is\nbegin\n   loop\n      Odd.V := Odd.V / 2;\n   end loop;\nend Main;\n'
+  p.docs['odd#spec'] = 'with System;\npackage Odd is\n   V : Integer := 0 with Volatile;\n   task Fast with Storage_Size => 1024;\n   procedure Handle (M : System.Address; L : Integer) with Export, Convention => C, External_Name => "__gnat_last_chance_handler", No_Return;\nend Odd;\n'
+  p.docs['odd#body'] = 'package body Odd is\n   function Again (N : Integer) return Integer with No_Inline;\n   function Again (N : Integer) return Integer is (if N < 2 then V else Again (N - 1) * V + Again (N - 2));\n   procedure Handle (M : System.Address; L : Integer) is\n   begin\n      loop\n         V := Again (L);\n      end loop;\n   end Handle;\n   task body Fast is\n   begin\n      loop\n         V := V + 1;\n      end loop;\n   end Fast;\nend Odd;\n'
+  const t = (await costs(p, 'pico')).find('odd.fast').task; assert.equal(t.atLeast, false); assert.ok(t.total < 1024); assert.equal(t.failing.total, null); assert.deepEqual(t.stacks.map(k => k.fits), ['unknown'])
+})
+test('RISC-V: an instruction written as a number', async () => {
+  const p = project('blink', ['esp32c3'], 'light'); p.docs['main#body'] = 'with System.Machine_Code;\nprocedure Main is\n   procedure Odd with No_Inline;\n   procedure Odd is\n   begin\n      System.Machine_Code.Asm (".word 0x0000000b", Volatile => True);\n   end Odd;\n   procedure Later (N : Integer) with No_Inline;\n   procedure Later (N : Integer) is\n   begin\n      System.Machine_Code.Asm ("mv a5, a0" & ASCII.LF & ".word 0x0000000b", Volatile => True);\n   end Later;\nbegin\n   Odd;\n   Later (1);\nend Main;\n'
+  const c = await costs(p, 'esp32c3'); for (const k of ['main.odd', 'main.later']) { const s = c.one(k); assert.ok(s.atLeast, k); assert.deepEqual(s.why.map(x => x.what), ['unknown'], k) }
 })
 test('what is not a program for these processors is refused', async () => {
   const m = await load('costs'); assert.throws(() => m.exchange('analyse', {}, new Uint8Array(100)), /not a 32-bit little-endian ELF file/); assert.throws(() => m.exchange('analyse', {}, new Uint8Array(0)), /ELF/)

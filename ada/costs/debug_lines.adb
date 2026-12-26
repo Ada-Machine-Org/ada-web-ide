@@ -16,6 +16,8 @@ package body Debug_Lines with SPARK_Mode => Off is
    Tag_Structure          : constant := 16#13#;
    Tag_Typedef            : constant := 16#16#;
    Tag_Range              : constant := 16#21#;
+   Tag_Variant            : constant := 16#19#;
+   Tag_Variant_Part       : constant := 16#33#;
    Tag_Variable           : constant := 16#34#;
    At_Location            : constant := 16#02#;
    At_Name                : constant := 16#03#;
@@ -315,7 +317,9 @@ package body Debug_Lines with SPARK_Mode => Off is
                         It.File := Known (File);
                      end if;
                      Items.Include (Here, It);
-                  elsif Tag in Tag_Array | Tag_Member | Tag_Structure | Tag_Typedef | Tag_Range | Tag_Variable then
+                  elsif Tag in Tag_Array | Tag_Member | Tag_Structure | Tag_Typedef | Tag_Range | Tag_Variable
+                    | Tag_Variant | Tag_Variant_Part
+                  then
                      Form_Of.Tag := Tag;
                      Form_Of.Name := It.Name;
                      Form_Of.Line := It.Line;
@@ -366,6 +370,12 @@ package body Debug_Lines with SPARK_Mode => Off is
             return (if Any then Result else 0);
          end Elements;
 
+         --  Whether the component M belongs to the record at Of_Type, also in a variant of it
+         function Is_Part (M : Shape) return Boolean is
+           (M.Parent = Of_Type
+            or else (Shapes.Contains (M.Parent) and then Shapes (M.Parent).Tag in Tag_Variant | Tag_Variant_Part
+                     and then Is_Part (Shapes (M.Parent))));
+
          C : Shape_Maps.Cursor;
       begin
          if Level > 8 or else not Shapes.Contains (Of_Type) then
@@ -382,16 +392,20 @@ package body Debug_Lines with SPARK_Mode => Off is
                --  The components follow their record; types may stand between them.
                C := Shapes.Ceiling (Of_Type + 1);
                while Shape_Maps.Has_Element (C) and then Shapes (C).Parent >= Of_Type loop
-                  if Shapes (C).Parent = Of_Type and then Shapes (C).Tag = Tag_Member then
+                  if Shapes (C).Tag = Tag_Member and then Is_Part (Shapes (C)) then
                      if To_String (Shapes (C).Name) = "_stack" then
                         if Shapes.Contains (Shapes (C).Of_Type) and then Shapes (Shapes (C).Of_Type).Tag = Tag_Array then
                            Number := Elements (Shapes (C).Of_Type);
                            if Number > 0 then
-                              Stacks.Append (Task_Stack'(To_Unbounded_String (Path), Shapes (Of_Type).File,
-                                                         Shapes (Of_Type).Line, Count, Number,
+                              --  The place of the component is that of the task type. The record of a task with
+                              --  discriminants is a subtype and has the place of the variable.
+                              Stacks.Append (Task_Stack'(To_Unbounded_String (Path), Shapes (C).File,
+                                                         Shapes (C).Line, Count, Number,
                                                          Address + Shapes (C).Address));
                            end if;
                         end if;
+                     elsif To_String (Shapes (C).Name) = "_parent" then            --  what a tagged type inherits
+                        Look (Shapes (C).Of_Type, Path, Address + Shapes (C).Address, Count, Level + 1);
                      elsif Length (Shapes (C).Name) > 0 and then Element (Shapes (C).Name, 1) /= '_' then
                         Look (Shapes (C).Of_Type, Path & "." & To_String (Shapes (C).Name),
                               Address + Shapes (C).Address, Count, Level + 1);
