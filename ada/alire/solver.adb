@@ -217,6 +217,7 @@ package body Solver is
                      return;
                   end if;
                elsif Chosen.Contains (Crate) then               --  see Reuse
+                  Blame.Include (+Chosen (Crate).Crate);        --  another crate may stand for it
                   return;
                end if;
                Tries := Tries + 1;

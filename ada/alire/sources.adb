@@ -33,7 +33,7 @@ package body Sources is
       L : Lists.Vector := Split (Base, '/');
    begin
       if Starts (Relative, Projects.Root) then
-         return Joined ("", Relative (Relative'First + Projects.Root'Length .. Relative'Last));
+         return Joined ("", "./" & Relative (Relative'First + Projects.Root'Length .. Relative'Last));
       elsif Starts (Relative, "/") or else Contains (Relative, ":") then
          raise Outside;
       end if;
@@ -199,7 +199,7 @@ package body Sources is
                   if Ends (D, "**") then
                      Below.Append ("/" & Joined (Directory (Path), D (D'First .. D'Last - 2)));
                   elsif Ends (D, "/*") then
-                     Above.Append ("/" & Joined (Directory (Path), D (D'First .. D'Last - 2)));
+                     Above.Append ("/" & Joined (Directory (Path), D (D'First .. D'Last - 1)));
                   elsif Contains (D, "*") then
                      raise Refused with "its project file " & Base (Path) & " chooses folders by the pattern " & D;
                   else

@@ -100,6 +100,8 @@ test('what a crate forbids holds in whatever order the crates are looked at', ()
   // Who provides and forbids a name wants to be the only one with it, as in Alire.
   const only = one({ provides: ['clock=1.0.0'], forbids: ['clock'] }); for (const got of both({ only, timer }, 'only', 'timer')) assert.equal(got, 'only 1.0.0, timer 1.0.0')
   for (const why of both({ only, arm }, 'only', 'arm')) assert.match(why, /cannot be used together with/)
+  // A crate cannot come in while another one stands for its name, so that one has to go.
+  const roots = ['esp', 'arm', 'clock'], esp = one({ provides: ['arm=1.0.0'] }); for (const l of [roots, [...roots].reverse()]) assert.equal(solve({ esp, arm }, l), 'arm 1.0.0, esp 1.0.0')
 })
 
 /** The plan for one crate from its files. */
@@ -122,8 +124,9 @@ test('project files: names without dots, folders left out, folders of other proj
   assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use ("src/*");'), ...src })), ['y.ads'])
   // The folder of a project stays the same wherever it is used, also in its variables.
   const s = { 'sub/s.gpr': 'project S is\n Here := Project\'Project_Dir & "src";\n for Source_Files use ();\nend S;', 'sub/src/x.ads': x, 'src/no.ads': x }
-  for (const dir of ["S'Project_Dir & \"src\"", 'S.Here', "Project'Project_Dir & \"sub/src\""]) assert.deepEqual(names(plan({ 'x.gpr': 'with "sub/s.gpr";\n' + g(`for Source_Dirs use (${dir});`), ...s })), ['x.ads'], dir)
+  for (const dir of ["S'Project_Dir & \"src\"", "S'Project_Dir & \"/src\"", 'S.Here', "Project'Project_Dir & \"sub/src\""]) assert.deepEqual(names(plan({ 'x.gpr': 'with "sub/s.gpr";\n' + g(`for Source_Dirs use (${dir});`), ...s })), ['x.ads'], dir)
   assert.match(plan({ 'x.gpr': g('for Source_Dirs use (Project\'Project_Dir & "../src");'), ...src }).refuse, /outside the crate/)
+  assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use (Project\'Project_Dir & "*");'), ...src })), ['x.ads'])
   assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use Split ("src-, src-a", ", ");'), 'src-/x.ads': x, 'src-a/y.ads': x })), ['x.ads', 'y.ads'])
   assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use External_As_List ("DIRS", "::");'), 'one/x.ads': x, 'two/y.ads': x }, '[gpr-set-externals]\nDIRS = "::one::two"\n')), ['x.ads', 'y.ads'])
 })
