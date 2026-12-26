@@ -11,12 +11,14 @@ import { derived, addCI } from './delivery.js'
 import { addCrate, restore as restoreCrates, complete, crateMenu } from './crates.js'
 import * as R from '../ada/refactor.js'
 import { format } from '../ada/format.js'
+import { lex } from '../ada/syntax.js'
 import { signature } from '../ada/model.js'
 import { docId, docInfo } from '../platform/project.js'
 import { program, place, merge, misfit, doubtful, tasking } from '../platform/program.js'
 import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
 import * as costs from './costs.js'
+import { Shared, fromAddress } from './share.js'
 import * as pico from '../device/pico.js'
 import { espUpload } from './esp-upload.js'
 import { Compiler } from '../compiler/compiler.js'
@@ -40,39 +42,53 @@ const proj = () => { app.analysis(); return [app.project, library] }
 const own = () => { const l = app.symsAt(); return l.length && l.every(s => s.unit.doc) ? l : null }
 const editable = () => app.doc && !app.readOnly(app.doc)
 
+// In a shared session the source may change while a box is open. Cursor and selection move along with it, so the place is read
+// from the editor each time, and compared with what the box was opened for.
+const CHANGED = 'Somebody changed this place. Start again.'
+const nameHere = () => { app.analysis(); const s = app.symAt()?.sym; return s && `${s.unit.name}.${s.name}` }
+const textHere = () => { const [a, b] = selection(), T = lex(app.editor.text).toks; return (a === b ? [T[app.tokAt(a)]] : T.filter(t => t.from >= a && t.to <= b)).map(t => t?.s).join(' ') }
+const same = (what, f) => { const was = what(); return (...a) => app.doc && !app.readOnly(app.doc) && what() === was ? f(...a) : { error: CHANGED } }
+/** Put the cursor on a symbol from a list, unless something else is there by now. */
+const onto = sym => { app.goto(sym, { focus: false }); app.analysis(); if (app.symAt()?.sym.lower === sym.lower) return true; toast(CHANGED, 'error'); return false }
+
 function rename(sym = null) {
-  if (sym) app.goto(sym, { focus: false })
+  if (sym && !onto(sym)) return
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
   const s = app.symAt()?.sym; if (!s) return toast('Put the cursor on a name first.')
-  const doc = app.doc, pos = app.editor.pos
-  const first = R.rename(...proj(), doc, pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
+  const first = R.rename(...proj(), app.doc, app.editor.pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
   ask(anchor(), { title: `Rename ${s.name}`, value: s.name, action: 'Rename', check: { label: 'Also in comments' }, run: r => app.apply(r.plan),
-    compute: (v, c) => { const p = R.rename(...proj(), doc, pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${new Set(p.occ.map(o => docInfo(o.doc).name)).size} packages`) } })
+    compute: same(nameHere, (v, c) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${new Set(p.occ.map(o => docInfo(o.doc).name)).size} packages`) }) })
 }
 const others = () => [...app.analysis().units.values()].filter(u => u.main?.kind === 'package' && u.part === 'spec' && !u.board).map(u => u.name)
 function move(sym = null) {
-  if (sym) app.goto(sym, { focus: false })
+  if (sym && !onto(sym)) return
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
-  const doc = app.doc, pos = app.editor.pos, l = own(), an = app.analysis()
+  const l = own(), an = app.analysis()
   if (!l || !R.movable(an, l)) return toast('Put the cursor on a subprogram declared in one of your packages.')
   const from = l[0].unit.name, opts = others().filter(n => n !== from)
-  ask(anchor(), { title: `Move ${l[0].name} from ${from} to package`, value: opts[0] || 'Helpers', options: opts, hint: 'Pick a package or type the name of a new one.', action: 'Move', compute: v => planned(R.moveSubprogram(...proj(), doc, pos, v)), run: r => app.apply(r.plan) })
+  ask(anchor(), { title: `Move ${l[0].name} from ${from} to package`, value: opts[0] || 'Helpers', options: opts, hint: 'Pick a package or type the name of a new one.', action: 'Move', compute: same(nameHere, v => planned(R.moveSubprogram(...proj(), app.doc, app.editor.pos, v))), run: r => app.apply(r.plan) })
 }
 const selection = () => { const s = app.editor.view.state.selection.main; return [s.from, s.to] }
 function extractProc() {
-  const doc = app.doc, [a, b] = selection(), bad = editable() ? R.extractProcedure(...proj(), doc, a, b, 'New_Step').error : 'This package is read-only.'; if (bad) return toast(bad, 'error')
-  ask(anchor(), { title: 'Extract procedure', value: 'New_Step', action: 'Extract', compute: v => planned(R.extractProcedure(...proj(), doc, a, b, v)), run: r => app.apply(r.plan) })
+  const bad = editable() ? R.extractProcedure(...proj(), app.doc, ...selection(), 'New_Step').error : 'This package is read-only.'; if (bad) return toast(bad, 'error')
+  ask(anchor(), { title: 'Extract procedure', value: 'New_Step', action: 'Extract', compute: same(textHere, v => planned(R.extractProcedure(...proj(), app.doc, ...selection(), v))), run: r => app.apply(r.plan) })
 }
 function extractConst() {
-  const doc = app.doc, [a, b] = selection(), first = editable() ? R.extractConstant(...proj(), doc, a, b, 'New_Constant') : { error: 'This package is read-only.' }; if (first.error) return toast(first.error, 'error')
-  ask(anchor(), { title: 'Extract constant', value: 'New_Constant', action: 'Extract', check: { label: 'Replace every equal expression in this subprogram', value: true }, compute: (v, all) => planned(R.extractConstant(...proj(), doc, a, b, v, { all })), run: r => app.apply(r.plan) })
+  const first = editable() ? R.extractConstant(...proj(), app.doc, ...selection(), 'New_Constant') : { error: 'This package is read-only.' }; if (first.error) return toast(first.error, 'error')
+  ask(anchor(), { title: 'Extract constant', value: 'New_Constant', action: 'Extract', check: { label: 'Replace every equal expression in this subprogram', value: true }, compute: same(textHere, (v, all) => planned(R.extractConstant(...proj(), app.doc, ...selection(), v, { all }))), run: r => app.apply(r.plan) })
 }
 const direct = f => () => editable() ? app.apply(f()) : toast('This package is read-only.')
 const named = direct(() => R.toggleNamed(...proj(), app.doc, app.editor.pos))
 const withs = direct(() => { const p = proj(); return R.organizeWiths(...p, app.analysis(), app.doc) })
 const bodies = direct(() => R.createBody(...proj(), docId(docInfoSafe(app.doc).name, 'spec', docInfoSafe(app.doc).board)))
 const removeCrate = n => ({ title: `Remove crate ${n}`, next: { docs: app.project.docs, crates: app.project.crates.filter(x => x !== n) }, focus: {} })
-const fixes = p => p.code === 'no-board' ? [] : p.code === 'crate-target' ? [{ title: `Remove ${p.crate}`, run: () => removeCrate(p.crate) }] : R.quickFixes(...proj(), app.analysis(), p)
+const fixesNow = p => p.code === 'no-board' ? [] : p.code === 'crate-target' ? [{ title: `Remove ${p.crate}`, run: () => removeCrate(p.crate) }] : R.quickFixes(...proj(), app.analysis(), p)
+/** Fixes for a problem. If the source has changed when one is chosen, it is worked out anew for the same problem at its new place. */
+const fixes = p => {
+  const alike = () => (app.analysis().problems.get(p.doc) || []).filter(q => q.code === p.code && q.msg === p.msg), was = app.project.docs[p.doc], l = alike(), k = l.indexOf(p)
+  const again = f => { const now = alike(), g = k >= 0 && now.length === l.length && fixesNow(now[k]).find(x => x.title === f.title); return g ? g.run() : { error: CHANGED } }
+  return fixesNow(p).map(f => ({ ...f, run: () => app.project.docs[p.doc] === was ? f.run() : again(f) }))
+}
 function actions(at = null) {
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
   const pos = app.editor.pos, [a, b] = selection(), P = proj(), an = app.analysis(), here = (an.problems.get(app.doc) || []).filter(p => p.from <= pos && pos <= p.to), fx = here.flatMap(fixes), l = own(), t = R.toggleNamed(...P, app.doc, pos)
@@ -154,6 +170,7 @@ pico.onPlugged(dev => waiting?.(dev))
 addEventListener('beforeunload', e => { if (busy || espBusy || boards.busy || app.apart) e.preventDefault() })
 const writing = () => busy || espBusy || boards.busy || [...app.builds.values()].some(b => b.state === 'run' && b.writing)
 async function make(send) {
+  if (send && app.session?.refuses('upload')) return
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll(); if (!complete(app, () => make(send))) return
   waiting = boards.waiting = null
@@ -222,8 +239,10 @@ function listen() {
   ticker = setInterval(() => { if (app.hold || document.hidden) return; for (const [tid, f] of app.live || []) for (const e of f.tick()) panel.push({ tid, time: since(), sim: true, name: `${e.sym.unit.name}.${e.sym.name}`, syms: [e.sym], value: e.value }) }, 700)
 }
 
+const shared = new Shared(app), share = () => shared.start()
+
 // ---- commands ------------------------------------------------------------------------
-const save = () => { app.editor.layout(); app.save(); S.save(app) }
+const save = () => { if (app.session?.refuses('store')) return; app.editor.layout(); app.save(); S.save(app) }
 // Symbols such as := and => are shown joined, unless this browser was told otherwise.
 const PLAIN = 'ada-web-ide/plain-symbols', plain = () => document.documentElement.classList.contains('plain-symbols')
 try { document.documentElement.classList.toggle('plain-symbols', !!localStorage.getItem(PLAIN)) } catch { /* blocked */ }
@@ -238,7 +257,7 @@ const commands = [
   C('Change', 'Fixes and refactorings', 'Mod+.', () => actions(), ['Alt+Enter']), C('Change', 'Rename', 'F2', () => rename()), C('Change', 'Move to package', 'F6', () => move()), C('Change', 'Extract procedure', 'Mod+Shift+E', extractProc), C('Change', 'Extract constant', 'Mod+Shift+K', extractConst),
   C('Change', 'Named or positional arguments', 'Mod+Shift+A', named), C('Change', 'Organize with clauses', 'Mod+Shift+L', withs), C('Change', 'Create missing bodies', null, () => docInfoSafe(app.doc) && !app.isMain(app.doc) ? bodies() : toast('Open one of your packages first.')), C('Change', 'Comment lines', 'Mod+/', () => app.editor.comment(), ['Mod+Shift+/']), C('Go to', 'Find in package', 'Mod+F', () => app.editor.find()), C('Change', 'Undo', 'Mod+Z', () => app.undo()), C('Change', 'Redo', 'Mod+Y', () => app.redo(), ['Mod+Shift+Z']),
   C('Project', 'Commit or save', 'Mod+S', save), C('Project', 'New package', null, () => newPackage()), C('Project', 'Delete this package', null, () => { const i = docInfoSafe(app.doc); if (!i || app.isMain(app.doc) || i.name === 'board') return toast('Open one of your packages first.'); app.deletePackage(i.name) }),
-  C('Project', 'Add crate', null, () => addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => S.openGit(app)), C('Project', 'Open folder on disk', null, () => S.openDisk(app)), C('Project', 'Get changes of others', null, () => S.pull(app)), C('Project', 'Derived files', null, () => derived(app)), C('Project', 'Add CI template', null, () => addCI(app)),
+  C('Project', 'Add crate', null, () => addCrate(app)), C('Project', 'Remove crate', null, () => app.project.crates.length ? menu($('add-crate'), app.project.crates.map(n => ({ label: n, run: () => app.apply(removeCrate(n)) })), 'Remove crate') : toast('Only the presets of the selected targets are in use.')), C('Project', 'New project', null, () => D.newProject(app)), C('Project', 'Open from Git', null, () => S.openGit(app)), C('Project', 'Open folder on disk', null, () => S.openDisk(app)), C('Project', 'Get changes of others', null, () => S.pull(app)), C('Project', 'Derived files', null, () => derived(app)), C('Project', 'Add CI template', null, () => addCI(app)), C('Project', 'Share session', null, share),
   C('View', 'Commands', 'Mod+Shift+P', () => palette('>', sources), ['F1']), C('View', 'Package list', 'Alt+1', () => side(true)), C('View', 'Source', 'Alt+2', () => app.editor.view.focus()), C('View', 'Results', 'Alt+3', () => { panel.show(panel.tab); $('tabs').querySelector('[aria-selected=true]').focus() }),
   C('View', 'Close results', null, closePanel), C('View', 'Ligatures on or off', null, ligatures), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'What is real here', null, about),
 ]
@@ -292,9 +311,9 @@ $('side').addEventListener('keydown', e => { if (e.key === 'Escape' && document.
 const on = (id, f) => { $(id).onclick = f }
 on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimePop); on('find', () => palette('', sources))
 on('add-package', () => newPackage()); on('add-crate', () => addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
-on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about)
+on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about); on('session', share)
 on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => S.openGit(app) }, { label: 'Open folder on disk…', run: () => S.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit…' : app.storage.kind === 'disk' ? (app.away ? 'Reconnect folder' : 'Save to folder') : 'Store project…', key: 'Mod+S', run: save }, app.storage.kind !== 'browser' && { label: 'Get changes of others', run: () => S.pull(app) }, { label: 'Derived files…', run: () => derived(app) }, { label: 'Add CI template…', run: () => addCI(app) }], 'Project'))
-on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, 'line', { label: 'What is real here', run: about }]))
+on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: app.session ? 'People in this session' : 'Share session…', run: share }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, 'line', { label: 'What is real here', run: about }]))
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
 
 const tree = new Tree($('tree'), app, act), panel = new Panel(app, act)
@@ -318,5 +337,6 @@ app.mount($('editor'))
 if (!app.restore()) START()
 S.connect(app); addEventListener('focus', () => S.look(app))
 draw()
+shared.back = () => { if (!app.restore()) START(); S.connect(app) }; shared.recall(); fromAddress(shared)
 window.adaIde = { app, setSpeed, commands }     // for the browser tests
 

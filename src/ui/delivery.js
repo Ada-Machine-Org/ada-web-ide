@@ -20,7 +20,7 @@ const other = (path, folder, what, run) => dialog('CI of another project', () =>
 export function derived(app) {
   document.querySelectorAll('dialog[open]').forEach(d => d.close())
   const p = app.canonicalProject(), sources = sourceFiles(p), list = h('div.files', h('p.dim', 'One moment…')), bare = p.targets.map(target).filter(t => t.id === 'esp32c3').map(t => t.short)
-  let foreign = {}; const remove = path => { if (path in foreign) return other(path, foreign[path], 'Remove the file?', () => { setTimeout(() => drop(path)) }); drop(path) }
+  let foreign = {}; const remove = path => { if (app.session?.refuses('settings')) return; if (path in foreign) return other(path, foreign[path], 'Remove the file?', () => { setTimeout(() => drop(path)) }); drop(path) }
   const drop = path => { const was = app.project.ci, { [path]: _, ...rest } = was; setCI(app, rest); derived(app); toast(`${path} is no longer part of the project.`, '', { label: 'Undo', run: () => { setCI(app, was); derived(app) } }) }
   const file = ([path, text], i, edited) => { const ci = !!p.ci?.[path], shown = path.split('/').pop()
     return h('details.file', { open: i === 0 }, h('summary', h('b', path), path in foreign ? h('span.dim', ` builds the project in ${place(foreign[path])}, not this one`) : edited.includes(path) && h('span.dim', ' edited by hand, so the IDE leaves it alone')),
@@ -37,6 +37,7 @@ export function derived(app) {
 
 const HOSTS = [[/(^|\.)github\.com$/, 'github'], [/gitlab/, 'gitlab'], [/^codeberg\.org$|forgejo/, 'forgejo'], [/gitea/, 'gitea']]
 export async function addCI(app) {
+  if (app.session?.refuses('settings')) return
   const p = app.canonicalProject(); let all, edited, foreign
   try { [all, { edited, other: foreign }] = await Promise.all([hosters(), derive(p)]) } catch (e) { return toast(lost(e), 'error') }
   const host = app.storage.kind === 'git' ? new URL(app.storage.repo).hostname : '', guess = HOSTS.find(([re]) => re.test(host))?.[1], order = [...all].sort((a, b) => (b.id === guess) - (a.id === guess))

@@ -57,6 +57,7 @@ export function complete(app, again) {
 }
 
 export function addCrate(app) {
+  if (app.session?.refuses('settings')) return
   let q = '', list, more, timer, turn = 0, hits = [], found = 0, trouble = null, loading = true
   const notes = new Map(), own = app.library.crates.filter(c => !c.index && !/^machine|_hal$/.test(c.name)), names = new Set(app.library.crates.filter(c => !c.index).map(c => c.name))
   const add = async c => {

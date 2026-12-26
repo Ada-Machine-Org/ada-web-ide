@@ -26,7 +26,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico and the Uno; the stack was compared with emulators, not with a board |
-| Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([plan](#shared-sessions-stretch-goal)) | Planned only |
+| Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([details](#shared-sessions-stretch-goal)) | **Works within one network**, with a link and a reply code; tried only with several browser windows on one computer. Different networks need a relay |
 
 Decided on 2026-12-25: a project has exactly one start procedure, package `Board` is the fixed name for target-specific code, and the Nucleo-G474RE is not supported.
 
@@ -73,6 +73,7 @@ src/compiler/  calls GNAT, binder and linker in workers        real
 compiler/      the compiler and one library per board and runtime
 src/device/    WebUSB and Web Serial for the three boards      real
 src/storage/   folders, GitHub and GitLab                      real
+src/session/   protocol, WebRTC, text to tokens and back       real
 src/sim/       builds without a compiler and their uploads     simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects
@@ -181,12 +182,14 @@ Several people work on one project at the same time. The host presses Share sess
 **Rules**
 
 - The host's browser holds the project. If the host leaves, the session ends, and guests may keep a copy.
-- A link gives either reading or editing. The host sees who is there, can remove people and can make the link invalid.
+- Each link is for one guest. The host chooses reading or editing when connecting, and can change it later. The host sees who is there, can remove people and can make the link invalid.
 - Everybody compiles in their own browser. Only the host commits, saves to the host's folder and uploads to the host's boards. Problems and builds are not shared.
 - Others' cursors are shown by symbol (`Climate.Measure`) as well as in the source.
-- Undo takes back only one's own changes.
+- Undo takes back only one's own changes. After the session, one step of Undo takes the host back to the packages and crates from before it. That version is also kept in the host's browser, and offered when the page is opened again.
+- A text that cannot be exchanged, such as a line of more than 8000 bytes, stays with whoever wrote it, and the page says so. What others change in that package waits until the text is corrected; then both are merged.
+- A guest's change that would take the host's page long to apply is refused, and a guest who sends too many is removed.
 
-**Exchange of changes.** Everybody's source is laid out for their own window, so text positions mean nothing to the others. What is exchanged is the sequence of tokens and comments. Two people may type at the same time, which calls for a data structure that merges edits (CRDT). First candidate: [Yjs](https://github.com/yjs/yjs), under the MIT licence. A refactoring travels as one change across all packages. Two refactorings at once can still contradict each other, for example a rename and a new use of the old name; the analysis then shows it as a problem.
+**Exchange of changes.** Everybody's source is laid out for their own window, so text positions mean nothing to the others. What is exchanged is the sequence of tokens and comments. Two people may type at the same time, which calls for a data structure that merges edits (CRDT). It is our own, in Ada (`ada/session/`), after the replicated growable array (RGA): the logic belongs in Ada, its atoms are tokens rather than characters, and undo has to take back only one's own changes. A refactoring travels as one change across all packages. Two refactorings at once can still contradict each other, for example a rename and a new use of the old name; the analysis then shows it as a problem.
 
 **Connecting.** WebRTC cannot connect two browsers from a link alone. They first have to exchange connection data, and GitHub Pages cannot pass it on.
 
@@ -196,11 +199,13 @@ Several people work on one project at the same time. The host presses Share sess
 | B. No server | The guest sends a reply code back, the host pastes it | Nothing. Reliable only within one network |
 | C. Free public relays and STUN servers | Opening the link is enough | Nothing to run, but strangers see the connection data of our users. Not recommended |
 
+B is implemented. No STUN server is asked. Browsers hide local addresses behind `.local` names, so the network has to allow multicast DNS and connections between its devices.
+
 Both sides use the same interface, so A can replace B without touching the rest. Some company networks block direct connections; those need a TURN server, which forwards all traffic, still encrypted. Leave that out until it is missed.
 
 **Security.** The secret in the link stands after the `#`, so it reaches no web server. The relay gets the connection data only encrypted with that secret; otherwise it could put itself between the two browsers. Links expire with the session, and the host confirms each guest. Guests' source is untrusted input: it is only parsed and compiled, never run in the page.
 
-**Order:** (1) token exchange between two tabs of one browser, without a network; (2) B, read only; (3) editing, cursors, undo; (4) A.
+**Order:** (1) token exchange, (2) B, read only, and (3) editing, cursors, undo are done, except for a test between two computers; (4) A is open.
 
 ## Continuous integration
 
@@ -233,7 +238,7 @@ Decided on 2026-12-25: the IDE offers CI templates for common Git hosters. The C
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the experiment](#parser) succeeds, else the symbol model |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for the Pico and the Uno** |
-| Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it |
+| Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
 
 ## Licences
 
