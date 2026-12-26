@@ -7,6 +7,7 @@ with Interfaces; use Interfaces;
 
 package body Images is
 
+   use type Byte;
    use type JSON.Number;
 
    type Bytes_Access is access Bytes;

@@ -1,14 +1,21 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Interfaces; use Interfaces;
 
-package body Esp_Digests is
+package body Esp_Digests with SPARK_Mode is
+
+   pragma Suppress (All_Checks);  --  proved to be free of errors
 
    type Words is array (Natural range <>) of Unsigned_32;
 
    --  Both digests work on blocks of 64 bytes: the data, 16#80#, zeros, and the length in bits.
    --  Size is the least multiple of 64 that has room for the data and the 9 bytes that always follow.
    --  SHA-256 has the high byte of the length first, MD5 the low byte.
-   function Padded (Data : Bytes; Big_Endian : Boolean) return Bytes is
+   function Padded (Data : Bytes; Big_Endian : Boolean) return Bytes
+   with
+     Pre  => Data'Length <= Max_Length,
+     Post => Padded'Result'First = 1 and then Padded'Result'Last in 64 .. Max_Length + 128
+       and then Padded'Result'Last mod 64 = 0
+   is
       Size : constant Positive := (Data'Length + 8) / 64 * 64 + 64;
       Bits : constant Unsigned_64 := Unsigned_64 (Data'Length) * 8;
    begin
@@ -20,6 +27,15 @@ package body Esp_Digests is
          end loop;
       end return;
    end Padded;
+
+   --  The 4 bytes from Place on
+   function Word (B : Bytes; Place : Positive; Big_Endian : Boolean) return Unsigned_32 is
+     (if Big_Endian
+      then Shift_Left (Unsigned_32 (B (Place)), 24) or Shift_Left (Unsigned_32 (B (Place + 1)), 16)
+        or Shift_Left (Unsigned_32 (B (Place + 2)), 8) or Unsigned_32 (B (Place + 3))
+      else Shift_Left (Unsigned_32 (B (Place + 3)), 24) or Shift_Left (Unsigned_32 (B (Place + 2)), 16)
+        or Shift_Left (Unsigned_32 (B (Place + 1)), 8) or Unsigned_32 (B (Place)))
+   with Pre => B'First = 1 and then B'Last >= 4 and then Place <= B'Last - 3;
 
    --  The first 32 bits of the fractional parts of the cube roots of the first 64 primes
    K_256 : constant Words (0 .. 63) :=
@@ -46,10 +62,8 @@ package body Esp_Digests is
    begin
       for Block in 0 .. P'Length / 64 - 1 loop
          for I in 0 .. 15 loop
-            W (I) := 0;
-            for J in 1 .. 4 loop
-               W (I) := Shift_Left (W (I), 8) or Unsigned_32 (P (64 * Block + 4 * I + J));
-            end loop;
+            pragma Loop_Invariant (True);  --  so that GNATprove does not unroll the loop
+            W (I) := Word (P, 64 * Block + 4 * I + 1, Big_Endian => True);
          end loop;
          for I in 16 .. 63 loop
             W (I) := W (I - 16) + W (I - 7)
@@ -67,9 +81,7 @@ package body Esp_Digests is
                  + ((V (0) and V (1)) xor (V (0) and V (2)) xor (V (1) and V (2)));
                V := [T1 + T2, V (0), V (1), V (2), V (3) + T1, V (4), V (5), V (6)];
             end loop;
-            for I in H'Range loop
-               H (I) := H (I) + V (I);
-            end loop;
+            H := [for I in H'Range => H (I) + V (I)];
          end;
       end loop;
       return R : Bytes (1 .. 32) do
@@ -103,15 +115,13 @@ package body Esp_Digests is
    function MD5 (Data : Bytes) return String is
       P     : constant Bytes := Padded (Data, Big_Endian => False);
       H     : Words (0 .. 3) := [16#67452301#, 16#efcdab89#, 16#98badcfe#, 16#10325476#];
-      M     : Words (0 .. 15) := [others => 0];
+      M     : Words (0 .. 15);
       Digit : constant String := "0123456789abcdef";
    begin
       for Block in 0 .. P'Length / 64 - 1 loop
          for I in M'Range loop
-            M (I) := 0;
-            for J in reverse 1 .. 4 loop
-               M (I) := Shift_Left (M (I), 8) or Unsigned_32 (P (64 * Block + 4 * I + J));
-            end loop;
+            pragma Loop_Invariant (True);  --  so that GNATprove does not unroll the loop
+            M (I) := Word (P, 64 * Block + 4 * I + 1, Big_Endian => False);
          end loop;
          declare
             A : Unsigned_32 := H (0);
@@ -135,7 +145,7 @@ package body Esp_Digests is
             H := [H (0) + A, H (1) + B, H (2) + C, H (3) + D];
          end;
       end loop;
-      return R : String (1 .. 32) do
+      return R : String (1 .. 32) := [others => '0'] do
          for I in 0 .. 15 loop
             declare
                X : constant Natural := Natural (Shift_Right (H (I / 4), 8 * (I mod 4)) and 16#FF#);

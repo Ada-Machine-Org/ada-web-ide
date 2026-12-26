@@ -36,6 +36,13 @@ test('an image has the header, checksum and hash the boot ROM looks for', () => 
 test('what cannot be an ESP32-C3 program gets no image', () => {
   for (const [e, re] of [[bytes(200), /ELF|program/i], [elf(0x40380100, [[0x40380100, bytes(8)]], 40), /./], [elf(0x42000000, [[0x42000000, bytes(8)]]), /./]]) assert.throws(() => image(e), re)
 })
+test('an ELF file may be larger than the stack of the module', () => {
+  const e = elf(0x40380100, [[0x40380100, bytes(5000)]]), large = new Uint8Array(3e6); large.set(e); assert.deepEqual(image(large).b, image(e).b)
+})
+test('an ELF file that is cut off or contradicts itself is refused', () => {
+  const e = elf(0x40380100, [[0x40380100, bytes(500)]]), change = (at, x) => { const b = e.slice(); new DataView(b.buffer).setUint32(at, x, true); return b }
+  for (const b of [e.slice(0, 80), e.slice(0, -1), change(28, 0xfffffffc), change(28, 0x7fffffff), change(56, 0xffffffff), change(56, 85)]) assert.throws(() => image(b), { name: 'CONSTRAINT_ERROR', message: /cut off or contradicts itself/ })
+})
 test('upload: written, compared and started, over the port in the chip and over an adapter', async () => {
   assert.equal(md5(bytes(1000)), hash('md5', bytes(1000)))
   for (const usb of [true, false]) for (const n of [592, 4096, 4097, 20000]) {
@@ -75,6 +82,12 @@ test('a first sector that is not found to be right is erased again', async () =>
 test('a damaged block is sent again; silence after the restart is said', async () => {
   const b = new FakeEsp('noisy'); await write(b, bytes(9000)); assert.deepEqual(b.flash.slice(0, 9000), bytes(9000)); assert.ok(b.noise > 1)
   const r = await write(new FakeEsp('quiet'), bytes(600)); assert.equal(r.started, false); assert.match(r.text, /Press RESET/)
+})
+test('a new upload does not begin with the progress of one that was given up', () => {
+  const first = () => esp.exchange('start', { usb: true }, bytes(600)).value; let r = first(); assert.deepEqual([r.step, r.at], ['Connect', 0.05])
+  const answer = (op, data = []) => { r = esp.exchange('next', { ms: 1 }, Uint8Array.from([0xc0, 1, op, data.length + 4, 0, 0, 0, 0, 0, ...data, 0, 0, 0, 0, 0xc0])).value }
+  answer(8); answer(0x14, [...Array(12).fill(0), 5, ...Array(7).fill(0)]); for (let i = 0; i < 6; i++) answer(9); answer(0x0d); answer(0x0b); answer(2); answer(2); answer(3); assert.equal(r.step, 'Compare')
+  r = first(); assert.deepEqual([r.step, r.at], ['Connect', 0.05])
 })
 test('programs with tasks are told from those without', () => {
   const of = (n, change = {}) => { const p = project(n, ['esp32c3'], 'light-tasking'); Object.assign(p.docs, change); return tasking(program(p, 'esp32c3')) }

@@ -2,13 +2,8 @@
 with Bridge;
 with JSON;
 
---  Upload to the Pico: PICOBOOT, the vendor interface of the RP2040's bootloader, described in its datasheet,
---  section 2.8.5, and in pico-sdk's boot/picoboot.h. Called by src/device/pico.js through Devices.
---
---  The first sector is erased first and written last, after all others were compared. The boot ROM starts nothing
---  without it, so an upload that is broken off before that, or arrives damaged, leaves a Pico that shows up in
---  bootloader mode again. If writing or comparing the first sector fails, it is erased before "error" is answered,
---  provided that the Pico still takes commands.
+--  Upload to the Pico. Called by src/device/pico.js through Devices. What is sent when, and what the answers mean, is
+--  decided in Picoboot_Uploads, which is proved; this package makes JSON and texts of its steps.
 --
 --  Next takes how the last transfer ended: "start", "ok" with the bytes that came in, "stall" if the Pico refused
 --  it, "silent" if it took too long, "gone" with what the browser said. Its answer has "do", the next transfer:

@@ -2,13 +2,8 @@
 with Bridge;
 with JSON;
 
---  Upload to the Uno: STK500 version 1 (Atmel, application note AVR061), as its bootloaders speak it: optiboot at
---  115200 baud, the older ATmegaBOOT at 57600. Which one a board has shows only when it answers, so both rates are
---  tried. Called by src/device/uno.js through Devices.
---
---  The first page is replaced by a jump to itself before anything else is written, and gets its real content last,
---  after all others were compared. So a program that arrived only in part does not run. An image of one page
---  goes there without the jump.
+--  Upload to the Uno. Called by src/device/uno.js through Devices. What is sent when, and what the answers mean, is
+--  decided in STK500_Uploads, which is proved; this package makes JSON and texts of its steps.
 --
 --  Next takes what happened: "start", "data" with the bytes that arrived, or "quiet" if nothing arrived in the time
 --  given. Its answer says what to do, in this order; what is missing is not to be done:
@@ -23,13 +18,8 @@ with JSON;
 --  goes back. After done or error, only Forget may follow.
 private package Devices.STK500 is
 
-   Page_Size : constant := 128;                 --  of the ATmega328P
-   Room      : constant := 32_256;              --  flash without optiboot, which takes 512 bytes
-   Old_Room  : constant := 30_720;              --  flash without ATmegaBOOT, which takes 2 KB
-
-   --  Prepares an upload of Image, which is copied, to address 0, and returns its number. The last page is filled with
-   --  16#FF#; an empty image is one page of that. Whether the image fits is said by Next: Room by "start", Old_Room
-   --  once the older bootloader has answered.
+   --  Prepares an upload of Image, which is copied, to address 0, and returns its number. Whether the image fits is
+   --  said by Next.
    function Start (Image : Bridge.Bytes) return Positive;
 
    --  Data matters only with "data". Constraint_Error if there is no upload Id.

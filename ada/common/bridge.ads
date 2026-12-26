@@ -1,6 +1,7 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
 with JSON;
+with Octets;
 
 --  How the page calls an Ada module; its other half is src/core/ada.js. Every module (a folder of ada/ other than
 --  common, compiled to one file in wasm/) contains this package.
@@ -16,10 +17,10 @@ with JSON;
 --  What the handler changed before the exception stays changed.
 package Bridge is
 
-   type Byte is mod 2 ** 8;
-   type Bytes is array (Positive range <>) of aliased Byte with Component_Size => 8;
+   subtype Byte is Octets.Byte;
+   subtype Bytes is Octets.Bytes;
    type Bytes_Access is access Bytes;
-   No_Bytes : constant Bytes (1 .. 0) := [others => 0];
+   No_Bytes : Bytes renames Octets.No_Bytes;
 
    --  Name is the name of the call. Args is null if the page gave none. Data has the bytes of the call; its bounds do
    --  not begin at 1, because it is a slice. It is valid only during the call: what is needed later has to be copied.

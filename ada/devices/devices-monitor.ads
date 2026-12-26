@@ -3,16 +3,8 @@ with Bridge;
 with JSON;
 
 --  What a running program sends over its serial port, as rows for the monitor. Called by src/device/monitor.js
---  through Devices.
---
---  Machine.Blocking.Log_Sink sends an event as 7 bytes: its level (0 .. 4), the number of the event (2 bytes, high
---  byte first) and a value (4 bytes, high byte first). There is no mark where one begins. So a pause in the stream
---  counts as a boundary, and until there was one, the numbers that the source declares tell where an event may
---  begin. They also tell when a byte was lost: then a few events are read wrong before that is noticed. No level is
---  a letter, so text can stand between events.
---
---  Modes: "events" finds events and shows what lies between them as text or, if it is none, as bytes. "text" shows
---  lines, with a dot for each byte that is no character. "hex" shows 16 bytes a row.
+--  through Devices. The rows are found by Event_Streams, which is proved and describes the modes; this package makes
+--  JSON of them.
 --
 --  A row is one of
 --     { kind: "event", level: "Info", event: 4096, value: 2515 }

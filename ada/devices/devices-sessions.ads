@@ -4,7 +4,7 @@ private with Ada.Containers.Ordered_Maps;
 --  Uploads and connections that are open at the same time, by number: JavaScript cannot hold an access value, so it
 --  gets the number. Devices.STK500, Devices.Picoboot and Devices.Monitor each have an instance.
 private generic
-   type Session is limited private;
+   type Session (<>) is limited private;
    type Session_Access is access Session;
 package Devices.Sessions is
 
@@ -14,8 +14,7 @@ package Devices.Sessions is
    --  Constraint_Error if there is none. The result is not to be used after Forget (Id).
    function Get (Id : Natural) return not null Session_Access;
 
-   --  Frees the session with its containers, but nothing that its access components point to. Constraint_Error if there
-   --  is none.
+   --  Frees the session. Constraint_Error if there is none.
    procedure Forget (Id : Natural);
 
 private
