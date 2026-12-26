@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Things that float: toast, menu, palette, the refactoring box, dialogs.
 import { h, $, fill, icon, keyLabel } from './dom.js'
+import { inline } from './code.js'
 
 /** Where the keyboard goes when the element it came from is gone. */
 let home = () => {}
@@ -57,6 +58,8 @@ export function popover(anchor, label, ...kids) {
   float(el, anchor); el.querySelector('input,button')?.focus(); return el
 }
 
+/** One side of a change: a line of Ada, or a word that says what happened to a whole package. */
+const side = (c, k, tag) => c[k] !== undefined && h(tag, c.whole ? c[k] : inline(c[k], { names: c.names?.(k) }))
 /** One text field whose outcome is computed while typing. compute(value) -> { error } | { summary, changes } */
 export function ask(anchor, { title, value = '', action, hint, compute, run, options = [], check }) {
   let timer, result = null, flag = check?.value ?? false, wanted = 0      // when Enter was pressed although it did not work at that moment
@@ -67,7 +70,7 @@ export function ask(anchor, { title, value = '', action, hint, compute, run, opt
   const now = () => {
     clearTimeout(timer); result = compute(input.value.trim(), flag)
     out.className = 'out' + (result.error && input.value.trim() !== value ? ' bad' : ''); out.textContent = result.error || result.text || ''
-    ok.disabled = !!result.error; fill(detail, (result.changes || []).slice(0, 40).map((c, i, l) => h('div.change', c.where !== l[i - 1]?.where && h('b', c.where), c.was !== undefined && h('del', c.was), c.now !== undefined && h('ins', c.now))))
+    ok.disabled = !!result.error; fill(detail, (result.changes || []).slice(0, 40).map((c, i, l) => h('div.change', c.where !== l[i - 1]?.where && h('b', c.where), side(c, 'was', 'del'), side(c, 'now', 'ins'))))
     detail.hidden = !result.changes?.length
   }
   const send = () => { now(); if (result.error) { wanted = Date.now(); return } const r = result; closeAll(); run(r, input.value.trim()) }
@@ -97,7 +100,7 @@ export function palette(start, sources) {
     const mode = /^[>@]/.test(input.value) ? input.value[0] : '', q = input.value.slice(mode ? 1 : 0).trim().toLowerCase()
     input.placeholder = 'Go to symbol. Type > for commands, @ for this package'
     rows = sources[mode || 'all']().map(r => [Math.max(score(q, r.name), r.path && q.includes('.') ? score(q, r.path + '.' + r.name) : -1e9) + (r.boost || 0), r]).filter(x => x[0] > -1e8).sort((a, b) => q ? b[0] - a[0] : (b[1].boost || 0) - (a[1].boost || 0)).slice(0, 60).map(x => x[1])
-    fill(list, rows.map((r, i) => h('li', { role: 'option', id: 'pal-' + i, onclick: () => run(r), onpointermove: () => i !== at && show(i) }, r.mark, h('span.name', r.name), h('span.path', r.path || ''), r.sig && h('span.sig', r.sig), r.key && h('kbd', keyLabel(r.key)))))
+    fill(list, rows.map((r, i) => h('li', { role: 'option', id: 'pal-' + i, onclick: () => run(r), onpointermove: () => i !== at && show(i) }, r.mark, h('span.name', r.name), h('span.path', r.path || ''), r.sig && h('span.sig', inline(r.sig)), r.key && h('kbd', keyLabel(r.key)))))
     if (!rows.length) fill(list, h('li.none', 'Nothing by that name.')); show(0)
   }
   input.addEventListener('input', update)
@@ -120,16 +123,18 @@ export function dialog(title, body, buttons = [], { wide = false } = {}) {
   dlg.querySelector('.body input, .body button, .body select')?.focus(); return dlg
 }
 
-/** Line changes between two versions of the project, for previews. */
+/** Trimmed lines, and where they begin */
+const lines = s => { let at = 0; const l = s.split('\n'); return [l.map(x => x.trim()), l.map(x => { const from = at + x.search(/\S|$/); at += x.length + 1; return from })] }
+/** Line changes between two versions of the project, for previews: { id, where, was, now, at: { was, now } }, at: where these lines begin. whole: was or now tells about the package. */
 export function changesOf(a, b, label) {
   const out = []
   for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (a[id] === b[id]) continue
-    if (a[id] === undefined) { out.push({ where: label(id), now: 'new' }); continue }
-    if (b[id] === undefined) { out.push({ where: label(id), was: 'removed' }); continue }
-    const x = a[id].split('\n').map(s => s.trim()), y = b[id].split('\n').map(s => s.trim()), n = x.length, m = y.length
+    if (a[id] === undefined) { out.push({ id, whole: true, where: label(id), now: 'new' }); continue }
+    if (b[id] === undefined) { out.push({ id, whole: true, where: label(id), was: 'removed' }); continue }
+    const [x, X] = lines(a[id]), [y, Y] = lines(b[id]), n = x.length, m = y.length
     const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1)); for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
-    let i = 0, j = 0; while (i < n || j < m) { if (i < n && j < m && x[i] === y[j]) { i++; j++; continue } const del = [], ins = []; while ((i < n || j < m) && !(i < n && j < m && x[i] === y[j])) { if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) del.push(x[i++]); else ins.push(y[j++]) } for (let k = 0; k < Math.max(del.length, ins.length); k++) if (del[k] || ins[k]) out.push({ where: label(id), was: del[k] || undefined, now: ins[k] || undefined }) }
+    let i = 0, j = 0; while (i < n || j < m) { if (i < n && j < m && x[i] === y[j]) { i++; j++; continue } const del = [], ins = [], p = i, q = j; while ((i < n || j < m) && !(i < n && j < m && x[i] === y[j])) { if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) del.push(x[i++]); else ins.push(y[j++]) } for (let k = 0; k < Math.max(del.length, ins.length); k++) if (del[k] || ins[k]) out.push({ id, where: label(id), was: del[k] || undefined, now: ins[k] || undefined, at: { was: X[p + k], now: Y[q + k] } }) }
   }
   // Lines that only moved say nothing new.
   const gone = new Map(); for (const c of out) if (c.was) gone.set(c.was, (gone.get(c.was) || 0) + 1)

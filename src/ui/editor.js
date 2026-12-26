@@ -10,38 +10,16 @@ import {
 } from '../../vendor/codemirror.js'
 import { lex, parse, KEYWORDS } from '../ada/syntax.js'
 import { formatEdits, applyEdits } from '../ada/format.js'
-import { World, declare, signature, docOf } from '../ada/model.js'
+import { World, declare } from '../ada/model.js'
+import { parts, declared, comment } from './code.js'
 import { others } from './others.js'
+import { h } from './dom.js'
 
 export const reflow = Annotation.define()
 const setNames = StateEffect.define()
 
 const mark = c => Decoration.mark({ class: c })
-const CLASS = { kw: mark('a-kw'), num: mark('a-num'), str: mark('a-str'), char: mark('a-str'), com: mark('a-com'), type: mark('a-type'), package: mark('a-pkg'), subprogram: mark('a-sub'), decl: mark('a-decl') }, SYMBOL = mark('a-op'), POWER = mark('a-op a-pow'), EXPONENT = mark('a-exp')
-/** The token after the operand that starts at token k: a literal, a name with its selectors and arguments, or a parenthesis. */
-function operandEnd(T, k) {
-  const close = i => { let d = 0; for (; i < T.length; i++) { if (T[i].s === '(') d++; else if (T[i].s === ')' && !--d) return i + 1 } return 0 }
-  if (T[k]?.s === '(') return close(k)
-  if (T[k]?.k === 'num') return k + 1
-  if (T[k]?.k !== 'id') return 0
-  for (k++; T[k];) { if (T[k].s === '(') { k = close(k); if (!k) return 0 } else if (/^['.]$/.test(T[k].s) && T[k + 1]) k += T[k + 1].s === '(' ? 1 : 2; else break }
-  return k
-}
-function paint(text, names) {
-  const L = lex(text), out = [], com = c => out.push(CLASS.com.range(c.from, c.to))
-  for (const [k, t] of L.toks.entries()) {
-    t.lead.forEach(com)
-    if (CLASS[t.k]) out.push(CLASS[t.k].range(t.from, t.to))
-    else if (t.s === '**') {
-      const e = operandEnd(L.toks, k + 1), to = e && L.toks[e - 1].to, one = e && !text.slice(t.from, to).includes('\n')      // an exponent across lines stays as it is
-      out.push((one ? POWER : SYMBOL).range(t.from, t.to)); if (one) out.push(EXPONENT.range(L.toks[k + 1].from, to))
-    } else if (t.k === 'op' && t.to - t.from === 2) out.push(SYMBOL.range(t.from, t.to))      // := => <= >= /= .. ** <> << >>
-    else if (t.k === 'id') { const n = names?.get(t.from); if (n && CLASS[n]) out.push(CLASS[n].range(t.from, t.to)) }
-    t.trail.forEach(com)
-  }
-  L.tail.forEach(com)
-  return Decoration.set(out, true)
-}
+const paint = (text, names) => Decoration.set(parts(text, names).map(p => mark(p.class).range(p.from, p.to)), true)
 const colours = StateField.define({
   create: s => paint(s.doc.toString()),
   update(v, tr) {
@@ -74,8 +52,16 @@ const sameSymbol = StateField.define({
   provide: f => EditorView.decorations.from(f),
 })
 
+/** Places the details of a suggestion next to the list; where there is no room, below or above it, moved to the left until they fit into the window. */
+function beside(view, list, option, info, space) {
+  const w = info.right - info.left, high = info.bottom - info.top, right = space.right - list.right, left = list.left - space.left
+  if (w <= Math.max(left, right)) return { style: `top: ${Math.max(space.top, Math.min(option.top, space.bottom - high)) - list.top}px; left: ${w <= right ? list.right - list.left : -w}px` }
+  const below = space.bottom - list.bottom, under = below >= high || below > list.top
+  return { style: `${under ? `top: ${option.bottom - list.top}` : `bottom: ${list.bottom - option.top}`}px; left: ${Math.max(space.left - list.left, Math.min(30, space.right - 8 - w - list.left))}px; max-height: min(60vh, ${Math.floor(under ? space.bottom - option.bottom : option.top - space.top)}px)` }
+}
+
 export class Editor {
-  /** app: { analysis(), library, onEdit(text), onCursor(pos), definition(pos), describe(pos), readOnly(id) } */
+  /** app: { analysis(), library, onEdit(text), onCursor(pos), definition(pos), describe(pos), kinds(symbol, world), readOnly(id) } */
   constructor(parent, app) {
     this.app = app; this.width = 79; this.doc = null; this.dirtyAt = -1
     this.view = new EditorView({ parent, state: EditorState.create({ doc: '' }) })
@@ -92,7 +78,7 @@ export class Editor {
       // A parenthesis in a comment or in '(' stands alone.
       Prec.high(EditorView.inputHandler.of((v, from, to, s) => { if (s !== '(' || (!inComment(v.state.doc.toString(), from) && !/(^|[^\w])'$/.test(v.state.sliceDoc(Math.max(0, from - 2), from)))) return false; v.dispatch(v.state.update({ changes: { from, to, insert: s }, selection: { anchor: from + 1 }, userEvent: 'input.type' })); return true })),
       EditorState.readOnly.of(readOnly),
-      autocompletion({ override: [c => this.complete(c)], icons: false, activateOnTyping: true, defaultKeymap: false }),
+      autocompletion({ override: [c => this.complete(c)], icons: false, positionInfo: beside, activateOnTyping: true, defaultKeymap: false }),
       hoverTooltip((view, pos) => { const d = app.describe(pos); return d && { pos: d.from, end: d.to, above: true, create: () => ({ dom: d.dom }) } }, { hoverTime: 350 }),
       Prec.high(keymap.of([{ key: 'Enter', run: v => this.enter(v) }, { key: 'Tab', run: v => this.tab(v) }])),
       keymap.of([...closeBracketsKeymap, ...completionKeymap, ...defaultKeymap.filter(k => !/^(Alt-Arrow|Alt-l|Ctrl-Alt)/.test(k.key || '')), ...historyKeymap.filter(k => !/z|y/.test(k.key || k.mac || '')), ...searchKeymap]),
@@ -219,19 +205,19 @@ export class Editor {
     if (inComment(text, at)) return null
     const tail = text.slice(ctx.pos).replace(/^\w*/, '')
     const probe = text.slice(0, at) + 'Zz_Probe' + (/^\s*[;,)(:=]/.test(tail) ? '' : ';') + tail
-    const unit = declare(probe, { ...u0, tree: undefined, withedIn: undefined }), seen = new Map()
+    const unit = declare(probe, { ...u0, tree: undefined, withedIn: undefined }), seen = new Map(), from = new Map()
     const k = unit.tree.toks.findIndex(t => t.from === at); if (k < 0) return null
     for (const w0 of an.worlds.values()) {
       if (!w0.refs.has(this.doc)) continue
       const w = new World(w0.units.map(x => x.doc === this.doc ? unit : x), w0.target)
       let list
       if (dot) { let a = k; while (unit.tree.toks[a - 1]?.v === '.') a -= 2; const r = w.nameAt(unit, a), part = r.parts.find(p => p.tok === k); list = part?.from ? w.membersOf(part.from) : [] } else list = w.visible(unit, k)
-      for (const s of list) { if (s.name === 'Zz_Probe') continue; const e = seen.get(s.lower) || seen.set(s.lower, { s, n: new Set() }).get(s.lower); e.n.add(w0.target.short) }
+      for (const s of list) { if (s.name === 'Zz_Probe') continue; if (!from.has(s)) from.set(s, w); const e = seen.get(s.lower) || seen.set(s.lower, { s, n: new Set() }).get(s.lower); e.n.add(w0.target.short) }
     }
     const all = [...an.worlds.values()].filter(w => w.refs.has(this.doc)).length
     const options = [...seen.values()].map(({ s, n }) => ({
       label: s.name, type: s.kind, detail: n.size < all ? `${[...n].join(', ')} only` : short(s), boost: s.unit === unit ? 2 : s.kind === 'literal' ? -1 : 0,
-      info: () => { const d = document.createElement('div'); d.className = 'sig'; d.textContent = signature(s); const doc = docOf(s); if (doc) { const p = document.createElement('p'); p.textContent = doc.slice(0, 260); d.append(p) } return d },
+      info: () => { const w = from.get(s); return h('div.about', declared(s, this.app.kinds(s, w), Math.min(innerWidth - 16, 440) - 26), comment(s, 260)) },
     }))
     if (!dot) for (const w of KEYWORDS) if (w.length > 2) options.push({ label: w, type: 'keyword', boost: -3 })
     return { from: at, options, validFor: /^\w*$/ }

@@ -4,7 +4,7 @@
 import { planned, samePlan } from '../platform/alire.js'
 import { lex } from '../ada/syntax.js'
 import { format } from '../ada/format.js'
-import { signature, docOf, whereIs, declare } from '../ada/model.js'
+import { signature, whereIs, declare } from '../ada/model.js'
 import * as R from '../ada/refactor.js'
 import { analyse, docId, docInfo, importProject } from '../platform/project.js'
 import { doubtful } from '../platform/program.js'
@@ -12,6 +12,7 @@ import { target, clampProfile, profileLimit, rank, TARGETS } from '../platform/t
 import { Editor, undoDepth } from './editor.js'
 import { h, plural } from './dom.js'
 import { lines as costLines } from './costs.js'
+import { declared, comment } from './code.js'
 
 export const STORE = 'ada-web-ide/1'
 /** All of a draft that another tab must not lose: everything but its mark and the shown document */
@@ -50,7 +51,7 @@ export class App {
   mount(parent) {
     this.editor = new Editor(parent, {
       analysis: () => this.analysis(), onEdit: (id, text, own, undone) => this.edited(id, text, own, undone), onCursor: p => this.cursor(p),
-      definition: p => { this.editor.select(p); this.definition() }, describe: p => this.describe(p),
+      definition: p => { this.editor.select(p); this.definition() }, describe: p => this.describe(p), kinds: (s, w) => this.kinds(s, w),
       onWidth: () => this.emit('width'), onLayout: ok => { if (this.paused === ok) { this.paused = !ok; this.emit('width') } },
     })
   }
@@ -194,6 +195,11 @@ export class App {
     if (!w.refs2.has(id)) w.refs2.set(id, w.resolve(unit).refs)
     return w.refs2.get(id)
   }
+  /** What the names in the unit of a symbol stand for: Map of token -> kind of symbol. The unit may be one that is only in the world w. */
+  kinds(s, w) {
+    const u = s.unit, refs = !w.units.includes(u) ? null : u.doc && w.refs?.get(u.doc) && this.unitFor(u.doc) === u ? w.refs.get(u.doc).refs : u.doc ? w.resolve(u).refs : this.refsIn(w, crateDoc(u), u)
+    return new Map([...refs || []].map(([k, x]) => [k, x?.kind]))
+  }
   worlds() {                                     // the shown Board variant first
     const l = [...this.analysis().worlds.entries()]; return l.sort(([a], [b]) => (b === this.board) - (a === this.board)).map(x => x[1])
   }
@@ -269,8 +275,9 @@ export class App {
   }
   references() {
     const syms = this.symsAt(); if (!syms.length) return this.toast('Put the cursor on a name first.')
-    const an = R.fullAnalysis(this.project, this.library), full = R.symbolsAt(an, this.doc, this.editor.pos), r = R.occurrences(an, full)
-    this.refs = { name: full[0].name, sig: signature(full[0]), list: r.list.map(o => { const u = an.units.get(o.doc), T = u.tree.toks; return { ...o, tok: T.findIndex(t => t.from === o.from), where: whereIs(u, o.from), text: excerpt(T, o.from) } }) }
+    const an = R.fullAnalysis(this.project, this.library), full = R.symbolsAt(an, this.doc, this.editor.pos), r = R.occurrences(an, full), kinds = new Map()
+    const s = full[0], own = kindsIn(an, s.unit.doc), like = new Map(s.unit.tree.toks.slice(s.item?.a ?? s.tok, s.item?.b ?? s.tok + 1).map((t, i) => [t.v, own.get((s.item?.a ?? s.tok) + i)])), sig = signature(s)
+    this.refs = { name: s.name, sig, sigNames: new Map(lex(sig).toks.map(t => [t.from, like.get(t.v)])), list: r.list.map(o => { if (!kinds.has(o.doc)) kinds.set(o.doc, kindsIn(an, o.doc)); const u = an.units.get(o.doc), T = u.tree.toks; return { ...o, tok: T.findIndex(t => t.from === o.from), where: whereIs(u, o.from), ...excerpt(T, o.from, kinds.get(o.doc)) } }) }
     this.emit('refs')
   }
   cursor() { this.session?.cursor(); clearTimeout(this.curT); this.curT = setTimeout(() => { if (!this.dirty) { this.markSame(); this.emit('cursor') } }, 60) }
@@ -281,9 +288,9 @@ export class App {
   }
   describe(pos) {
     const at = this.symAt(pos); if (!at || at.sym.opaque) return null
-    const { w, k } = at, s = w.canonical(at.sym), t = lex(this.editor.text).toks[k], doc = docOf(s), from = s.scope?.owner || s.unit.main
+    const { w, k } = at, s = w.canonical(at.sym), t = lex(this.editor.text).toks[k], from = s.scope?.owner || s.unit.main
     const others = this.worlds().map(x => this.refsIn(x, this.doc)?.get(k)).filter(Boolean)
-    return { from: t.from, to: t.to, dom: h('div.hover', h('div.sig', signature(s)), doc && h('p', doc.length > 320 ? doc.slice(0, 317) + '…' : doc), h('p.dim', `${from && from !== s ? `in ${s.unit.main === from ? s.unit.name : from.name}` : 'unit'}${s.unit.crate ? `, crate ${s.unit.crate}` : ''}${others.length < this.project.targets.length && !docInfoSafe(this.doc)?.board ? `, not on every target` : ''}`), costLines(this, k)) }
+    return { from: t.from, to: t.to, dom: h('div.hover', declared(s, this.kinds(s, w), Math.min(innerWidth - 16, 620) - 36), comment(s, 320), h('p.dim', `${from && from !== s ? `in ${s.unit.main === from ? s.unit.name : from.name}` : 'unit'}${s.unit.crate ? `, crate ${s.unit.crate}` : ''}${others.length < this.project.targets.length && !docInfoSafe(this.doc)?.board ? `, not on every target` : ''}`), costLines(this, k)) }
   }
 
   // ---- changing the project as a whole -----------------------------------
@@ -394,12 +401,19 @@ const cratesOf = s => JSON.stringify([s.crates, s.lock])
 export const crateDoc = u => `crate:${u.crate}/${u.file}`
 export const docInfoSafe = id => !id || id.startsWith('crate:') ? null : docInfo(id)
 export const cap = s => s[0].toUpperCase() + s.slice(1)
-function excerpt(T, from) {
-  const k = T.findIndex(t => t.from === from); let a = k, b = k
+/** What the names of a document stand for, on the first target that knows: Map of token -> kind of symbol. */
+export function kindsIn(an, doc) { const m = new Map(); for (const w of an.worlds.values()) for (const [k, s] of w.refs.get(doc)?.refs || []) if (!m.has(k)) m.set(k, s.kind); return m }
+/** The code around the name at a position, for painted(). */
+function excerpt(T, from, kinds) {
+  const k = T.findIndex(t => t.from === from); let a = k, b = k, text = '', marked; const names = new Map()
   while (a > 0 && !/^(;|is|begin|then|else|loop|record|=>|private)$/.test(T[a - 1].v) && k - a < 12) a--
   while (b < T.length - 1 && !/^(;|then|loop|is)$/.test(T[b + 1].v) && b - k < 12) b++
-  const join = (x, y) => { let o = ''; for (let i = x; i < y; i++) o += (i > a && !/^[.'(]$/.test(T[i - 1]?.v) && !/^[.',;)]$/.test(T[i].v) ? ' ' : '') + T[i].s; return o }
-  return [join(a, k), T[k].s, join(k + 1, b + 1), k > a && !/^[.'(]$/.test(T[k - 1].v)]
+  for (let i = a; i <= b; i++) {
+    if (i > a && !/^([.'(]|\*\*)$/.test(T[i - 1].v) && !/^([.',;)]|\*\*)$/.test(T[i].v)) text += ' '
+    names.set(text.length, kinds.get(i)); if (i === k) marked = { from: text.length, to: text.length + T[k].s.length }
+    text += T[i].s
+  }
+  return { text, names, marked }
 }
 function changedSymbols(id, a, b) {
   const m = src => { const u = declare(format(src), { doc: id, ...docInfo(id) }), T = u.tree.toks, o = new Map(); for (const s of u.main?.members?.all || []) if (s.item) o.set(s.name, (o.get(s.name) || '') + u.src.slice(T[s.item.a].from, T[s.item.b - 1].to)); return o }

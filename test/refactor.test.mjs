@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { project, problems, at, library, analyse, fullAnalysis } from './helpers.mjs'
 import * as R from '../src/ada/refactor.js'
+import { lex } from '../src/ada/syntax.js'
 
 const clean = plan => { assert.equal(plan.error, undefined); assert.deepEqual(problems(plan.next).map(p => p.doc + ': ' + p.msg), []); return plan.next }
 
@@ -69,6 +70,8 @@ test('moving a subprogram takes callers and context clauses along', () => {
   const p = project('climate_station'), d = 'climate#spec'
   const plan = R.moveSubprogram(p, library, d, at(p, d, 'Centi_Degrees'), 'Units'); const n = clean(plan)
   assert.match(n.docs['main#body'], /Units\.Centi_Degrees \(Now\)/); assert.match(n.docs['units#spec'], /Climate\.Reading/); assert.doesNotMatch(n.docs['climate#spec'], /Centi_Degrees/)
+  // The preview takes the kinds of names from the analysis of the result, token by token.
+  for (const [id, text] of Object.entries(n.docs)) assert.deepEqual(plan.after.units.get(id).tree.toks.map(t => t.v), lex(text).toks.map(t => t.v), id)
   assert.match(R.moveSubprogram(p, library, 'climate#body', at(p, 'climate#body', 'procedure Start', 11), 'Units').error, /only the body/)
 })
 test('quick fixes: missing with, typo, missing body, create from call', () => {

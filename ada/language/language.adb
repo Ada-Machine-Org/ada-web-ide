@@ -1,6 +1,7 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Bridge;
 use Bridge;
+with Excerpts;
 with JSON;
 with Layout;
 with Model;
@@ -50,6 +51,32 @@ package body Language is
       end;
    end Format;
 
+   Shown : Excerpts.Excerpt;
+
+   --  The declaration of a symbol of the text as one string, and the tokens it consists of
+   function Declaration (Args : JSON.Value) return JSON.Value is
+      Symbol : constant Integer := Args.Item (1).Int;
+   begin
+      Syntax.Parse (Current);
+      Model.Declare_All (Current, Declared);
+      if Symbol not in 0 .. Declared.Symbols.Count - 1 then
+         raise Constraint_Error with "no symbol" & Symbol'Image;
+      end if;
+      Excerpts.Declaration_Of (Current, Declared, Symbol, Args.Item (2).Int, Shown);
+      for I in 0 .. Shown.Origin.Count - 1 loop
+         Output.Put (Shown.Origin.Data (I));
+      end loop;
+      Output.Send;
+      if Shown.Text.Count = 0 then
+         return JSON."+" ("");
+      end if;
+      declare
+         Text : String (1 .. Shown.Text.Count) with Import, Address => Shown.Text.Data (0)'Address;
+      begin
+         return JSON."+" (Text);
+      end;
+   end Declaration;
+
    function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
    begin
       Output.Integer_Lists.Clear (Output.Numbers);  --  an exception may have left some
@@ -88,6 +115,9 @@ package body Language is
       elsif Name = "format" then
          Read (Data);
          return Format (Args);
+      elsif Name = "declaration" then
+         Read (Data);
+         return Declaration (Args);
       else
          raise Constraint_Error with "no call " & Name;
       end if;

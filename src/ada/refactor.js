@@ -117,7 +117,7 @@ function verify(project, library, an, plan, sameTokens = false) {
       }
     }
   }
-  plan.next = next
+  plan.next = next; plan.after = after
   return plan
 }
 export const label = id => { const i = docInfo(id); return unitCase(i.name) + (i.board ? ` (${i.board})` : '') + (i.part === 'body' ? ' body' : '') }
@@ -565,7 +565,8 @@ function tidy(project, library, plan, before) {
     const u = an.units.get(id), was = (before.problems.get(id) || []).filter(p => p.code === 'unused-with').map(p => p.name), gone = l.filter(p => p.code === 'unused-with' && !was.includes(p.name)).map(p => p.name)
     if (gone.length) plan.next.docs[id] = format(applyEdits(u.src, merge(withEdits(u, [], gone))))
   }
-  const now = errorsOf(fullAnalysis(plan.next, library)), was = errorsOf(before)
+  plan.after = fullAnalysis(plan.next, library)
+  const now = errorsOf(plan.after), was = errorsOf(before)
   for (const { p, doc } of now.values()) if (![...was.values()].some(x => textOf(x.p) === textOf(p))) return { error: `This would break ${whereIs(an.units.get(doc), p.from)}: ${p.msg}.` }
   return plan
 }
