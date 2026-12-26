@@ -20,6 +20,7 @@ package Storage.Strings is
    function Ends (S, Suffix : String) return Boolean;
    function Without (S, Suffix : String) return String;    --  S, less the suffix if it ends with that
    function Find (S, Pattern : String; From : Positive) return Natural;       --  0 if it is not there
+   function Unix (S : String) return String;                --  CR LF becomes LF
    function Split (S : String; Separator : Character) return String_Vectors.Vector;
    function Unit_Case (S : String) return String;           --  climate_station -> Climate_Station
 

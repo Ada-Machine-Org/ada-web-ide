@@ -29,7 +29,9 @@ const top = (root, name) => name.startsWith('/') ? name.slice(1) : root ? `${roo
 
 /** Folders of a place that hold a project, programs first: [{ root, program }] */
 export async function projects(place, root = '') { const m = await load('storage'), seen = await place.list(root); return { seen, list: m.call('projects', { paths: seen.paths }) } }
-export const address = async text => (await load('storage')).call('address', { text })
+export const address = async text => {
+  const a = (await load('storage')).call('address', { text }); try { if (a.rest) a.rest = decodeURIComponent(a.rest) } catch { /* a "%" that is no escape: the name has it */ } return a
+}
 export const branchProblem = async name => (await load('storage')).call('branch', { name })
 
 export class Storage {
@@ -40,12 +42,14 @@ export class Storage {
     const m = await load('storage'), seen = await this.place.list(this.root), paths = seen.paths, got = await this.place.read(m.call('wanted', { paths, root: this.root }), seen)
     const r = m.call('read', { paths, root: this.root, name: this.name, ...got, boards: BOARDS, profiles: PROFILES.map(p => p.id), ignore: IGNORE })
     const raw = r.docs, docs = Object.fromEntries(Object.entries(raw).map(([id, t]) => [id, t.replace(/\r\n/g, '\n')])), project = projectOf(r.name, docs, r.settings)
-    return { project, base: { ...docs }, settings: settingsOf(project), notes: r.notes, raw, paths: r.paths, sources: r.sources, exists: paths, seen: { ...seen, files: got.files } }
+    return { project, base: { ...docs }, settings: settingsOf(project), notes: r.notes, unreadable: r.unreadable, raw, paths: r.paths, sources: r.sources, exists: paths, seen: { ...seen, files: got.files } }
   }
 
   /** What another program or person has changed since `base` was read -> what open() returns, or null. */
   async moved(base, settings, now = null) {
     now ||= await this.open(); const a = canonical(base), b = canonical(now.base)
+    const bad = Object.entries(now.unreadable).find(([id]) => !id || (a[id] !== undefined && b[id] === undefined))     // nobody has removed it
+    if (bad) throw new StoreProblem('unreadable', `${bad[1]} is not UTF-8 text. Save it as UTF-8 and try again. Nothing was changed.`)
     if (Object.keys(a).length && !Object.keys(b).length) throw new StoreProblem('missing', 'The packages of this project are gone from where it is stored. Nothing was changed there, and the draft stays in this browser.')      // no merge that empties the project
     return Object.keys({ ...a, ...b }).some(id => a[id] !== b[id]) || !sameSettings(settings, now.settings) ? now : null
   }
@@ -55,16 +59,18 @@ export class Storage {
     const m = await load('storage'), mine = settingsOf(project), was = base ? { ...project, targets: settings.targets, profile: settings.runtime, crates: settings.crates } : null
     const derived = derive(project), before = was ? derive(was) : {}, there = await this.place.read([...new Set([...Object.keys(derived), ...Object.keys(before)].map(n => top(this.root, n)))], now.seen)
     Object.assign(now.seen.files, there.files)
-    const r = m.call('plan', { root: this.root, sources: base ? now.sources : 'src', paths: base ? now.paths : {}, now: canonical(project.docs), base: base ? canonical(base) : {}, raw: now.raw, stored: base ? there.files : {}, exists: [...new Set([...now.exists, ...Object.keys(there.files), ...there.unreadable])], derived, was: before, settings: mine, before: settings || mine, needs: needs(mine), needed: settings ? needs(settings) : [] })
+    const args = { root: this.root, sources: base ? now.sources : 'src', paths: base ? now.paths : {}, now: canonical(project.docs), base: base ? canonical(base) : {}, raw: now.raw, stored: base ? there.files : {}, exists: [...new Set([...now.exists, ...Object.keys(there.files), ...there.unreadable])], derived, was: before, settings: mine, before: settings || mine, needs: needs(mine), needed: settings ? needs(settings) : [] }
+    let r = m.call('plan', args); if (r.problem && !base) r = m.call('plan', { ...args, same: { ...there.files, ...(await this.place.read(r.problem, now.seen)).files } })      // left from an attempt that failed half way?
     if (r.problem) throw new StoreProblem('other', `${r.problem.slice(0, 3).join(', ')} ${r.problem.length > 1 ? 'are' : 'is'} there already. Nothing was written. ${base ? 'Rename the package, or remove the file.' : 'Open the project that is there, or choose an empty place.'}`)
     return r.files
   }
 
-  /** Stores the project -> { files, head }, or { moved } with the other version if that has to be merged first. Nothing is ever overwritten unseen. */
-  async commit(project, base, settings, { message, branch } = {}) {
+  /** Stores the project -> { files, head }, or { moved } with the other version if that has to be merged first. Nothing is ever overwritten unseen. begin() is called before the first write and may throw. */
+  async commit(project, base, settings, { message, branch, begin } = {}) {
     for (let turn = 1; ; turn++) {
       const now = await this.open(), moved = base && await this.moved(base, settings, now); if (moved) return { moved }
       const files = await this.changes(project, base, settings, now); if (!files.length) return { files, head: now.seen.head }
+      begin?.()
       try { return { files, ...await this.place.write(files, { message, branch }, now.seen) } } catch (e) { if (e.kind !== 'moved' || turn === 3) throw e }
     }
   }

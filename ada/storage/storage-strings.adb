@@ -36,6 +36,19 @@ package body Storage.Strings is
       return 0;
    end Find;
 
+   function Unix (S : String) return String is
+      R : String (1 .. S'Length);
+      N : Natural := 0;
+   begin
+      for I in S'Range loop
+         if S (I) /= CR or else I = S'Last or else S (I + 1) /= LF then
+            N := N + 1;
+            R (N) := S (I);
+         end if;
+      end loop;
+      return R (1 .. N);
+   end Unix;
+
    function Split (S : String; Separator : Character) return String_Vectors.Vector is
       From : Integer := S'First;
    begin

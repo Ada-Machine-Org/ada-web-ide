@@ -15,12 +15,13 @@ package Storage.Layout is
    function Wanted (Args : JSON.Value) return JSON.Value;
 
    --  { paths, root, files, name, unreadable, boards : [ { id, hal } ], profiles, ignore } ->
-   --  { name, docs, paths, sources, settings : { targets, runtime, crates }, known, notes }
-   --  known is False if targets were guessed.
+   --  { name, docs, paths, sources, settings : { targets, runtime, crates }, known, notes, unreadable : { doc : path } }
+   --  known is False if targets were guessed. The document of an unreadable manifest is "".
    function Read (Args : JSON.Value) return JSON.Value;
 
-   --  { root, sources, paths, now, base, raw, stored, exists, derived, was, settings, before, needs, needed } ->
+   --  { root, sources, paths, now, base, raw, stored, exists, derived, was, settings, before, needs, needed, same } ->
    --  { files : [ { path, action, text, doc } ], paths }, or { problem }
+   --  problem lists the files in the way. same : { path : text } are some of them; one that holds what would be written is not in the way.
    function Plan (Args : JSON.Value) return JSON.Value;
 
 end Storage.Layout;

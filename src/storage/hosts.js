@@ -75,8 +75,8 @@ export class GitHub extends Host {
   async write(files, { message, branch = this.branch }, seen) {
     let { head, tree } = seen, rest = files
     try {
-      if (!head) {                               // The Git data API does not work without a first commit.
-        const f = files.find(x => x.action !== 'delete'), b = new TextEncoder().encode(f.text)
+      if (!head) {                               // The Git data API does not work without a first commit. If the rest fails, this file stays: one that an edited package does not change.
+        const f = files.find(x => x.path.endsWith('.gitignore')) || files.find(x => !x.doc) || files[0], b = new TextEncoder().encode(f.text)
         const { data } = await this.ask(`${this.at}/contents/${pathEnc(f.path)}`, { method: 'PUT', body: { message, branch, content: btoa(Array.from(b, x => String.fromCharCode(x)).join('')) } })
         head = data.commit.sha; tree = data.commit.tree.sha; rest = files.filter(x => x !== f); if (!rest.length) return { head }
       }

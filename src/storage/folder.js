@@ -26,6 +26,7 @@ export class Folder {
     try { return await d.getFileHandle(path.slice(cut + 1), { create }) } catch (e) { if (e.name === 'NotFoundError') return null; throw e }
   }
   async bytes(path) { const h = await this.file(path); return h && new Uint8Array(await (await h.getFile()).arrayBuffer()) }
+  async remove(path) { const cut = path.lastIndexOf('/'); await (await this.dir(path.slice(0, Math.max(0, cut)))).removeEntry(path.slice(cut + 1)) }
   read(paths) {
     return this.guarded(async () => { const files = {}, unreadable = []; await pooled(paths, async p => { const b = await this.bytes(p); if (!b) return; const t = textOf(b); if (t === null) unreadable.push(p); else files[p] = t }); return { files, unreadable } })
   }
@@ -37,8 +38,11 @@ export class Folder {
       const done = []
       try {
         for (const f of files) {
-          if (f.action === 'delete') { const cut = f.path.lastIndexOf('/'); await (await this.dir(f.path.slice(0, Math.max(0, cut)))).removeEntry(f.path.slice(cut + 1)) } else {
-            const w = await (await this.file(f.path, true)).createWritable(); try { await w.write(f.text); await w.close() } catch (e) { await w.abort().catch(() => {}); throw e }
+          if (f.action === 'delete') await this.remove(f.path); else {
+            const h = await this.file(f.path, true); let w = null
+            try { w = await h.createWritable(); await w.write(f.text); await w.close() } catch (e) {
+              await w?.abort().catch(() => {}); if (f.action === 'create') await this.remove(f.path).catch(() => {}); throw e      // it is still empty
+            }
           }
           done.push(f.path)
         }

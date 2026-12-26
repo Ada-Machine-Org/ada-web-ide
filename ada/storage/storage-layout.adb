@@ -158,6 +158,7 @@ package body Storage.Layout is
       Docs       : String_Maps.Map;
       Places     : String_Maps.Map;
       Notes      : String_Vectors.Vector;
+      Bad        : String_Maps.Map;                         --  documents whose file is unreadable
 
       function Board (I : Positive) return String is (Boards.Item (I).Str ("id"));
       function Is_Board (Id : String) return Boolean is (for some I in 1 .. Boards.Length => Board (I) = Id);
@@ -166,6 +167,7 @@ package body Storage.Layout is
       begin
          if Unreadable.Contains (Path) then
             Notes.Append (Path & " is not UTF-8 text. It was not opened and stays as it is.");
+            Bad.Include (Doc, Path);
          elsif Files.Contains (Path) then
             if Docs.Contains (Doc) then
                Notes.Append (Path & " was not opened, because " & Places (Doc) & " holds the same unit.");
@@ -179,7 +181,29 @@ package body Storage.Layout is
       function Has_Variant (Id : String) return Boolean is
         (for some P of Paths => Inside (P, Root) and then Starts (Relative (P, Root), "boards/" & Id & "/"));
 
+      function Has_Board (Id : String) return Boolean is
+        (for some P of Paths => Belongs (P, Root, Sources) and then Starts (Relative (P, Root), "boards/" & Id & "/"));
+
+      --  The target of a Board among the sources, or "" if that is not clear: that of the one HAL, or the only one without a Board
+      function Source_Board return String is
+         R : String_Vectors.Vector;
+      begin
+         if Natural (Hals.Length) = 1 and then not Has_Board (Hals (1)) then
+            return Hals (1);
+         end if;
+         for Id of Targets loop
+            if not Has_Board (Id) then
+               R.Append (Id);
+            end if;
+         end loop;
+         return (if Natural (R.Length) = 1 then R (1) elsif Natural (Targets.Length) = 1 then Targets (1) else "");
+      end Source_Board;
+
    begin
+      if Unreadable.Contains (Join (Root, Manifest)) then
+         Notes.Append (Join (Root, Manifest) & " is not UTF-8 text. Targets, runtime and crates are guessed.");
+         Bad.Include ("", Join (Root, Manifest));
+      end if;
       for Dependency of Manifests.Dependencies (Toml) loop
          for I in 1 .. Boards.Length loop
             if Boards.Item (I).Str ("hal") = Dependency then
@@ -231,8 +255,8 @@ package body Storage.Layout is
          if Belongs (P, Root, Sources) and then not Starts (Relative (P, Root), "boards/") then
             if Lower (File (P)) not in "board.ads" | "board.adb" then
                Take (P, Doc_Of (File (P), ""));
-            elsif Natural (Hals.Length) = 1 or else Natural (Targets.Length) = 1 then
-               Take (P, Doc_Of (File (P), (if Natural (Hals.Length) = 1 then Hals (1) else Targets (1))));
+            elsif Source_Board /= "" then
+               Take (P, Doc_Of (File (P), Source_Board));
             else
                Notes.Append (P & " was not opened: it is not clear for which target it is. Move it to boards/<target>/.");
             end if;
@@ -246,6 +270,7 @@ package body Storage.Layout is
          R.Set ("sources", Sources);
          R.Set ("known", Known);
          R.Set ("notes", To_JSON (Notes));
+         R.Set ("unreadable", To_JSON (Bad));
          declare
             S        : constant JSON.Value := JSON.New_Object;
             Profiles : constant String_Sets.Set := To_Set (Args.Get ("profiles"));
@@ -271,6 +296,7 @@ package body Storage.Layout is
       Raw     : constant String_Maps.Map := To_Map (Args.Get ("raw"));         --  as it stands in the file
       Stored  : constant String_Maps.Map := To_Map (Args.Get ("stored"));      --  derived files that are there
       Exists  : constant String_Sets.Set := To_Set (Args.Get ("exists"));
+      Same    : constant String_Maps.Map := To_Map (Args.Get ("same"));
       Derived : constant JSON.Value := Args.Get ("derived");
       Was     : constant JSON.Value := Args.Get ("was");
       Files   : constant JSON.Value := JSON.New_Array;
@@ -289,6 +315,16 @@ package body Storage.Layout is
          end if;
          Files.Append (F);
       end Write;
+
+      procedure Create (Path, Text, Doc : String) is
+      begin
+         if Exists.Contains (Path) and then Same.Contains (Path) and then Unix (Same (Path)) = Unix (Text) then
+            return;                                         --  written by an attempt that failed half way
+         elsif Exists.Contains (Path) then
+            Taken.Append (Path);
+         end if;
+         Write (Path, "create", Text, Doc);
+      end Create;
 
       function With_Line_Ends (Text, Like : String) return String is
          N : Natural := 0;
@@ -311,6 +347,11 @@ package body Storage.Layout is
             end loop;
          end return;
       end With_Line_Ends;
+
+      --  Several targets need several units Board, and no build finds the right one among the sources.
+      function Has_To_Move (Doc : String) return Boolean is
+        (Board_Of (Doc) /= "" and then Args.Get ("settings").Get ("targets").Length > 1
+         and then not Starts (Relative (Paths (Doc), Root), "boards/"));
 
       function Settings_Differ return Boolean is (JSON.Image (Args.Get ("settings")) /= JSON.Image (Args.Get ("before")));
 
@@ -335,11 +376,18 @@ package body Storage.Layout is
                   Path  : constant String :=
                     Join (Root, Join ((if Board = "" then Sources else "boards/" & Board), File_Of (Doc)));
                begin
-                  if Exists.Contains (Path) then
-                     Taken.Append (Path);
-                  end if;
                   Paths.Include (Doc, Path);
-                  Write (Path, "create", Text, Doc);
+                  Create (Path, Text, Doc);
+               end;
+            elsif Has_To_Move (Doc) then
+               declare
+                  Old  : constant String := Paths (Doc);
+                  Path : constant String := Join (Root, "boards/" & Board_Of (Doc) & "/" & File_Of (Doc));
+                  Was  : constant String := (if Raw.Contains (Doc) then Raw (Doc) else Text);
+               begin
+                  Paths.Include (Doc, Path);
+                  Create (Path, (if Base (Doc) = Text then Was else With_Line_Ends (Text, Was)), Doc);
+                  Write (Old, "delete", "", Doc);
                end;
             elsif Base (Doc) /= Text then
                Write (Paths (Doc), "update", With_Line_Ends (Text, (if Raw.Contains (Doc) then Raw (Doc) else "")), Doc);
@@ -360,10 +408,7 @@ package body Storage.Layout is
             Text : constant String := Text_Of (Derived, Name);
          begin
             if not Stored.Contains (Path) then
-               if Exists.Contains (Path) then
-                  Taken.Append (Path);
-               end if;
-               Write (Path, "create", Text, "");
+               Create (Path, Text, "");
             elsif Stored (Path) = Text then
                null;
             elsif Always (Derived, Name) or else (Text_Of (Was, Name) /= "" and then Stored (Path) = Text_Of (Was, Name)) then

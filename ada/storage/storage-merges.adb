@@ -268,11 +268,11 @@ package body Storage.Merges is
 
    begin
       if not (B.Known and then O.Known and then T.Known) or else Ambiguous
-        or else not (In_Order (O) or else In_Order (T))
       then
          return By_Lines (Base, Ours, Theirs);
       end if;
-      if In_Order (T) then
+      --  If both sides moved declarations, ours lead. Lines would keep the old and the new place of a moved declaration then.
+      if In_Order (T) or else not In_Order (O) then
          Arrange (Lead => O, Other => T);
       else
          Arrange (Lead => T, Other => O);
@@ -286,6 +286,11 @@ package body Storage.Merges is
             if Mine = Other or else Other = Was then
                Add (R, Mine);
             elsif Mine = Was then
+               Add (R, Other);
+            --  A declaration that moved may have left its blank lines behind.
+            elsif Trimmed (Mine) = Trimmed (Other) or else Trimmed (Other) = Trimmed (Was) then
+               Add (R, Mine);
+            elsif Trimmed (Mine) = Trimmed (Was) then
                Add (R, Other);
             elsif Was = "" or else Mine = "" or else Other = "" then
                Add_Conflict (R, Mine, Other, (if Has (O, Key) then Name (O, Key) else Name (T, Key)));
