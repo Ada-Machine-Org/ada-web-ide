@@ -28,11 +28,13 @@ package body Sources is
    function Base (Path : String) return String is
      (if Directory (Path) = "" then Path else Path (Path'First + Directory (Path)'Length + 1 .. Path'Last));
 
-   --  Base/Relative without "." and ".."
+   --  Base/Relative without "." and "..". What starts with a project's Project_Dir does not depend on Base.
    function Joined (Base, Relative : String) return String is
       L : Lists.Vector := Split (Base, '/');
    begin
-      if Starts (Relative, "/") or else Contains (Relative, ":") then
+      if Starts (Relative, Projects.Root) then
+         return Joined ("", Relative (Relative'First + Projects.Root'Length .. Relative'Last));
+      elsif Starts (Relative, "/") or else Contains (Relative, ":") then
          raise Outside;
       end if;
       for P of Split (Replace (Relative, "\", "/"), '/') loop
@@ -131,8 +133,8 @@ package body Sources is
                end;
                if Lower (Base (File)) = Name & "_config.gpr" then
                   if not Known.Has (Name & "_config") and then not Settings.Bool ("disabled") then
-                     Known.Set (Name & "_config", Projects.Read (Config.Project (Release, Values, System), Known,
-                       Externals));
+                     Known.Set (Name & "_config", Projects.Read (Config.Project (Release, Values, System),
+                       Directory (To_String (Near)), Known, Externals));
                   end if;
                elsif Blobs.Contains (To_String (Near)) then
                   Load (To_String (Near));
@@ -143,7 +145,7 @@ package body Sources is
          end loop;
          if Need.Length = 0 then
             declare
-               P : constant JSON.Value := Projects.Read (Files.Str (Path), Known, Externals);
+               P : constant JSON.Value := Projects.Read (Files.Str (Path), Directory (Path), Known, Externals);
             begin
                Own.Append (Path);
                Own_Names.Append (P.Str ("name"));
@@ -184,9 +186,9 @@ package body Sources is
          Without_2 : constant Texts.Sets.Set := Lower_List ("locally_removed_files");
          Languages : constant Texts.Sets.Set := Lower_List ("languages");
 
-         Direct, Deep, Parents, No_Direct, No_Deep : Lists.Vector;
+         Direct, Deep, Parents, No_Direct, No_Deep, No_Parents : Lists.Vector;
 
-         procedure Folders (Attribute : String; Flat, Below : in out Lists.Vector) is
+         procedure Folders (Attribute : String; Flat, Below, Above : in out Lists.Vector) is
             V : constant JSON.Value := A.Get (Attribute);
          begin
             for I in 1 .. V.Length loop
@@ -197,7 +199,7 @@ package body Sources is
                   if Ends (D, "**") then
                      Below.Append ("/" & Joined (Directory (Path), D (D'First .. D'Last - 2)));
                   elsif Ends (D, "/*") then
-                     Parents.Append ("/" & Joined (Directory (Path), D (D'First .. D'Last - 2)));
+                     Above.Append ("/" & Joined (Directory (Path), D (D'First .. D'Last - 2)));
                   elsif Contains (D, "*") then
                      raise Refused with "its project file " & Base (Path) & " chooses folders by the pattern " & D;
                   else
@@ -209,9 +211,10 @@ package body Sources is
             when Outside => raise Refused with "its project file " & Base (Path) & " uses folders outside the crate";
          end Folders;
 
-         function Has_Folder (Folder : String; Flat, Below : Lists.Vector) return Boolean is
+         function Has_Folder (Folder : String; Flat, Below, Above : Lists.Vector) return Boolean is
            ((for some F of Flat => F = "/" & Folder)
-            or else (for some B of Below => B = "/" or else B = "/" & Folder or else Starts ("/" & Folder, B & "/")));
+            or else (for some B of Below => B = "/" or else B = "/" & Folder or else Starts ("/" & Folder, B & "/"))
+            or else (Folder /= "" and then Above.Contains ("/" & Directory (Folder))));
 
          function Naming (Attribute, Default : String) return String is
             Attributes : constant JSON.Value := N.Get ("attributes");
@@ -335,12 +338,14 @@ package body Sources is
             Unknown ("its folders");
          end if;
          if A.Has ("source_dirs") then
-            Folders ("source_dirs", Direct, Deep);
+            Folders ("source_dirs", Direct, Deep, Parents);
          else
             Direct.Append ("/" & Directory (Path));
          end if;
          if A.Get ("excluded_source_dirs").Kind = JSON.Array_Kind then
-            Folders ("excluded_source_dirs", No_Direct, No_Deep);
+            Folders ("excluded_source_dirs", No_Direct, No_Deep, No_Parents);
+         elsif A.Has ("excluded_source_dirs") then
+            Unknown ("the folders it leaves out");
          end if;
          for M of Modules loop
             for L of Lists.Vector'(Lists."&" (Direct, Lists."&" (Deep, Parents))) loop
@@ -382,9 +387,8 @@ package body Sources is
                   end if;
                end By_Name;
             begin
-               if (Has_Folder (Folder, Direct, Deep) or else (Folder /= ""
-                 and then Parents.Contains ("/" & Directory (Folder))))
-                 and then not Has_Folder (Folder, No_Direct, No_Deep)
+               if Has_Folder (Folder, Direct, Deep, Parents)
+                 and then not Has_Folder (Folder, No_Direct, No_Deep, No_Parents)
                  and then (not A.Has ("source_files") or else Only.Contains (Lower (File)))
                  and then not Without_1.Contains (Lower (File)) and then not Without_2.Contains (Lower (File))
                then

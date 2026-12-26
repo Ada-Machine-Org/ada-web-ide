@@ -3,18 +3,24 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 package body Texts is
 
-   function Split (S : String; Separator : Character) return Lists.Vector is
-      R    : Lists.Vector;
-      From : Integer := S'First;
+   function Split (S, Separator : String) return Lists.Vector is
+      R       : Lists.Vector;
+      From, I : Integer := S'First;
    begin
-      for I in S'First .. S'Last + 1 loop
-         if I > S'Last or else S (I) = Separator then
+      while I <= S'Last loop
+         if Separator /= "" and then Starts (S (I .. S'Last), Separator) then
             if I > From then
                R.Append (S (From .. I - 1));
             end if;
-            From := I + 1;
+            I := I + Separator'Length;
+            From := I;
+         else
+            I := I + 1;
          end if;
       end loop;
+      if From <= S'Last then
+         R.Append (S (From .. S'Last));
+      end if;
       return R;
    end Split;
 
@@ -23,7 +29,7 @@ package body Texts is
       I : Integer := S'First;
    begin
       while I <= S'Last loop
-         if Starts (S (I .. S'Last), Old) then
+         if Old /= "" and then Starts (S (I .. S'Last), Old) then
             Append (R, By);
             I := I + Old'Length;
          else

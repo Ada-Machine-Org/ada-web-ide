@@ -23,8 +23,9 @@ package Texts is
    function Contains (S, Part : String) return Boolean is (Ada.Strings.Fixed.Index (S, Part) > 0);
    function Image (I : Integer) return String is (Trim (I'Image));
 
-   function Split (S : String; Separator : Character) return Lists.Vector;       --  empty parts are left out
-   function Replace (S, Old, By : String) return String;
+   function Split (S, Separator : String) return Lists.Vector;                   --  empty parts are left out
+   function Split (S : String; Separator : Character) return Lists.Vector is (Split (S, String'(1 => Separator)));
+   function Replace (S, Old, By : String) return String;                         --  S itself if Old is empty
    function Mixed (S : String) return String;                                    --  rp2040_hal -> Rp2040_Hal
    function Join (L : Lists.Vector; Between : String) return String;
 

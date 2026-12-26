@@ -63,13 +63,17 @@ package body Solver is
           & Spelled (+C.Set));
 
       --  Whether Version of what counts as Name may be used, as far as the rules known now say. If not, who is
-      --  against it.
-      procedure Judge (Name, Version : String; Allowed : out Boolean; Against : in out Names.Set; Rule : out Natural) is
+      --  against it. What Crate, which stands for Name, forbids itself does not count: a crate that provides and forbids
+      --  a name wants to be the only one with it.
+      procedure Judge (Crate, Name, Version : String; Allowed : out Boolean; Against : in out Names.Set;
+                       Rule : out Natural) is
       begin
          Allowed := True;
          Rule := 0;
          for I in 1 .. Rules.Last_Index loop
-            if +Rules (I).On = Name and then Versions.Is_In (Version, +Rules (I).Set) = Rules (I).Forbidden then
+            if +Rules (I).On = Name and then not (Rules (I).Forbidden and then +Rules (I).From = Crate)
+              and then Versions.Is_In (Version, +Rules (I).Set) = Rules (I).Forbidden
+            then
                Allowed := False;
                Against.Include (+Rules (I).From);
                Rule := I;
@@ -85,20 +89,38 @@ package body Solver is
          end loop;
       end Add_Rules;
 
+      --  Under which version a crate counts as Name; "" if it does not. Release may be null.
+      function Version_As (Name, Crate, Version : String; Release : JSON.Value) return String is
+         P : constant JSON.Value := Release.Get ("provides");
+      begin
+         if Crate = Name then
+            return Version;
+         end if;
+         for I in 1 .. P.Length loop
+            if P.Item (I).Str ("name") = Name then
+               return P.Item (I).Str ("version");
+            end if;
+         end loop;
+         return "";
+      end Version_As;
+
+      function Forbids (Set, Version : String) return Boolean is (Version /= "" and then Versions.Is_In (Version, Set));
+
       --  Settles rule Next and those after it. False: a dead end, and Against has the crates whose versions led to it.
       function Search (Next : Positive; Against : out Names.Set) return Boolean is
          N : Positive := Next;
 
          --  An earlier choice has to satisfy a rule that came later
          function Fits (Name : String; Rule : Positive) return Boolean is
-           (Versions.Is_In (+Chosen (Name).Version, +Rules (Rule).Set) /= Rules (Rule).Forbidden);
+           (Versions.Is_In (+Chosen (Name).Version, +Rules (Rule).Set));
 
       begin
          Against.Clear;
          while N <= Rules.Last_Index and then
            (Rules (N).Forbidden or else Is_Tool (+Rules (N).On) or else Chosen.Contains (+Rules (N).On))
          loop
-            if Chosen.Contains (+Rules (N).On) and then not Is_Tool (+Rules (N).On)
+            --  Whether something forbidden is in use is seen when a crate is chosen
+            if not Rules (N).Forbidden and then Chosen.Contains (+Rules (N).On) and then not Is_Tool (+Rules (N).On)
               and then not Fits (+Rules (N).On, N) then
                declare
                   Name  : constant String := +Rules (N).On;
@@ -116,8 +138,8 @@ package body Solver is
                   Explain
                     (Demand (Rules (N))
                      & (if Here.Fixed then ". This environment has " & Name & " " & (+Here.Version)
-                        elsif Other > 0 and then not Rules (N).Forbidden
-                          and then not Versions.Is_Any (+Rules (Other).Set) then ", but " & Demand (Rules (Other))
+                        elsif Other > 0 and then not Versions.Is_Any (+Rules (Other).Set) then
+                          ", but " & Demand (Rules (Other))
                         else ", but " & Name & " " & (+Here.Version) & " is already in use"));
                   return False;
                end;
@@ -138,24 +160,13 @@ package body Solver is
             Back    : Boolean := False;         --  the reason lies further up
             Missing : Unbounded_String;
 
-            --  Under which version Release counts as Name; "" if it does not
-            function Provided_Version (Release : JSON.Value) return String is
-               P : constant JSON.Value := Release.Get ("provides");
-            begin
-               for I in 1 .. P.Length loop
-                  if P.Item (I).Str ("name") = Name then
-                     return P.Item (I).Str ("version");
-                  end if;
-               end loop;
-               return "";
-            end Provided_Version;
-
             --  A crate that is in use for another reason provides Name too. It was chosen further up, so if that fails,
             --  another version of it may be the way out: it stays among those to blame.
             procedure Reuse (Crate : String) is
                Here    : constant Choice := Chosen (Crate);
                R       : constant JSON.Value := Catalogue.Release (Crate, +Here.Version);
-               Counts  : constant String := (if R.Is_Null then +Here.Version else Provided_Version (R));
+               Counts  : constant String :=
+                 (if R.Is_Null then +Here.Version else Version_As (Name, Crate, +Here.Version, R));
                Allowed : Boolean := Counts /= "";
                Rule    : Natural;
                Deeper  : Names.Set;
@@ -164,7 +175,7 @@ package body Solver is
                   return;
                end if;
                if Allowed and then not R.Is_Null then
-                  Judge (Name, Counts, Allowed, Blame, Rule);
+                  Judge (Crate, Name, Counts, Allowed, Blame, Rule);
                end if;
                if not Allowed then
                   Blame.Include (Crate);
@@ -200,7 +211,7 @@ package body Solver is
                   return;
                end if;
                if Crate = Name then
-                  Judge (Name, Version, Allowed, Blame, Rule);
+                  Judge (Crate, Name, Version, Allowed, Blame, Rule);
                   if not Allowed then
                      Refused := (if Refused = 0 then Rule else Refused);
                      return;
@@ -213,6 +224,14 @@ package body Solver is
                   raise Too_Hard;
                end if;
                R := Catalogue.Release (Crate, Version);
+               --  Nobody may forbid it, under its own name or one it provides
+               for F of Rules loop
+                  if F.Forbidden and then Forbids (+F.Set, Version_As (+F.On, Crate, Version, R)) then
+                     Missing := +(Who (F.From) & " cannot be used together with " & Crate);
+                     Blame.Include (+F.From);
+                     return;
+                  end if;
+               end loop;
                if R.Is_Null then
                   declare
                      M : constant JSON.Value := JSON.New_Object;
@@ -227,11 +246,11 @@ package body Solver is
                   return;
                end if;
                if Crate /= Name then
-                  Counts := +Provided_Version (R);
+                  Counts := +Version_As (Name, Crate, Version, R);
                   if Length (Counts) = 0 then
                      return;
                   end if;
-                  Judge (Name, +Counts, Allowed, Blame, Rule);
+                  Judge (Crate, Name, +Counts, Allowed, Blame, Rule);
                   if not Allowed then
                      return;
                   end if;
@@ -240,14 +259,22 @@ package body Solver is
                for I in 1 .. R.Get ("forbids").Length loop
                   declare
                      F : constant JSON.Value := R.Get ("forbids").Item (I);
-                     O : constant String := F.Str ("name");
                   begin
-                     if Chosen.Contains (O) and then +Chosen (O).Crate /= Crate
-                       and then Versions.Is_In (+Chosen (O).Version, F.Str ("set")) then
-                        Missing := +(Crate & " " & Version & " cannot be used together with " & O);
-                        Blame.Include (+Chosen (O).Crate);
-                        return;
-                     end if;
+                     for C in Chosen.Iterate loop
+                        declare
+                           O : constant String := Choices.Key (C);
+                           V : constant String := +Chosen (C).Version;
+                        begin
+                           if +Chosen (C).Crate = O
+                             and then Forbids (F.Str ("set"),
+                               Version_As (F.Str ("name"), O, V, Catalogue.Release (O, V)))
+                           then
+                              Missing := +(Crate & " " & Version & " cannot be used together with " & O);
+                              Blame.Include (O);
+                              return;
+                           end if;
+                        end;
+                     end loop;
                   end;
                end loop;
 
@@ -278,20 +305,32 @@ package body Solver is
 
             Preferred : constant String := Prefer.Str (Name);
          begin
-            if Provided.Has (Name) then
-               Chosen.Include (Name, Choice'(+Name, +(Provided.Str (Name)), True));
-               return R : constant Boolean := Search (N, Against) do
-                  if not R then
-                     Chosen.Delete (Name);
-                     Against.Exclude (Name);
-                  end if;
-               end return;
-            end if;
             for I in 1 .. Rules.Last_Index loop
                if +Rules (I).On = Name then
                   Blame.Include (+Rules (I).From);
                end if;
             end loop;
+            if Provided.Has (Name) then
+               for I in 1 .. Rules.Last_Index loop
+                  if Rules (I).Forbidden and then +Rules (I).On = Name
+                    and then Forbids (+Rules (I).Set, Provided.Str (Name))
+                  then
+                     Against := Blame;
+                     Explain (Demand (Rules (I)) & ". This environment has " & Name & " " & Provided.Str (Name));
+                     return False;
+                  end if;
+               end loop;
+               Chosen.Include (Name, Choice'(+Name, +(Provided.Str (Name)), True));
+               return R : constant Boolean := Search (N, Against) do
+                  if not R then
+                     Chosen.Delete (Name);
+                     if Against.Contains (Name) then
+                        Against.Delete (Name);
+                        Against.Union (Blame);           --  another version of these may not need it
+                     end if;
+                  end if;
+               end return;
+            end if;
             declare
                L : constant Lists.Vector := Catalogue.Versions_Of (Name);
             begin

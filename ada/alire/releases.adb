@@ -54,7 +54,10 @@ package body Releases is
                         for J in 1 .. X.Length loop
                            R.Append (X.Item (J));
                         end loop;
-                     elsif not X.Is_Null then
+                     --  nothing is left of a table of cases without a branch for this system
+                     elsif not X.Is_Null
+                       and then not (X.Kind = JSON.Object_Kind and then X.Length = 0 and then V.Item (I).Length > 0)
+                     then
                         R.Append (X);
                      end if;
                   end;
@@ -128,11 +131,16 @@ package body Releases is
    end Requirements;
 
    function Text_Of (V : JSON.Value) return String is
-     (case V.Kind is
-         when JSON.String_Kind => V.Str,
-         when JSON.Array_Kind  => (if V.Length = 0 then "" elsif V.Length = 1 then Text_Of (V.Item (1))
-                                   else Text_Of (V.Item (1)) & ", " & Text_Of (V.Item (2))),
-         when others           => "");
+      L : Lists.Vector;
+   begin
+      if V.Kind = JSON.Array_Kind then
+         for I in 1 .. V.Length loop
+            L.Append (Text_Of (V.Item (I)));
+         end loop;
+         return Join (L, ", ");
+      end if;
+      return (if V.Kind = JSON.String_Kind then V.Str else "");
+   end Text_Of;
 
    --  build-switches: only the version of the language matters here; the board sets the rest
    function Language (V : JSON.Value) return JSON.Value is
@@ -214,7 +222,7 @@ package body Releases is
                O : constant JSON.Value := JSON.New_Object;
             begin
                if L.Last_Index = 2 then
-                  O.Set ("name", Trim (L (1)));
+                  O.Set ("name", Lower (Trim (L (1))));
                   O.Set ("version", Trim (L (2)));
                   Q.Append (O);
                end if;

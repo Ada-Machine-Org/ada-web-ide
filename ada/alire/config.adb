@@ -6,13 +6,16 @@ with Texts;                  use Texts;
 package body Config is
 
    use type JSON.Kinds;
+   use type JSON.Number;
 
    function Quoted (S : String) return String is ("""" & Replace (S, """", """""") & """");
 
-   --  A number as Ada text; JSON writes 1e+20 for large ones
+   --  A number as Ada text; JSON writes 1e+20 for large ones. From 9.0e15 on, it does not write all their digits.
    function Whole (V : JSON.Value) return String is
-     (if V.Kind = JSON.Number_Kind then Trim (Long_Long_Integer'Image (Long_Long_Integer (V.Num)))
-      else raise Error with "expected a whole number");
+     (if V.Kind /= JSON.Number_Kind or else V.Num /= JSON.Number'Truncation (V.Num) then
+         raise Error with "expected a whole number"
+      elsif abs V.Num >= 9.0e15 then raise Error with "one of its settings has a number too large to be kept exactly"
+      else Trim (Long_Long_Integer'Image (Long_Long_Integer (V.Num))));
    function Real (V : JSON.Value) return String is
      (if V.Kind = JSON.Number_Kind then Trim (Long_Float'Image (Long_Float (V.Num))) else raise Error
        with "expected a number");

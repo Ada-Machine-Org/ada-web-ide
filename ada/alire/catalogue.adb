@@ -98,7 +98,7 @@ package body Catalogue is
                   elsif (for some I in 1 .. Tags.Length => Starts (Replace (Lower (Tags.Item (I).Str), "-", "_"),
                     W)) then 12
                   elsif Contains (" " & Description, " " & W) then 10 elsif Contains (Description, W) then 5
-                  elsif Contains (Lower (C.Str ("l")), W) then 4 else 0);
+                  elsif Contains (Replace (Lower (C.Str ("l")), "-", "_"), W) then 4 else 0);
             begin
                if N = 0 then
                   return 0;

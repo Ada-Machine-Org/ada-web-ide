@@ -195,7 +195,7 @@ package body Projects is
       end return;
    end New_Scope;
 
-   function Read (Text : String; Known, Externals : JSON.Value) return JSON.Value is
+   function Read (Text, Folder : String; Known, Externals : JSON.Value) return JSON.Value is
       R       : Reader := Open (Text);
       Ignored : Lists.Vector;
       This    : constant JSON.Value := New_Scope;
@@ -272,7 +272,7 @@ package body Projects is
          if From.Is_Null then
             return JSON.Null_Value;
          elsif Full = "project_dir" then
-            return +"";
+            return From.Get ("folder");
          elsif Full = "name" then
             return From.Get ("name");
          elsif From.Get ("attributes").Has (Full) then
@@ -314,7 +314,7 @@ package body Projects is
                   By : constant String := (if A.Length = 2 and then A.Item (2).Kind = JSON.String_Kind then
                     A.Item (2).Str else " ");
                begin
-                  for P of Split (S, (if By = "" then ' ' else By (By'First))) loop
+                  for P of Split (S, (if By = "" then " " else By)) loop
                      L.Append (+P);
                   end loop;
                end;
@@ -546,6 +546,7 @@ package body Projects is
       This.Set ("name", Name);
       This.Set ("kind", Kind);
       This.Set ("extends", Extends);
+      This.Set ("folder", Root & (if Folder = "" then "" else Folder & "/"));
       This.Set ("packages", JSON.New_Object);
       Declarations (Active => True);
       Expect (R, "end");

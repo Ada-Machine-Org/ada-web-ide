@@ -43,10 +43,18 @@ test('a manifest is read without its authors, and settled for one system', () =>
   const r = read('x', 'name = "x"\nversion = "1.0"\ndescription = "d"\nauthors = ["Jane Doe"]\nmaintainers = ["Jane Doe <jane@example.com>"]\n[[depends-on]]\na = "^1"\n[[depends-on]]\n[depends-on."case(os)"]\nlinux = { l = "*" }\nwindows = { w = "*" }\n[origin]\nurl = "git+https://github.com/a/x"\ncommit = "0123456789012345678901234567890123456789"\n')
   assert.doesNotMatch(JSON.stringify(r), /jane/i); assert.equal(r.version, '1.0.0'); assert.deepEqual(r.depends.map(d => d.name), ['a', 'l']); assert.equal(r.origin.repo, 'a/x'); assert.equal(r.origin.fixed, true)
 })
+test('all licences are named, provided names are in lower case, and a case without a branch leaves nothing behind', () => {
+  const r = read('x', 'name = "x"\nversion = "1.0.0"\nlicenses = ["MIT", "ISC", "Zlib"]\nprovides = ["Clock=1.0.0"]\nproject-files = ["x.gpr", {"case(os)" = {windows = "w.gpr"}}, {"case(os)" = {linux = "l.gpr"}}]\n')
+  assert.equal(r.licenses, 'MIT, ISC, Zlib'); assert.deepEqual(r.provides, [{ name: 'clock', version: '1.0.0' }]); assert.deepEqual(r.projects, ['x.gpr', 'l.gpr'])
+})
 test('the catalogue has no names or addresses of people and finds the crates of the start list', () => {
   assert.doesNotMatch(JSON.stringify(real), /[\w.]+@[\w-]+\.\w/); m.call('open', real)
   for (const n of ['atomic', 'bbqueue', 'cobs', 'cortex_m', 'geste', 'littlefs', 'tiny_text', 'usb_embedded']) assert.equal(m.call('search', { text: n, limit: 1 }).crates[0].name, n)
   const r = m.call('search', { text: 'sha', limit: 5 }); assert.equal(r.crates.length, 5); assert.ok(r.found > 5); assert.equal(m.call('search', { text: 'zzzqqq', limit: 5 }).found, 0)
+})
+test('licences are found as they are written', () => {
+  m.call('open', { indexes: [], crates: [{ n: 'one', d: '', v: ['1.0.0'], l: 'Apache-2.0 OR GPL-3.0-or-later' }] })
+  for (const text of ['apache-2.0', 'GPL-3.0', 'apache']) assert.equal(m.call('search', { text, limit: 5 }).found, 1, text)
 })
 
 test('the newest versions that fit are taken, and stay when a crate is added', async () => {
@@ -73,6 +81,26 @@ test('a crate in use that provides a name is taken for it, in another version if
   assert.equal(solve({ arm, timer: { '1.0.0': ['clock'] } }, 'arm', 'timer'), 'arm 2.0.0, timer 1.0.0'); assert.equal(solve({ arm, timer: { '1.0.0': ['clock ^1'] } }, 'arm', 'timer'), 'arm 1.0.0, timer 1.0.0')
   assert.match(solve({ arm, timer: { '1.0.0': ['clock ^3'] } }, 'arm', 'timer'), /^timer 1\.0\.0 needs clock \^3, but no crate that provides it fits\.$/); assert.match(solve({ timer: { '1.0.0': ['clock'] } }, 'timer'), /clock, which is not in the index/)
 })
+test('what a crate forbids holds in whatever order the crates are looked at', () => {
+  /** crates: { name: { version: { depends, provides, forbids } } }: names, and "name=version" for provides */
+  const solve = (crates, roots, provided = {}) => {
+    m.call('open', { indexes: [{ raw: '' }], crates: Object.entries(crates).map(([n, v]) => ({ n, d: '', v: Object.keys(v), p: Object.values(v).flatMap(r => (r.provides || []).map(p => p.split('=')[0])) })) })
+    const any = l => (l || []).map(name => ({ name, set: '*' })); for (const [name, v] of Object.entries(crates)) for (const [version, r] of Object.entries(v)) m.call('known', { name, version, depends: any(r.depends), forbids: any(r.forbids), provides: (r.provides || []).map(p => ({ name: p.split('=')[0], version: p.split('=')[1] })), available: true, origin: {} })
+    const r = m.call('solve', { roots: any(roots), provided, tools: [], prefer: {} }); return r.why || r.crates.map(c => `${c.name} ${c.version}`).sort().join(', ')
+  }
+  const both = (crates, a, b, provided) => [solve(crates, [a, b], provided), solve(crates, [b, a], provided)], one = r => ({ '1.0.0': r }), arm = one({ provides: ['clock=1.0.0'] }), timer = one({ depends: ['clock'] })
+  // A crate that comes in only because it provides something is forbidden by its own name, and by the names it provides.
+  for (const why of both({ x: one({ forbids: ['arm'] }), arm, timer }, 'x', 'timer')) assert.match(why, /x 1\.0\.0 cannot be used together with arm/)
+  for (const got of both({ x: one({ forbids: ['arm'] }), arm, esp: arm, timer }, 'x', 'timer')) assert.equal(got, 'esp 1.0.0, timer 1.0.0, x 1.0.0')
+  for (const why of both({ x: one({ forbids: ['clock'] }), arm }, 'x', 'arm')) assert.match(why, /cannot be used together with/)
+  // The same for what is there already; a version that does without it is the way out.
+  const x = one({ forbids: ['gnat'] }), gnat = { gnat: '16.1.0' }
+  for (const why of both({ x, y: one({ depends: ['gnat'] }) }, 'x', 'y', gnat)) assert.match(why, /x 1\.0\.0 cannot be used together with gnat/)
+  for (const got of both({ x, y: { '2.0.0': { depends: ['gnat'] }, '1.0.0': {} }, z: one({ depends: ['x'] }) }, 'y', 'z', gnat)) assert.equal(got, 'x 1.0.0, y 1.0.0, z 1.0.0')
+  // Who provides and forbids a name wants to be the only one with it, as in Alire.
+  const only = one({ provides: ['clock=1.0.0'], forbids: ['clock'] }); for (const got of both({ only, timer }, 'only', 'timer')) assert.equal(got, 'only 1.0.0, timer 1.0.0')
+  for (const why of both({ only, arm }, 'only', 'arm')) assert.match(why, /cannot be used together with/)
+})
 
 /** The plan for one crate from its files. */
 const plan = (files, more = '', taken = {}) => {
@@ -87,6 +115,18 @@ test('project files: folders, scenario variables, names and settings', () => {
   const p = plan({ 'x.gpr': 'with "config/x_config.gpr";\nproject X is\n for Source_Dirs use ("src", "config");\nend X;', 'src/x.ads': x }, '[configuration.variables]\nSize = {type = "Integer", first = 1, last = 9, default = 4}\nMode = {type = "Enum", values = ["fast", "small"], default = "small"}\n[configuration.values]\nx.Size = 7\n')
   assert.deepEqual(names(p), ['x.ads']); assert.match(p.generated['x_config.ads'], /Size : constant := 7;/); assert.match(p.generated['x_config.ads'], /type Mode_Kind is \(fast, small\);\s+Mode : constant Mode_Kind := small;/i)
 })
+test('project files: names without dots, folders left out, folders of other projects and separators', () => {
+  const x = 'package X is\nend X;\n', g = b => `project X is\n${b}\nend X;`, src = { 'src/x.ads': x, 'src/a/y.ads': x, 'src/a/b/z.ads': x }
+  assert.deepEqual(names(plan({ 'x.gpr': g('package Naming is\n for Dot_Replacement use "";\nend Naming;'), 'x.ads': x })), ['x.ads'])
+  assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use ("src/**");\nfor Excluded_Source_Dirs use ("src/*");'), ...src })), ['x.ads', 'z.ads'])
+  assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use ("src/*");'), ...src })), ['y.ads'])
+  // The folder of a project stays the same wherever it is used, also in its variables.
+  const s = { 'sub/s.gpr': 'project S is\n Here := Project\'Project_Dir & "src";\n for Source_Files use ();\nend S;', 'sub/src/x.ads': x, 'src/no.ads': x }
+  for (const dir of ["S'Project_Dir & \"src\"", 'S.Here', "Project'Project_Dir & \"sub/src\""]) assert.deepEqual(names(plan({ 'x.gpr': 'with "sub/s.gpr";\n' + g(`for Source_Dirs use (${dir});`), ...s })), ['x.ads'], dir)
+  assert.match(plan({ 'x.gpr': g('for Source_Dirs use (Project\'Project_Dir & "../src");'), ...src }).refuse, /outside the crate/)
+  assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use Split ("src-, src-a", ", ");'), 'src-/x.ads': x, 'src-a/y.ads': x })), ['x.ads', 'y.ads'])
+  assert.deepEqual(names(plan({ 'x.gpr': g('for Source_Dirs use External_As_List ("DIRS", "::");'), 'one/x.ads': x, 'two/y.ads': x }, '[gpr-set-externals]\nDIRS = "::one::two"\n')), ['x.ads', 'y.ads'])
+})
 test('what cannot be compiled here is refused with the reason', () => {
   const x = 'package X is\nend X;\n', g = b => `project X is\n${b}\nend X;`
   for (const [files, why, more, taken] of [
@@ -97,6 +137,8 @@ test('what cannot be compiled here is refused with the reason', () => {
     [{ 'x.gpr': g('case external ("SECRET") is when "a" => for Source_Dirs use ("a"); when others => for Source_Dirs use ("b"); end case;'), 'a/x.ads': x }, /not known|SECRET/],
     [{ 'x.gpr': g('for Source_Dirs use ("src");'), 'src/x.ads': x }, /crate y has a file with the same name/, '', { 'x.ads': 'y' }],
     [{ 'x.gpr': g('for Source_Dirs use ("src");'), 'src/x.ads': x }, /script/, '[[actions]]\ntype = "pre-build"\ncommand = ["sh", "x.sh"]\n'],
+    [{ 'x.gpr': g('for Source_Dirs use ("**");\nfor Excluded_Source_Dirs use (external ("Q"));'), 'src/x.ads': x }, /takes the folders it leaves out from a setting that is not known/],
+    ...[['first = 1.5', /expected a whole number/], ['last = 9223372036854775807', /too large to be kept exactly/], ['last = 9007199254740993', /too large to be kept exactly/]].map(([b, why]) => [{ 'x.gpr': g(''), 'x.ads': x }, why, `[configuration.variables]\nSize = {type = "Integer", default = 4, ${b}}\n`]),
     [{ 'x.gpr': g('for Source_Dirs use ("../src");'), 'src/x.ads': x }, /outside the crate/], [{ 'readme.md': '' }, /x\.gpr is missing/]]) assert.match(plan(files, more, taken).refuse || 'accepted', why)
 })
 test('the checksum of a file is the one Git gives it', () => { for (const t of ['', 'x', 'é\r\n', 'a'.repeat(55), 'b'.repeat(64), 'c'.repeat(100000)]) assert.equal(m.exchange('blob', null, enc.encode(t)).value, sha(t)) })

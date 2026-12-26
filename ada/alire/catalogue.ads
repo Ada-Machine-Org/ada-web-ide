@@ -6,8 +6,6 @@ with Texts;
 
 package Catalogue is
 
-   Error : exception;
-
    --  { crates: [{ n: name, d: description, t: [tag], l: licences, v: [version, newest first], w: why the page
    --    cannot use it, p: [name it also provides], x: index }], indexes: [{ name, raw }] }, as tools/build-catalogue.mjs writes it
    procedure Open (C : JSON.Value);
