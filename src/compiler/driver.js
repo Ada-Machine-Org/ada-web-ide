@@ -114,12 +114,16 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
     throw e
   })
   step('Bind'); const t1 = performance.now()
-  const bound = await blame(tool('gnatbind', ['-F', '-nostdlib', '-nostdinc', '-I/', '-I/app', ...more, '-I/lib', '-I/rts', main + '.ali', '-o', 'b__main.adb'], { ...inputs, ...alis }, ['/b__main.ads', '/b__main.adb']))
+  const bind = (...extras) => blame(tool('gnatbind', ['-F', '-nostdlib', '-nostdinc', '-I/', '-I/app', ...more, '-I/lib', '-I/rts', main + '.ali', ...extras, '-o', 'b__main.adb'], { ...inputs, ...alis }, ['/b__main.ads', '/b__main.adb']))
+  let bound = await bind(); const has = unit => new RegExp(`^\\s*--\\s+${unit}%`, 'm').test(dec.decode(bound.files['/b__main.ads']))
+  // System.Multiprocessors alone needs the kernel but does not start it. System.Tasking.Protected_Objects does.
+  if (b.tasks && has('system\\.os_interface') && !has('system\\.tasking')) bound = await bind('s-taprob.ali')
+  const tasks = !!b.tasks && has('system\\.tasking')
   const bm = await tool('gnat1', compileArgs(b, ['-g', '-gnatA', '-gnatws', ...b.flags.slice(0, 2)], '/b__main.adb'), { ...inputs, ...bound.files }, ['/b__main.bc'])
   objects.set('/b__main.bc', bm.files['/b__main.bc']); times.bind = performance.now() - t1
 
   // Without tasks, protected objects or Ada.Real_Time nothing starts the kernel. Its library would still replace the secondary stack by that of a task that does not exist.
-  const tasks = !!b.tasks && /^\s*--\s+system\.tasking%/m.test(dec.decode(bound.files['/b__main.ads'])), { link, libs } = b.tasks && !tasks ? PICO : b
+  const { link, libs } = b.tasks && !tasks ? PICO : b
   const used = new Set(['/b__main.bc']), use = n => { const base = '/' + n.slice(0, -4); if (used.has(base + '.bc') || !objects.has(base + '.bc')) return; used.add(base + '.bc'); needs(alis[base + '.ali']).forEach(use) }
   use(main + '.adb')
   // Sorted: units finish in any order, and the image must not depend on it.

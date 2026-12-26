@@ -82,6 +82,8 @@ test('without tasks the tasking runtime brings no kernel, and strings from funct
   const text = "function F (K : Integer) return String is (1 .. K => 'x'); N : Integer := 5 with Volatile;", use = "N := F (N)'Length;", ram = async (r, decl, code, withs) => (await compile(blink({ 'main#body': main(decl, code, withs) }, 'pico'), 'pico', r)).r
   const [plain, none, real] = await Promise.all([ram('light', text, use), ram('light-tasking', text, use), ram('light-tasking', text + ' T : Ada.Real_Time.Time := Ada.Real_Time.Clock with Volatile;', use, 'with Ada.Real_Time;')])
   assert.equal(none.ram, plain.ram); assert.equal(none.tasks, false); assert.equal(real.tasks, true); assert.ok(real.ram > none.ram)
+  // This package is part of the kernel, but does not start it.
+  const cpus = await ram('light-tasking', text, use + ' N := Integer (System.Multiprocessors.Number_Of_CPUs);', 'with System.Multiprocessors;'); assert.equal(cpus.tasks, true); assert.ok(cpus.ram > none.ram)
 })
 test('images that cannot work on the board are called too large', async () => {
   const array = n => `type B is mod 256; type Arr is array (Integer range 1 .. ${n}) of B with Volatile_Components; A : Arr;`, use = 'for I in A\'Range loop A (I) := 1; end loop;'
