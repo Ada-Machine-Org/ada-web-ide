@@ -14,7 +14,7 @@ import { format } from '../ada/format.js'
 import { lex } from '../ada/syntax.js'
 import { signature } from '../ada/model.js'
 import { docId } from '../platform/project.js'
-import { program, place, merge, misfit, doubtful, tasking } from '../platform/program.js'
+import { program, place, places, merge, misfit, doubtful, tasking } from '../platform/program.js'
 import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
 import * as costs from './costs.js'
@@ -149,7 +149,7 @@ const show = p => { panel.show('problems'); if (app.project.docs[p.doc] === unde
 async function compile(id, kit, prog, set, alive, again) {
   let at = 0
   const loading = setInterval(() => { const p = gnat.progress(kit); if (p.got < p.total) set(id, { step: `Load the compiler, ${mb(p.got)} of ${mb(p.total)} MB`, at: 0.1 * p.got / p.total }) }, 120)
-  const found = list => { if (app.stale || !alive()) return; app.compiledFor.add(id); for (const m of list) { const p = place(prog, m, id); if (p) merge(app.compiled, p) } app.refresh() }
+  const found = list => { if (app.stale || !alive()) return; app.compiledFor.add(id); merge(app.compiled, ...places(prog, list, id).filter(Boolean)); app.refresh() }
   const step = (s, done, known) => { clearInterval(loading); at = Math.max(at, done ? 0.1 + 0.7 * done / known : s === 'Bind' ? 0.84 : 0.92); set(id, { step: s, at }) }
   try {
     const r = await gnat.build(kit, prog, step, alive); if (!app.stale && alive()) app.checked.add(id); found(r.problems)

@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Compiles the Ada modules in ada/ to WebAssembly, into wasm/. Each folder of ada/ except common is a module; its main package has the folder's name.
+# A file "uses" in a folder names units of other modules that this one contains too, such as language/tokens.
 # Usage: WORK=... tools/build-ada.sh [module...]      WORK is the folder of experiments/native-compiler/setup.sh, whose GNAT-LLVM and wasi-sdk are used.
 #   LLVM_GNAT, WASI_SDK and WASM_OPT override where they are. OBJ is the folder for object files.
 set -euo pipefail
@@ -12,11 +13,13 @@ export PATH=$TC/bin:$PATH GNAT_LLVM_PREFIX=$TC
 one() {
   local m=$1 o=$OBJ/$1; mkdir -p "$o" "$ROOT/wasm"; cd "$o"; rm -f ./*.ali ./*.o b__*
   gcc() { llvm-gcc --target=wasm32-wasip1 "--RTS=$RTS" -c "$@"; }
-  local units; units=$(cd "$ROOT"; ls ada/common/*.ad[bs] "ada/$m"/*.ad[bs] | awk '{ b = $0; sub(/\.ad[bs]$/, "", b); if (!(b in s) || /b$/) s[b] = $0 } END { for (b in s) print s[b] }' | sort)
+  local more=() shared="" units u; for u in $(cat "$ROOT/ada/$m/uses" 2>/dev/null); do shared+=" $(cd "$ROOT"; ls "ada/$u".ad[bs])"; more=("-aI$ROOT/ada/${u%/*}"); done
+  # shellcheck disable=SC2086
+  units=$(cd "$ROOT"; ls ada/common/*.ad[bs] "ada/$m"/*.ad[bs] $shared | awk '{ b = $0; sub(/\.ad[bs]$/, "", b); if (!(b in s) || /b$/) s[b] = $0 } END { for (b in s) print s[b] }' | sort)
   # A spec without a body is compiled itself. The folder's path must not get into the object files.
   # Bodies declared "separate" have no unit of their own.
-  for u in $units; do grep -qi '^separate *(' "$ROOT/$u" || echo "$u"; done | (cd "$ROOT"; xargs -P "${JOBS:-2}" -I{} sh -c 'llvm-gcc --target=wasm32-wasip1 "--RTS=$1" -c -O2 -gnat2022 -gnatwa -gnatwe -gnatVa -gnatW8 -gnato -Iada/common "-Iada/$2" "$3" -o "$4/$(basename "${3%.*}").o"' _ "$RTS" "$m" {} "$o")
-  llvm-gnatbind -n "--RTS=$RTS" "-aI$ROOT/ada/common" "-aI$ROOT/ada/$m" "$m.ali" -o "b__$m.adb"; gcc -gnatA -gnatws "b__$m.adb"
+  for u in $units; do grep -qi '^separate *(' "$ROOT/$u" || echo "$u"; done | (cd "$ROOT"; xargs -P "${JOBS:-2}" -I{} sh -c 'llvm-gcc --target=wasm32-wasip1 "--RTS=$1" -c -O2 -gnat2022 -gnatwa -gnatwe -gnatVa -gnatW8 -gnato -Iada/common "-Iada/$2" $5 "$3" -o "$4/$(basename "${3%.*}").o"' _ "$RTS" "$m" {} "$o" "${more[*]/#-aI$ROOT\//-I}")
+  llvm-gnatbind -n "--RTS=$RTS" "-aI$ROOT/ada/common" "-aI$ROOT/ada/$m" "${more[@]}" "$m.ali" -o "b__$m.adb"; gcc -gnatA -gnatws "b__$m.adb"
   # only what the binder found to be needed
   local objs; objs=$(sed -n 's/^ *-- *\.\{0,1\}\/*\(.*\.o\)$/\1/p' "b__$m.adb" | xargs -n1 basename | sort -u)
   [ -n "$objs" ] || objs=$(ls ./*.o | grep -v b__)

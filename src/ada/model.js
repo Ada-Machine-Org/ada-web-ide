@@ -108,11 +108,23 @@ export class World {
     const int = () => d[p++], list = f => Array.from({ length: d[p++] }, f)
     return { int, list, real: () => { p += 2; return new Float64Array(d.slice(p - 2, p).buffer)[0] }, more: () => p < d.length, sym: () => { const u = d[p++], s = d[p++]; return u ? this.bySlot.get(u).symbols[s] : OPAQUE[s] || null } }
   }
-  ask(name, unit, ...args) {
-    const { value, ints } = ask(name, '', [this.id, unit ? slotOf(unit) : 0, ...args]), r = this.reader(ints)
+  ask(name, unit, ...args) { return this.send(name, '', unit, ...args) }
+  /** The same with a text. */
+  send(name, text, unit, ...args) {
+    const { value, ints } = ask(name, text, [this.id, unit ? slotOf(unit) : 0, ...args]), r = this.reader(ints)
     return { value, r, done: x => { r.list(() => this.unsure.add(this.bySlot.get(r.int()).tree.toks[r.int()])); return x } }
   }
   about(name, s, f) { const { r, done } = this.ask(name, s.unit, s.unit.symbols.indexOf(s)); return done(f(r)) }
+
+  /** The project's own units: [slot, unit] */
+  ownUnits() { return [...this.bySlot].filter(([, u]) => u.doc) }
+  /** The subprograms and tasks these declare: [[symbol, key, name]]; see ada/language/subprogram_keys.ads. */
+  keys() { const { value, r } = this.ask('keys', null, this.ownUnits().map(([n]) => n)); return value.map(([key, name]) => [r.sym(), key, name]) }
+  /** Where they are declared in the files that were compiled. fileOf(unit) -> { name, text } or null */
+  declared(fileOf) {
+    const own = this.ownUnits(), files = own.flatMap(([n, u]) => { const f = fileOf(u); return f ? [[n, f.name, f.text]] : [] })
+    return this.send('declared', files.map(f => f[2]).join(''), null, own.map(([n]) => n), files.map(([n, name, text]) => [n, name, new TextEncoder().encode(text).length])).value
+  }
 
   /** What a simple name can mean in a scope of the unit; null if it is not declared. */
   lookup(name, scope, unit) { const { r, done } = this.ask('lookup', unit, unit.scopes.indexOf(scope), name.toLowerCase()), l = r.list(r.sym); return done(l.length ? l : null) }

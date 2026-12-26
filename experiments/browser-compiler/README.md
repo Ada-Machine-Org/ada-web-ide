@@ -41,7 +41,7 @@ Bytes. The native column is [experiment 1](../native-compiler/README.md), which 
 2. `gnatbind` writes the start-up code, and `gnat1` compiles it.
 3. `ld.lld` generates the machine code for the whole program and links it. JavaScript turns the ELF file into UF2 or HEX.
 
-WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool, and `src/compiler/wasi.js` gives it files kept in memory. The runtimes were compiled by the WebAssembly compiler too. Compiler messages arrive with file, line and column.
+WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool in the order that the plan in `ada/build/` gives, and `src/compiler/wasi.js` gives it files kept in memory. The runtimes were compiled by the WebAssembly compiler too. Compiler messages arrive with file, line and column.
 
 ## What had to be changed
 
@@ -55,7 +55,7 @@ WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool,
 
 The first three replace the text repairs of experiment 1. All but the last belong upstream.
 
-GNAT-LLVM numbers the alias tags of a type anew in every unit (`Get_TBAA_Name`). When the linker compares the tags of two units, a store in one and a load in the other look unrelated, and the store can be lost: found with the crate xoshiro, whose `Reset` had no effect. The linker therefore ignores the tags (`-enable-tbaa=false` in `driver.js`), which also covers the prebuilt runtime. This belongs upstream too.
+GNAT-LLVM numbers the alias tags of a type anew in every unit (`Get_TBAA_Name`). When the linker compares the tags of two units, a store in one and a load in the other look unrelated, and the store can be lost: found with the crate xoshiro, whose `Reset` had no effect. The linker therefore ignores the tags (`-enable-tbaa=false` in `ada/build/plans.adb`), which also covers the prebuilt runtime. This belongs upstream too.
 
 The tasking runtime for the Pico needed three changes in its inline assembler, which `pack.mjs` makes: two instructions in a spelling LLVM does not accept, and one access to a register the Pico does not have, in code that is never called there. The Uno's runtime got the third parameter that GNAT-LLVM passes to the secondary stack; without it, functions returning `String` and tagged types stopped the compiler. The heap was changed on the Uno (`free`) and on the Pico with tasking, which has no compare-and-swap.
 
@@ -65,7 +65,6 @@ The tasking runtime for the Pico needed three changes in its inline assembler, w
 - Interface types on the Uno: the compiler stops on them.
 - Stack use is checked for each subprogram on its own, not for calls together, nor for variables whose size depends on data. The stack of a task is not compared with what the task needs.
 - The embedded runtime, and other crates than the ones used here. The ESP32-C3 has [its own experiment](../esp32c3/README.md).
-- `driver.js` is JavaScript. In the product, build logic is to be Ada.
 - `setup.sh` puts together steps that were run one by one. Generating, building, packing and testing were run as scripts; `setup.sh` itself was not run from start to end.
 
 ## Repeat it

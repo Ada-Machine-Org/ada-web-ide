@@ -33,6 +33,11 @@ with Worlds;
 --    type     world, slot, symbol             null              ref
 --    lookup   world, slot, scope, name        null              [ref]
 --    withed   world, slot                     [name, ...]       -
+--    keys     world, 0, [slot, ...]           [[key, name],     ref of each
+--                                             ...]
+--    declared world, 0, [slot, ...],          [declaration,     -
+--             [[slot, file, bytes], ...];     ...]
+--             their texts as bytes
 --
 --  From resolve on, a list [slot, token] of Worlds.Unsure comes last.
 --  [x] among the integers is a list: how many, then each. ref is a Worlds.Ref: slot and symbol, or 0 and the
@@ -44,6 +49,7 @@ with Worlds;
 --  resolve: the names are Absent_Units, in lower case; with null they stay as they are. A problem is [from, token,
 --  code, message, unit name] with the position of the code in Worlds.Codes.
 --  name: with scope -1 the name is looked up from where it stands. is plain: see Worlds.Read_Parts.
+--  keys, declared: see Subprogram_Keys; the slots are those of the project's own units.
 --  lookup: the name in lower case. withed: names in lower case.
 --
 --  Errors: Constraint_Error for a slot or number that is not in use, or if there are too many texts at once;
@@ -55,8 +61,8 @@ package World_Calls is
    --  Is Name one of the calls above?
    function Is_Call (Name : String) return Boolean;
 
-   --  Does the call. Text is the text of "unit" and unused otherwise. The integers are left in Output.Numbers, which
-   --  the caller sends. A name that is no call must not be given: see Is_Call.
+   --  Does the call. Text is the text of "unit" or the texts of "declared", and unused otherwise. The integers are
+   --  left in Output.Numbers, which the caller sends. A name that is no call must not be given: see Is_Call.
    function Handle (Name : String; Args : JSON.Value; Text : String) return JSON.Value;
 
    --  Gives a world a number, under which the page can ask it and has to drop it.

@@ -60,11 +60,11 @@ A runtime that was lowered because of a target returns when that target is desel
 
 ## Where target-specific code lives
 
-- **IDE:** the parser, formatter, refactorings and interface contain no code for a particular board. What the IDE knows about a board is one entry in `src/platform/targets.js`: HAL, memory, runtimes, compiler, USB connection. How to compile for it is one entry in `KITS` in `src/compiler/driver.js`. Which targets a template starts with is in `src/ui/app.js`.
+- **IDE:** the parser, formatter, refactorings and interface contain no code for a particular board. What the IDE knows about a board is one entry in `src/platform/targets.js`: HAL, memory, runtimes, compiler, USB connection. How to compile for it is one entry in `ada/build/kits.adb`. Which targets a template starts with is in `src/ui/app.js`.
 - **Projects:** only package `Board`, with one variant per target.
 - **Product:** each upload protocol needs its own flasher (PICOBOOT, STK500v1, the ESP32's ROM loader), and each architecture its compiler back end and runtime. These stay behind `Flasher` and `CompilerBackend`.
 
-A further board needs an entry in `targets.js`, an entry in `KITS` with a library that `experiments/browser-compiler/pack.mjs` builds (without it, its builds are simulated), its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
+A further board needs an entry in `targets.js`, an entry in `ada/build/kits.adb` with a library that `experiments/browser-compiler/pack.mjs` builds (without it, its builds are simulated), its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
 
 ## Architecture
 
@@ -73,7 +73,8 @@ ada/           the logic in Ada, one folder per module         real
 wasm/          the same, compiled; loaded by src/core/ada.js
 src/ada/       wrappers of ada/language/                       real, no dependencies
 src/platform/  data about targets, runtimes, derived files     real
-src/compiler/  calls GNAT, binder and linker in workers        real
+src/compiler/  runs GNAT, binder and linker in workers, as    real
+               ada/build/ says
 compiler/      the compiler and one library per board and runtime
 src/device/    WebUSB and Web Serial for the three boards      real
 src/storage/   folders, GitHub and GitLab                      real
@@ -86,7 +87,7 @@ data/          package specs from ada-machine, sample projects, facts about the 
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs` and 316 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs` and 316 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error. A module can contain units of another one, which its file `uses` lists: `ada/build/` has the lexer of `ada/language/`.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
@@ -96,9 +97,9 @@ The page is plain ES modules without a build step. Its logic in JavaScript is a 
 | Refactorings | Ada, WebAssembly | Done: `ada/language/` ([more](#projects-and-refactorings-in-ada)), called through `src/ada/refactor.js` |
 | Alire: manifests, version sets, solver, project files, checksums | Ada, WebAssembly | Done: `ada/alire/`, called through `src/platform/alire.js` |
 | Derived files, CI templates, storage and merging | Ada, WebAssembly | Done: `ada/delivery/`, `ada/storage/` |
-| Projects, targets, runtime limits | Ada, WebAssembly | Done: `ada/language/`, called through `src/platform/project.js` and `targets.js`, which also holds the data about targets |
+| Projects, targets, runtime limits | Ada, WebAssembly | Done: the project analysis in `ada/language/`, called through `src/platform/project.js` and `targets.js`, which also holds the data about targets; what is compiled for a target, places of messages, comparison of runtimes and what does not fit in `ada/build/`; the subprograms with costs in `ada/language/` |
 | Upload protocols, the monitor's decoder | Ada, WebAssembly; TypeScript only passes bytes to WebUSB and Web Serial | Done: `ada/devices/` and `ada/esp/`, called from `src/device/` |
-| Build plan | Ada, WebAssembly | `src/compiler/` |
+| Build plan | Ada, WebAssembly; JavaScript only loads files and runs the tools | Done: `ada/build/`, called from `src/compiler/` ([more](#the-build-plan)) |
 | Editor, tree, panels, dialogs, browser interfaces | TypeScript | `src/ui/` |
 
 The JavaScript tests describe the expected behaviour and serve as acceptance tests for the Ada version. The product replaces `src/sim` with three interfaces:
@@ -182,6 +183,15 @@ The analysis after a keystroke is the same within the spread of the measurement:
 **State:** it works in Chrome for the Pico, the Uno and, without tasks, the ESP32-C3 ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size. A third error concerns every board: GNAT-LLVM numbers its alias tags anew in each unit, so linking units together could lose stores. The link step switches that analysis off (`-enable-tbaa=false`). Not reported upstream yet; images saved before this change should be built again.
 
 Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of it for RISC-V), plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 51 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+
+### The build plan
+
+`ada/build/` decides which tool runs when, on which files and with which options, reads what the tools print, chooses the runtime's start code and makes the image files. `src/compiler/driver.js` only does what it is told:
+
+- **Steps:** `start` gets the project's texts and the names of the library's files, and answers with jobs. JavaScript runs them side by side in its workers and passes each result to `next`, which names further jobs, until the answer is an image, a list of errors or a sentence why the program does not fit. The Ada module never waits and holds no files of the library.
+- **Still JavaScript:** workers, the files kept in memory (WASI), loading, the times, and results of library units kept for the next build. The image for the ESP32-C3 comes from `ada/esp/`.
+- **Compared** with the former JavaScript, kept in `test/reference/`, by `test/build.test.mjs`: the same calls of the tools with the same files, and byte for byte the same images, for the samples with each of the four runtimes; the same messages and places for broken programs, for crates with errors and for thousands of changed or random outputs. One difference: if library units are kept from an earlier build, the progress names units in another order.
+- **Time:** the plan takes 2 to 13 ms of a build of 0.5 to 1 s, measured in Node; before it was 0.3 to 1.6 ms. Loading the module (243 KB compressed) takes 8 ms there.
 
 ## Alire and several targets
 
@@ -297,7 +307,8 @@ The runtime menu shows one line per runtime. That is enough to choose if you kno
 - **Links from problems:** a message such as "needs light-tasking" has a button "Why", which opens the description at the restriction that caused it; so does the Refactor menu at that place. Messages of the compiler lead there by the restriction, package or runtime file they name.
 - **Tests:** `test/runtimes.test.mjs` compiles at least one small program for each statement with each of the four runtimes, which has to be accepted or refused as `data/runtimes.json` says, and compares all other facts with the packs. That shows what compiles and links. What happens on the board after a failed check is read from the runtime's source and start code and was not tried on boards.
 - **Found on the way:** under light-tasking, a program without tasks, protected objects or `Ada.Real_Time` crashed as soon as a function returned a `String`, because the kernel's library replaced the secondary stack without being started. Such programs are now linked like those of light. `System.Multiprocessors` alone needs the kernel without starting it, so there the kernel is started. Checked in an emulator (rp2040js), not on a board.
-- **Open:** the comparison and the choice of words are JavaScript, like the rest of `src/platform/`. Names in the text do not have the editor's colours yet ([code in the mouse-over](#code-in-the-mouse-over)). The mouse-over of a problem has no link; the list of problems has.
+- **In Ada** (`ada/build/runtimes.ads`): the comparison, what a switch means for the packages, and which statement explains an error. The words are in `src/platform/runtimes.js`.
+- **Open:** names in the text do not have the editor's colours yet ([code in the mouse-over](#code-in-the-mouse-over)). The mouse-over of a problem has no link; the list of problems has.
 
 ## Disassembly view
 
@@ -348,7 +359,7 @@ The page is a web app that can be installed and works without a network. A servi
 | Step | Result that ends it |
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators; these native images were not tried on boards** ([results](experiments/native-compiler/README.md)) |
-| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, Blink on a real Uno, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. Open: UART and I2C on real boards, moving the build logic from JavaScript to Ada |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, Blink on a real Uno, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. The build logic is [in Ada](#the-build-plan). Open: UART and I2C on real boards |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators, and the upload also with a real Uno. Open: the older Uno bootloader and the monitor with real boards, and the other operating systems** |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts. **Works; reading was checked against the real hosts, committing only against imitations. Next: a commit to a real test repository, and a real folder on Windows, macOS and Linux** |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates. **Done**, except for a try against the live GitHub API. Crates on gitlab.com work: two were loaded from the real host with Node, and one of them by the page in Chromium. Open: codeberg.org and other origins |

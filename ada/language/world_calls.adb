@@ -9,6 +9,7 @@ with Numerals;
 with Output;
 use Output;
 with Project_Calls;
+with Subprogram_Keys;
 with Units;
 use Units;
 with Worlds;
@@ -21,7 +22,8 @@ package body World_Calls is
 
    function Is_Call (Name : String) return Boolean is
      (Name
-        in "unit" | "text" | "world" | "pairs" | "drop" | "resolve" | "name" | "visible" | "members" | "follow" | "type" | "lookup" | "withed");
+        in "unit" | "text" | "world" | "pairs" | "drop" | "resolve" | "name" | "visible" | "members" | "follow" | "type" | "lookup" | "withed"
+           | "keys" | "declared");
 
    --  The page writes it: beyond 2**53 that is not what 'Image does
    procedure Put (N : Numerals.Number) is
@@ -196,7 +198,9 @@ package body World_Calls is
    end Put_Name;
 
    --  All calls that ask a world. Slot 0 is for symbols that belong to no unit, the opaque ones.
-   function Ask (W : in out World; Name : String; Args : JSON.Value) return JSON.Value is
+   function Ask (W : in out World; Name : String; Args : JSON.Value; Text : String)
+      return JSON.Value
+   is
       Result : JSON.Value;
       U      : constant Unit_Access := (if Args.Item (2).Int = 0 then null else In_Slot (Args.Item (2).Int));
 
@@ -228,6 +232,10 @@ package body World_Calls is
                Result.Append (+Names.Image (W.Withed_Names.Data (I)));
             end loop;
          end;
+      elsif Name = "keys" then
+         Result := Subprogram_Keys.Keys (W, Args.Item (3));
+      elsif Name = "declared" then
+         Result := Subprogram_Keys.Declared (W, Args.Item (3), Args.Item (4), Text);
       end if;
       Put (Unsure.Count);
       for I in 0 .. Unsure.Count - 1 loop
@@ -269,7 +277,7 @@ package body World_Calls is
          Put_Pairs (World_Of (Args.Item (1).Int).all);
          return Null_Value;
       end if;
-      return Ask (World_Of (Args.Item (1).Int).all, Name, Args);
+      return Ask (World_Of (Args.Item (1).Int).all, Name, Args, Text);
    end Handle;
 
 end World_Calls;

@@ -2,9 +2,10 @@
 // What the IDE says about the runtimes. The words are here; what works, sizes, packages, versions and restrictions are in
 // data/runtimes.json, read from the runtimes in compiler/ by tools/build-runtimes.mjs. Never write such a fact by hand:
 // a statement here needs its programs in tools/runtime-programs.mjs, which the compiler accepts or refuses.
-import { PROFILES, target, rank } from './targets.js'
-import { analyse, docInfo } from './project.js'
-import { kitFor } from '../compiler/driver.js'
+// What follows from the facts is worked out in Ada (ada/build/runtimes.ads).
+import { PROFILES, TARGETS, target } from './targets.js'
+import { analyse } from './project.js'
+import { planner } from '../compiler/planner.js'
 
 export const PURPOSE = {
   light: 'For programs that do one thing after another. The smallest runtime, and the only one that every target can run.',
@@ -40,10 +41,7 @@ export const statement = id => STATEMENTS.find(s => s.id === id)
 export const words = (s, f) => { const w = s[works(f, s.id) ? 'yes' : 'no']; return typeof w === 'function' ? w(f) : w }
 export const works = (f, id) => f.works[id] === true
 /** What is behind a "no", for people: without the names of the runtime's own files. -> { restrictions, missing } */
-export const reasons = (f, id) => {
-  const all = (f.works[id].why || []).filter(x => !/^s-/.test(x)), named = x => f.restrictions.map(r => r.split(' ')[0]).find(r => r.toLowerCase() === x.toLowerCase())
-  return { restrictions: all.map(named).filter(Boolean), missing: all.filter(x => !named(x)) }
-}
+export const reasons = (f, id) => planner.call('reasons', { why: f.works[id].why || [], restrictions: f.restrictions })
 const bytes = n => `${n.toLocaleString('en')} bytes`
 
 /** What happens when a check fails or nobody handles an exception. Read from the runtime's source, see failure() in the tool. */
@@ -59,54 +57,39 @@ export const takes = f => [
   f.cores === 1 ? 'Uses one core.' : `Uses ${f.cores} cores.`]
 export const stacks = ({ stacks: s }) => [s.main ? `${bytes(s.main)} for Main` : 'Main has what the variables leave free', s.task && `${bytes(s.task)} for a task that names no size`, s.interrupt && `${bytes(s.interrupt)} for interrupts`].filter(Boolean).join(', ') + '.'
 
+let known = null
+/** Asks the Ada module, which keeps the facts it was given last. */
+function ask(facts, name, args) {
+  if (known !== facts) { planner.call('runtimes', { profiles: PROFILES.map(p => p.id), targets: TARGETS.map(({ id, max }) => ({ id, max })), statements: STATEMENTS.map(s => s.id), facts }); known = facts }
+  return planner.call(name, args)
+}
 /** The runtime `profile` on one target -> { t, state, facts, kit, why }. state: built, simulated or none (the target cannot have it). */
 export function on(facts, tid, profile) {
-  const t = target(tid), kit = kitFor(tid, profile)
-  if (rank(profile) > rank(t.max)) return { t, state: 'none', facts: null, why: t.why }
-  return kit ? { t, state: 'built', kit, facts: facts[kit] } : { t, state: 'simulated', facts: null }
+  const t = target(tid), { state, kit } = ask(facts, 'state', { target: tid, profile })
+  return { t, state, facts: facts[kit] || null, ...(kit && { kit }), ...(state === 'none' && { why: t.why }) }
 }
 /** Targets with facts about this runtime: of the selected ones, or else any the IDE ships it for (`other`). */
-export function described(facts, tids, profile) {
-  const l = tids.map(id => on(facts, id, profile)); if (l.some(x => x.facts)) return { list: l.filter(x => x.facts), other: false }
-  return { list: ['pico', 'uno', 'esp32c3'].map(id => on(facts, id, profile)).filter(x => x.facts).slice(0, 1), other: true }
+export function described(facts, targets, profile) {
+  const { list, other } = ask(facts, 'described', { targets, profile }); return { list: list.map(id => on(facts, id, profile)), other }
 }
 /** Switching from one runtime to another, for each target that has both here: [{ t, gains, loses, packs: { gains, loses }, from, to }] */
-export function compare(facts, tids, from, to) {
-  return tids.map(id => [on(facts, id, from), on(facts, id, to)]).filter(([a, b]) => a.facts && b.facts).map(([{ t, facts: a }, { facts: b }]) => {
-    const more = (x, y) => STATEMENTS.filter(s => works(x, s.id) && !works(y, s.id)).map(s => s.id), extra = (x, y) => x.packages.filter(p => !y.packages.includes(p))
-    return { t, gains: more(b, a), loses: more(a, b), packs: { gains: extra(b, a), loses: extra(a, b) }, from: a.size, to: b.size }
-  })
-}
+export const compare = (facts, targets, from, to) => ask(facts, 'compared', { targets, from, to }).map(({ target: id, ...c }) => ({ ...c, t: target(id), from: facts[c.from].size, to: facts[c.to].size }))
+
+const problems = (project, library) => [...analyse(project, library).problems].flatMap(([doc, l]) => l.map(p => [doc, p.code, p.about ?? null])), findings = l => new Map(l.map(([n, ids]) => [n, new Set(ids)]))
 /** Packages of the project for which this runtime is not enough: Map of name -> ids of statements. */
-export function beyond(project, library, profile) {
-  const out = new Map()
-  for (const [doc, l] of analyse({ ...project, profile }, library).problems) for (const p of l) if (p.code === 'runtime') { const n = docInfo(doc).name; if (!out.has(n)) out.set(n, new Set()); out.get(n).add(p.about) }
-  return out
-}
-/** The entries of a that are not in b, statement by statement. */
-const minus = (a, b) => new Map([...a].map(([n, ids]) => [n, new Set([...ids].filter(i => !b.get(n)?.has(i)))]).filter(([, ids]) => ids.size))
+export const beyond = (project, library, profile) => findings(planner.call('beyond', problems({ ...project, profile }, library)))
 /**
  * What switching means for the packages of the project, each a Map as from beyond:
  * needed: only this runtime and higher ones are enough for them; lost: enough now, but no longer; lacking: not enough before and after.
  * instead: a lower runtime that is enough where the current one is not; unread: names of packages with syntax errors, about which nothing is known.
  */
-export function needs(project, library, from, to) {
-  const up = rank(to) > rank(from), now = beyond(project, library, from), then = beyond(project, library, to), lower = up && PROFILES[rank(to) - 1].id, below = up ? beyond(project, library, lower) : now
-  const lost = up ? new Map() : minus(then, now), unread = [...analyse(project, library).problems].filter(([, l]) => l.some(p => p.code === 'syntax')).map(([doc]) => docInfo(doc).name)
-  return { needed: up ? minus(below, then) : new Map(), lost, lacking: minus(then, lost), instead: now.size > 0 && !below.size && up ? lower : null, unread: [...new Set(unread)] }
+export function needs(project, library, from, to, facts = known || {}) {
+  const found = ask(facts, 'switched', { from, to }).analyse.map(profile => problems({ ...project, profile }, library))
+  const { needed, lost, lacking, instead, unread } = ask(facts, 'switched', { from, to, found, current: problems(project, library) })
+  return { needed: findings(needed), lost: findings(lost), lacking: findings(lacking), instead, unread }
 }
 /** The first runtime above this one that has what the statement says, on one of these targets. */
-export const higher = (facts, tids, profile, id) => PROFILES.slice(rank(profile) + 1).find(p => tids.some(t => { const f = on(facts, t, p.id).facts; return f && works(f, id) }))?.id || null
+export const higher = (facts, targets, profile, statement) => ask(facts, 'higher', { targets, profile, statement })
 
 /** The place in the descriptions that explains a problem: { runtime, id }, or null if no limit of the runtime is behind it. id: a statement, 'packages' or 'restrictions'. */
-export function behind(facts, project, p) {
-  if (p.code === 'runtime') return { runtime: project.profile, id: p.about }
-  if (!p.rule) return null
-  for (const tid of p.targets) {
-    const runtime = kitFor(tid, project.profile) ? project.profile : 'light', f = on(facts, tid, runtime).facts; if (!f) continue       // the ESP32-C3 without tasks
-    const is = x => x.toLowerCase() === p.rule.toLowerCase(), s = STATEMENTS.find(s => f.works[s.id].why?.some(is)); if (s) return { runtime, id: s.id }
-    if (/^(ada|gnat|interfaces|system)\b(?!-)/i.test(p.rule)) return { runtime, id: 'packages' }
-    if (f.restrictions.some(r => is(r.split(' ')[0]))) return { runtime, id: 'restrictions' }
-  }
-  return null
-}
+export const behind = (facts, project, { code, about, rule, targets }) => ask(facts, 'behind', { profile: project.profile, code, about, rule, targets })
