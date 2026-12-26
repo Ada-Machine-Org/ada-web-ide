@@ -2494,7 +2494,7 @@ begin
    Add_Words
      (Inherited_Set,
       "shift_left shift_right shift_right_arithmetic rotate_left rotate_right to_c to_ada is_nul_terminated initialize "
-        & "adjust finalize");
+        & "adjust finalize high_order_first low_order_first");
    Add_Words (Library_Set, "interfaces interfaces.c system ada.finalization");
    Add_Words (Type_Classes, "boolean", Classes'Pos (Truth));
    Add_Words (Type_Classes, "integer natural positive long_integer short_integer", Classes'Pos (Whole));

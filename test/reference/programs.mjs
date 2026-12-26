@@ -18,6 +18,9 @@ export const programs = {
     `with Ada.Strings.Unbounded; use Ada.Strings.Unbounded; with Ada.Finalization; use Ada.Finalization; package Q is type Str is new Unbounded_String; type Guard is new Limited_Controlled with null record; end Q;`,
     `with P; use P; procedure M is A : U := Shift_Left (1, 2); B : V := Rotate_Right (1, 2); C : Char := To_C ('x'); D : Character := To_Ada (C); S : Str := To_Unbounded_String ("abc"); N : Natural := Length (S); Y : Integer := Year (Clock); I : Int := 1; begin A := Shift_Right (A, 1); end M;`,
     `with Q; use Q; procedure N is S : Str := To_Unbounded_String ("abc"); L : Natural := Length (S); G : Guard; begin Append (S, "d"); Initialize (G); end N;`],
+  derived_from_system: [
+    `with System; use System; package P is type Order is new Bit_Order; type Other is new System.Bit_Order; end P;`,
+    `with P; use P; procedure M is A : Order := High_Order_First; B : Other := Low_Order_First; begin null; end M;`],
   derived_from_unknown: [
     `with Ada.Strings.Unbounded; package P is type Str is new Ada.Strings.Unbounded.Unbounded_String; end P;`,
     `with P; use P; procedure M is S : Str := To_Unbounded_String ("abc"); N : Natural := Length (S); begin null; end M;`],
