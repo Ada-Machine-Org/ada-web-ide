@@ -176,6 +176,12 @@ test('a component clause for something that is no component names the components
   // Behind a type and a dot nothing is offered.
   const { us: [u], w } = world([`package P is type R is ${parts} end P;`]); assert.deepEqual(w.membersOf(u.symbols.find(s => s.name === 'R')), [])
 })
+test('a type of Interfaces hands down the same, whether a use clause makes it visible or not', () => {
+  const wrong = (types, ...msgs) => assert.deepEqual(world([`with Interfaces; with Interfaces.C; with Ada.Text_IO; ${types} end P;`, 'with P; use P; procedure M is begin X := Shift_Left (1, 2); Finalise; end M;']).problems, msgs, types), strict = ['"X" is undefined', '"Finalise" is undefined']
+  for (const t of ['package P is type U is new Interfaces.Unsigned_8;', 'use Interfaces; package P is type U is new Unsigned_8;', 'package P is use Interfaces; subtype S is Unsigned_8; type U is new S;', 'use Interfaces, Interfaces.C; package P is type U is new Unsigned_8; type I is new int;', 'package P is type I is new Interfaces.C.int;']) wrong(t, ...strict)
+  // The type may come from a package about which nothing is known.
+  for (const t of ['use Interfaces; use Ada.Text_IO; package P is type U is new Unsigned_8;', 'package P is type U is new Ada.Text_IO.Count;', 'package I renames Interfaces; use I; package P is type U is new Unsigned_8;']) assert.ok(!world([`with Interfaces; with Ada.Text_IO; ${t} end P;`, 'with P; use P; procedure M is begin X := 1; end M;']).problems.includes('"X" is undefined'), t)
+})
 test('thousands of derived types neither overflow the stack nor stall', () => {
   const list = f => Array.from({ length: 1500 }, (_, i) => f(i)).join(' ')
   assert.equal(world([`procedure M is ${list(i => `type T${i} is new U${i};`)} begin X := 1; end M;`]).problems.length, 1501)

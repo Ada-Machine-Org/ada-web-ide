@@ -38,7 +38,9 @@ package body Worlds is
 
    --  Names to 1, or to 'Pos of a class
    Standard_Set, Predefined_Set : Maps.Map;
-   Inherited_Set                : Maps.Map;  --  what types of the predefined packages are likely to hand down
+   --  Packages of the compiler for which it is known what their types hand down, and all names of that. Their specs are
+   --  not here either, but a name that is not among these is a mistake.
+   Library_Set, Inherited_Set   : Maps.Map;
    Type_Classes                 : Maps.Map;  --  of the types of package Standard
 
    --  What an argument and a parameter can at least be told apart by, even where the type's declaration is not here.
@@ -506,7 +508,7 @@ package body Worlds is
    function Member (W : in out World; R : Ref; N : Name; With_Inherited : Boolean := True) return Meanings;
    function Derived_At (T : Ref) return Integer;
    function Parent_Type (W : in out World; T : Ref) return Ref;
-   function Is_From_Compiler (T : Ref) return Boolean;
+   function Is_From_Library (W : in out World; T : Ref) return Boolean;
 
    Lineage : Ref_Lists.List;  --  of types; used like a stack
    procedure Append_Lineage (W : in out World; R : Ref);
@@ -578,27 +580,38 @@ package body Worlds is
       Chains.Count := Start;
    end Append_Used;
 
+   --  Do the tokens First .. Last - 1 name a package in Library_Set?
+   function Is_Of_Library (U : Unit_Access; First, Last : Integer) return Boolean is
+     (Last > First and then Is_In (Library_Set, Name_Of (Unicode_Text.Lower (Joined (U.Tree.Source, First, Last)))));
+
    --  Does a use clause name a package, or a type for `use all type`, whose spec is not here? Walks through the same
    --  clauses as Append_Used. Is_Busy marks the names here, not the whole clause.
-   function Uses_Opaque (W : in out World; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer) return Boolean is
+   --  With Is_Other, only packages count that are not in Library_Set. A name that is marked may be one, so it counts.
+   function Uses_Opaque
+     (W : in out World; Scope : Scope_Ref; U : Unit_Access; Use_At : Integer; Is_Other : Boolean := False) return Boolean
+   is
       Start : constant Natural := Chains.Count;
       Of_U  : Unit_Access renames U;
 
       function Has (U : Unit_Access; Scope : Integer) return Boolean is
          I : Integer := U.D.Scopes.Data (Scope).First_Use;
          C : Token_Range;
-         R : Ref;
+         R : Name_End;
       begin
          while I /= None loop
             C := U.D.Uses.Data (I).Tokens;
             I := U.D.Uses.Data (I).Next;
             if V (U, C.First + 1) /= K_Type and then Is_Ahead (U, C.First, Of_U, Use_At) then
                for K in C.First + 1 .. C.Last - 1 loop
-                  if Kind (U, K) = Identifier and then V (U, K - 1) /= Dot and then not U.Flag.Data (K).Is_Busy then
-                     U.Flag.Data (K).Is_Busy := True;
-                     R := Name_At (W, U, K).Last;
-                     U.Flag.Data (K).Is_Busy := False;
-                     if Is_Opaque (R) then
+                  if Kind (U, K) = Identifier and then V (U, K - 1) /= Dot then
+                     if not U.Flag.Data (K).Is_Busy then
+                        U.Flag.Data (K).Is_Busy := True;
+                        R := Name_At (W, U, K);
+                        U.Flag.Data (K).Is_Busy := False;
+                        if Is_Opaque (R.Last) and then not (Is_Other and then Is_Of_Library (U, K, R.Tok + 1)) then
+                           return True;
+                        end if;
+                     elsif Is_Other then
                         return True;
                      end if;
                   end if;
@@ -679,7 +692,7 @@ package body Worlds is
    --  types it is made from, step by step. That a type counts as its own origin does no harm in a scope, where its
    --  operations were looked for before, and makes `use all type` find them.
    --  An opaque one stands for a type whose operations are not known; it comes last. Opaque_Guessed can hand down any
-   --  name, Opaque is of a library that comes with the compiler and hands down only those in Inherited_Set.
+   --  name, Opaque is from a package in Library_Set and hands down only those in Inherited_Set.
    --  The answer is a segment of W.Origins. While types are collected here, Lineage holds them, and each only once.
    function Origins (W : in out World; U : Unit_Access; S : Integer; Is_Type : Boolean) return Segment is
       Key                 : constant Maps.Key :=
@@ -702,8 +715,11 @@ package body Worlds is
             Ref_Lists.Append (Lineage, A);
             P := Parent_Type (W, A);
             if Is_Opaque (P) and then P /= Opaque_Standard then
-               Is_Library := Is_Library or else Is_From_Compiler (A);
-               Is_Open := Is_Open or else not Is_From_Compiler (A);
+               if Is_From_Library (W, A) then
+                  Is_Library := True;
+               else
+                  Is_Open := True;
+               end if;
             end if;
             exit when not Is_Kind (P, Type_Symbol);
             A := P;
@@ -1021,17 +1037,25 @@ package body Worlds is
       return None;
    end Derived_At;
 
-   --  What a subtype or a derived type is made from; it can be opaque. Nothing for all other types.
-   function Parent_Type (W : in out World; T : Ref) return Ref is
+   --  The first token of the name of what a subtype or a derived type is made from; None for all other types. In a text
+   --  with errors it may be no name.
+   function Parent_At (T : Ref) return Integer is
       K : Integer := (if Sym (T).Is_Subtype then Sym (T).Definition.First else Derived_At (T));
-      P : Ref;
    begin
-      if K < 0 then
-         return Nothing;
-      end if;
-      while K < Sym (T).Definition.Last and then Kind (T.U, K) = Keyword loop
+      while K >= 0 and then K < Sym (T).Definition.Last and then Kind (T.U, K) = Keyword loop
          K := K + 1;
       end loop;
+      return (if K < 0 then None else K);
+   end Parent_At;
+
+   --  The type or subtype there; it can be opaque. Nothing for all other types.
+   function Parent_Type (W : in out World; T : Ref) return Ref is
+      K : constant Integer := Parent_At (T);
+      P : Ref;
+   begin
+      if K = None then
+         return Nothing;
+      end if;
       if Kind (T.U, K) /= Identifier or else T.U.Flag.Data (K).Is_Deep then  --  as in Type_At
          return Nothing;
       end if;
@@ -1041,11 +1065,20 @@ package body Worlds is
       return P;
    end Parent_Type;
 
-   --  Is it made from a type of a library that comes with the compiler? Only the definition itself is looked at: behind
-   --  `use Interfaces`, `new Unsigned_8` does not show it.
-   function Is_From_Compiler (T : Ref) return Boolean is
-     (for some K in Sym (T).Definition.First .. Sym (T).Definition.Last - 1 =>
-        Is_In (Predefined_Set, Value (T.U, K)));
+   --  Is the type that T is made from, which is opaque, one of a package in Library_Set? Either `new Interfaces.Unsigned_8`
+   --  says so, or, for `new Unsigned_8`, the use clauses there name no other package without a spec.
+   function Is_From_Library (W : in out World; T : Ref) return Boolean is
+      K     : constant Integer := Parent_At (T);
+      Last  : constant Integer := Name_At (W, T.U, K).Tok;
+      Scope : constant Scope_Ref := (T.U, Scope_At (T.U, K));
+   begin
+      return
+        (if Last > K
+         then Is_Of_Library (T.U, K, Last - 1)
+         else Look_Up (W, Value (T.U, K), Scope.S, T.U, T.U).First = Opaque_Guessed
+                and then Uses_Opaque (W, Scope, T.U, None)
+                and then not Uses_Opaque (W, Scope, T.U, None, Is_Other => True));
+   end Is_From_Library;
 
    --  Appends R and the types it is made from to Lineage, each as its full declaration if there is one. An extension
    --  has only its own components, so whoever looks for one goes through all of them.
@@ -2460,7 +2493,9 @@ begin
    Add_Words (Predefined_Set, Predefined_Names);
    Add_Words
      (Inherited_Set,
-      "shift_left shift_right shift_right_arithmetic rotate_left rotate_right initialize adjust finalize");
+      "shift_left shift_right shift_right_arithmetic rotate_left rotate_right to_c to_ada is_nul_terminated initialize "
+        & "adjust finalize");
+   Add_Words (Library_Set, "interfaces interfaces.c system ada.finalization");
    Add_Words (Type_Classes, "boolean", Classes'Pos (Truth));
    Add_Words (Type_Classes, "integer natural positive long_integer short_integer", Classes'Pos (Whole));
    Add_Words (Type_Classes, "float long_float duration", Classes'Pos (Real));

@@ -13,6 +13,14 @@ export const programs = {
     `procedure M is A : Integer := (declare X : constant Integer := 2; Z renames X; Y : Integer renames X; begin X + Z + Y); begin null; end M;`],
   shifts: [
     `with Interfaces; procedure M is type Reg is new Interfaces.Unsigned_32; X : Reg := 1; begin X := Shift_Left (X, 2) or Rotate_Right (X, Amount => 3); end M;`],
+  derived_from_library: [
+    `with Interfaces; use Interfaces; with Interfaces.C; with Ada.Strings.Unbounded; with Ada.Calendar; package P is type U is new Unsigned_8; type V is new Interfaces.Unsigned_8; type Int is new Interfaces.C.int; type Char is new Interfaces.C.char; type Str is new Ada.Strings.Unbounded.Unbounded_String; type Time is new Ada.Calendar.Time; end P;`,
+    `with Ada.Strings.Unbounded; use Ada.Strings.Unbounded; with Ada.Finalization; use Ada.Finalization; package Q is type Str is new Unbounded_String; type Guard is new Limited_Controlled with null record; end Q;`,
+    `with P; use P; procedure M is A : U := Shift_Left (1, 2); B : V := Rotate_Right (1, 2); C : Char := To_C ('x'); D : Character := To_Ada (C); S : Str := To_Unbounded_String ("abc"); N : Natural := Length (S); Y : Integer := Year (Clock); I : Int := 1; begin A := Shift_Right (A, 1); end M;`,
+    `with Q; use Q; procedure N is S : Str := To_Unbounded_String ("abc"); L : Natural := Length (S); G : Guard; begin Append (S, "d"); Initialize (G); end N;`],
+  derived_from_unknown: [
+    `with Ada.Strings.Unbounded; package P is type Str is new Ada.Strings.Unbounded.Unbounded_String; end P;`,
+    `with P; use P; procedure M is S : Str := To_Unbounded_String ("abc"); N : Natural := Length (S); begin null; end M;`],
   layouts: [
     `with System; package P is type T is private; type D (N : Boolean) is private; private type T is record A, B : Integer; end record; for T use record A at 0 range 0 .. 31; B at 4 range 0 .. 31; end record; type D (N : Boolean) is record C : Integer; end record; for D use record N at 0 range 0 .. 31; C at 4 range 0 .. 31; end record; type E is new D; end P;`],
   overloads_far: [
