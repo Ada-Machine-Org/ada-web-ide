@@ -52,6 +52,14 @@ const sameSymbol = StateField.define({
   provide: f => EditorView.decorations.from(f),
 })
 
+/** Places the details of a suggestion next to the list; where there is no room, below or above it, moved to the left until they fit into the window. */
+function beside(view, list, option, info, space) {
+  const w = info.right - info.left, high = info.bottom - info.top, right = space.right - list.right, left = list.left - space.left
+  if (w <= Math.max(left, right)) return { style: `top: ${Math.max(space.top, Math.min(option.top, space.bottom - high)) - list.top}px; left: ${w <= right ? list.right - list.left : -w}px` }
+  const below = space.bottom - list.bottom, under = below >= high || below > list.top
+  return { style: `${under ? `top: ${option.bottom - list.top}` : `bottom: ${list.bottom - option.top}`}px; left: ${Math.max(space.left - list.left, Math.min(30, space.right - 8 - w - list.left))}px; max-height: min(60vh, ${Math.floor(under ? space.bottom - option.bottom : option.top - space.top)}px)` }
+}
+
 export class Editor {
   /** app: { analysis(), library, onEdit(text), onCursor(pos), definition(pos), describe(pos), kinds(symbol, world), readOnly(id) } */
   constructor(parent, app) {
@@ -70,7 +78,7 @@ export class Editor {
       // A parenthesis in a comment or in '(' stands alone.
       Prec.high(EditorView.inputHandler.of((v, from, to, s) => { if (s !== '(' || (!inComment(v.state.doc.toString(), from) && !/(^|[^\w])'$/.test(v.state.sliceDoc(Math.max(0, from - 2), from)))) return false; v.dispatch(v.state.update({ changes: { from, to, insert: s }, selection: { anchor: from + 1 }, userEvent: 'input.type' })); return true })),
       EditorState.readOnly.of(readOnly),
-      autocompletion({ override: [c => this.complete(c)], icons: false, activateOnTyping: true, defaultKeymap: false }),
+      autocompletion({ override: [c => this.complete(c)], icons: false, positionInfo: beside, activateOnTyping: true, defaultKeymap: false }),
       hoverTooltip((view, pos) => { const d = app.describe(pos); return d && { pos: d.from, end: d.to, above: true, create: () => ({ dom: d.dom }) } }, { hoverTime: 350 }),
       Prec.high(keymap.of([{ key: 'Enter', run: v => this.enter(v) }, { key: 'Tab', run: v => this.tab(v) }])),
       keymap.of([...closeBracketsKeymap, ...completionKeymap, ...defaultKeymap.filter(k => !/^(Alt-Arrow|Alt-l|Ctrl-Alt)/.test(k.key || '')), ...historyKeymap.filter(k => !/z|y/.test(k.key || k.mac || '')), ...searchKeymap]),

@@ -64,9 +64,9 @@ export function comment(s, max) {
   let doc = docOf(s); if (!doc) return null
   if (doc.length > max) doc = doc.slice(0, max - 3).replace(/\s+\S*$/, '') + '…'
   const known = new Map(s.unit.symbols.map(x => [x.name, x.kind])), out = []; let at = 0
-  for (const m of doc.matchAll(/[A-Za-z]\w*(?:\.[A-Za-z]\w*)*/g)) {
+  for (const m of doc.matchAll(/\S+:\/\/\S+|\p{L}[\p{L}\p{M}\p{N}_]*(?:\.\p{L}[\p{L}\p{M}\p{N}_]*)*/gu)) {
     const [w] = m, last = w.split('.').at(-1); if (!known.has(w) && !(last !== w && known.has(last))) continue
-    if (w[0] > 'Z' || (/^[A-Z][a-z]*$/.test(w) && /(^|[.!?:]\s+)$/.test(doc.slice(0, m.index)))) continue
+    if (/:\/\/|^\p{Ll}/u.test(w) || (/^\p{Lu}\p{Ll}*$/u.test(w) && /(^|[.!?:]\s+)$/.test(doc.slice(0, m.index)))) continue
     out.push(doc.slice(at, m.index), h('code.ada', h(dotted(CLASS[known.get(last)]), w))); at = m.index + w.length
   }
   return h('p', ...out, doc.slice(at))
