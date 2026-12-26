@@ -3,6 +3,8 @@ with Ada.Characters.Latin_1; use Ada.Characters.Latin_1;
 with Ada.Strings.Unbounded;  use Ada.Strings.Unbounded;
 with Texts;                  use Texts;
 
+--  One pass over the text, by recursive descent, straight into JSON values. The grammar alone does not say whether a
+--  name may be used again; for that, Headers, Closed and Tables hold the paths of names that were seen.
 package body TOML is
 
    use type JSON.Kinds;
@@ -15,9 +17,13 @@ package body TOML is
       Root   : constant JSON.Value := JSON.New_Object;
 
       --  What may not be opened again: tables with a header, values, and arrays that are not made of [[tables]]
+      --    Headers  tables that a [header] or a dotted name made; a [header] for them is an error
+      --    Closed   names with a value, also { } and [ ]; nothing may be added to them later
+      --    Tables   arrays made of [[tables]], which only another [[header]] extends
+      --  Each is written as a path, see Path.
       Headers, Closed, Tables : Texts.Sets.Set;
 
-      Max_Depth : constant := 100;
+      Max_Depth : constant := 100;              --  of arrays and inline tables, which are read recursively
 
       procedure Fail (Message : String) with No_Return;
       procedure Fail (Message : String) is
@@ -25,11 +31,13 @@ package body TOML is
          raise Error with "line" & Line'Image & ": " & Message;
       end Fail;
 
+      --  NUL after the end, so that callers need not ask for the end first; NUL in the text looks the same
       function Peek (Ahead : Natural := 0) return Character is
         (if At_Pos + Ahead <= Text'Last then Text (At_Pos + Ahead) else NUL);
       function Ended return Boolean is (At_Pos > Text'Last);
       function Next_Is (S : String) return Boolean is (Starts (Text (At_Pos .. Text'Last), S));
 
+      --  All steps forward go through here, because it counts the lines.
       procedure Skip (Count : Positive := 1) is
       begin
          for I in 1 .. Count loop
@@ -56,6 +64,7 @@ package body TOML is
          end if;
       end Comment;
 
+      --  After a header or an assignment only blanks and a comment may follow.
       procedure End_Of_Line is
       begin
          Blanks;
@@ -124,6 +133,7 @@ package body TOML is
          end case;
       end Escape;
 
+      --  A string in " or '. Multi: three quotes open one over several lines, which is not allowed for names.
       function Quoted (Multi : Boolean) return String is
          Q       : constant Character := Peek;
          Literal : constant Boolean := Q = ''';
@@ -209,11 +219,13 @@ package body TOML is
          return R;
       end Key;
 
+      --  NUL ends each name, so "a.b" as one name and a.b as two are different paths.
       function Path (Base, Name : String) return String is (Base & Name & NUL);
 
       function Any_Value (Depth : Natural) return JSON.Value;
 
-      --  Name = value, into Table
+      --  Name = value, into Table. Base is the path of Table. A dotted name opens tables on its way; the path is closed
+      --  before the value is read.
       procedure Assignment (Table : JSON.Value; Base : String; Depth : Natural) is
          K      : constant Lists.Vector := Key;
          T      : JSON.Value := Table;
@@ -241,6 +253,7 @@ package body TOML is
          T.Set (K.Last_Element, Any_Value (Depth));
       end Assignment;
 
+      --  Takes everything that may belong to a number, a date or a word, and decides afterwards what it is.
       function Number_Or_Date return JSON.Value is
          From : constant Integer := At_Pos;
          function Clean (S : String) return String is
@@ -355,9 +368,12 @@ package body TOML is
          end case;
       end Any_Value;
 
+      --  Where assignments go: the table of the latest header, and its path
       Table : JSON.Value := Root;
       Base  : Unbounded_String;
 
+      --  [a.b] or [[a.b]]. Where a name on the way is an array of tables, its last table is meant; the path then gets
+      --  the number of that table, so that each table of the array may have the same names in it.
       procedure Header is
          Many   : constant Boolean := Peek (1) = '[';
          Prefix : Unbounded_String;

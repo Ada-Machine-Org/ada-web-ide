@@ -5,6 +5,7 @@ package body Origins is
 
    use type JSON.Kinds;
 
+   --  The full name of a commit in git
    function Is_Commit (S : String) return Boolean is (S'Length = 40
      and then (for all C of S => C in '0' .. '9' | 'a' .. 'f'));
    --  These parts become an address, so nothing else may be in them
@@ -50,6 +51,8 @@ package body Origins is
             return Join (L, "/");
          end Rest;
 
+         --  The answer for owner Parts (2) and repository Parts (3) at a commit, tag or branch. In raw and tree a
+         --  "+" in it is written %2B.
          function At_Ref (Ref : String) return JSON.Value is
             Repo : constant String := Parts (2) & "/" & Without (Parts (3), ".git");
             Dir  : constant String := Without (Without_Start (Origin.Str ("subdir"), "./"), "/");
@@ -69,10 +72,15 @@ package body Origins is
             return R;
          end At_Ref;
 
+         --  The name of the tag that an archive was made of
          function Without_Packing (File : String) return String is
            (Without (Without (Without (Without (Without (File, ".tar.gz"), ".tgz"), ".zip"), ".tar.xz"), ".tar.bz2"));
 
       begin
+         --  What a manifest may give, by the parts of the address:
+         --    github.com/owner/name[.git] with a commit
+         --    github.com/owner/name/archive/[refs/tags/|refs/heads/]<tag>.tar.gz
+         --    github.com/owner/name/releases/download/<tag>/<file>; the file itself is not read, only the tag
          R.Set ("host", (if Starts (Plain, "http") then Host else ""));
          if not Starts (Plain, "http") then
             return Refuse ("its sources are at an address only its author can reach");

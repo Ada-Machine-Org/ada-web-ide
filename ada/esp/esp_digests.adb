@@ -6,6 +6,8 @@ package body Esp_Digests is
    type Words is array (Natural range <>) of Unsigned_32;
 
    --  Both digests work on blocks of 64 bytes: the data, 16#80#, zeros, and the length in bits.
+   --  Size is the least multiple of 64 that has room for the data and the 9 bytes that always follow.
+   --  SHA-256 has the high byte of the length first, MD5 the low byte.
    function Padded (Data : Bytes; Big_Endian : Boolean) return Bytes is
       Size : constant Positive := (Data'Length + 8) / 64 * 64 + 64;
       Bits : constant Unsigned_64 := Unsigned_64 (Data'Length) * 8;
@@ -19,6 +21,7 @@ package body Esp_Digests is
       end return;
    end Padded;
 
+   --  The first 32 bits of the fractional parts of the cube roots of the first 64 primes
    K_256 : constant Words (0 .. 63) :=
      [16#428a2f98#, 16#71374491#, 16#b5c0fbcf#, 16#e9b5dba5#, 16#3956c25b#, 16#59f111f1#, 16#923f82a4#, 16#ab1c5ed5#,
       16#d807aa98#, 16#12835b01#, 16#243185be#, 16#550c7dc3#, 16#72be5d74#, 16#80deb1fe#, 16#9bdc06a7#, 16#c19bf174#,
@@ -33,6 +36,8 @@ package body Esp_Digests is
    -- SHA_256 --
    -------------
 
+   --  Follows FIPS 180-4, section 6.2.2: W is the message schedule, V has the working variables a .. h, H the digest so
+   --  far
    function SHA_256 (Data : Bytes) return Bytes is
       P : constant Bytes := Padded (Data, Big_Endian => True);
       H : Words (0 .. 7) := [16#6a09e667#, 16#bb67ae85#, 16#3c6ef372#, 16#a54ff53a#,
@@ -74,6 +79,7 @@ package body Esp_Digests is
       end return;
    end SHA_256;
 
+   --  floor (2 ** 32 * abs (sin (I + 1))), with the angle in radians
    K_5 : constant Words (0 .. 63) :=
      [16#d76aa478#, 16#e8c7b756#, 16#242070db#, 16#c1bdceee#, 16#f57c0faf#, 16#4787c62a#, 16#a8304613#, 16#fd469501#,
       16#698098d8#, 16#8b44f7af#, 16#ffff5bb1#, 16#895cd7be#, 16#6b901122#, 16#fd987193#, 16#a679438e#, 16#49b40821#,
@@ -83,6 +89,7 @@ package body Esp_Digests is
       16#289b7ec6#, 16#eaa127fa#, 16#d4ef3085#, 16#04881d05#, 16#d9d4d039#, 16#e6db99e5#, 16#1fa27cf8#, 16#c4ac5665#,
       16#f4292244#, 16#432aff97#, 16#ab9423a7#, 16#fc93a039#, 16#655b59c3#, 16#8f0ccc92#, 16#ffeff47d#, 16#85845dd1#,
       16#6fa87e4f#, 16#fe2ce6e0#, 16#a3014314#, 16#4e0811a1#, 16#f7537e82#, 16#bd3af235#, 16#2ad7d2bb#, 16#eb86d391#];
+   --  By how many bits a step rotates, for each of the four rounds
    Turns : constant array (0 .. 3, 0 .. 3) of Natural :=
      [[7, 12, 17, 22], [5, 9, 14, 20], [4, 11, 16, 23], [6, 10, 15, 21]];
 
@@ -90,6 +97,8 @@ package body Esp_Digests is
    -- MD5 --
    ---------
 
+   --  Follows RFC 1321, section 3.4, with the 64 steps in one loop: F is the function of the round, G the word of the
+   --  block that the step uses. The registers change places after each step, so that every step can be written alike.
    function MD5 (Data : Bytes) return String is
       P     : constant Bytes := Padded (Data, Big_Endian => False);
       H     : Words (0 .. 3) := [16#67452301#, 16#efcdab89#, 16#98badcfe#, 16#10325476#];

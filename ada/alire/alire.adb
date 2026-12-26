@@ -15,7 +15,9 @@ package body Alire is
    use type JSON.Value;
 
    System : constant JSON.Value := Releases.Default_System;
+   --  Manifests and settings are all read for this one system.
 
+   --  The calls are listed in the package specification.
    function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
    begin
       if Name = "toml" then

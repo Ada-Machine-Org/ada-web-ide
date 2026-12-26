@@ -1,6 +1,7 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 package body Differences is
 
+   --  What is equal at both ends is set aside first; Compare looks at the rest, of N and M elements.
    function Between (Old, Now : Number_Vectors.Vector) return Hunk_Vectors.Vector is
       A : constant Natural := Natural (Old.Length);
       B : constant Natural := Natural (Now.Length);
@@ -10,17 +11,31 @@ package body Differences is
 
       function Same (X, Y : Positive) return Boolean is (Old (Head + X) = Now (Head + Y));
 
+      --  X elements of the old sequence and Y of the new one are a place in a grid. A step right deletes an element, a
+      --  step down inserts one, and where both sequences go on alike, a diagonal step costs nothing. The shortest way
+      --  from (0, 0) to (N, M) has the fewest steps right and down. For D = 0, 1, 2 and so on, Compare finds how far
+      --  one gets with D such steps on each diagonal. That follows from the places reached with D - 1 steps, as D steps
+      --  end on a diagonal next to one of those. The first D that reaches (N, M) is the distance.
       procedure Compare is
          --  Furthest place reached on each diagonal K = X - Y, for each distance: Reached holds the rows of all
-         --  distances, row D from Row (D) on with the diagonals -D, -D + 2 .. D.
+         --  distances, row D from Row (D) + 1 on with the diagonals -D, -D + 2 .. D.
          Reached : Number_Vectors.Vector;
+
          function Row (D : Natural) return Natural is (D * (D + 1) / 2);
+
+         --  X of the furthest place on diagonal K with D steps
          function Place (D : Natural; K : Integer) return Natural is (Reached (Row (D) + (K + D) / 2 + 1));
+
+         --  Was the last of the D steps to diagonal K one down, from K + 1? Else it was one right, from K - 1. The
+         --  better one is that which gets further.
          function Down (D : Natural; K : Integer) return Boolean is
            (K = -D or else (K /= D and then Place (D - 1, K - 1) < Place (D - 1, K + 1)));
+
+         --  X right after that step, before the equal elements that follow
          function Start (D : Natural; K : Integer) return Natural is
            (if D = 0 then 0 elsif Down (D, K) then Place (D - 1, K + 1) else Place (D - 1, K - 1) + 1);
 
+         --  Follows the way back from (N, M), one step for each distance, and turns it into hunks.
          procedure Back (Last : Natural) is
             X : Natural := N;
             Y : Natural := M;
@@ -32,7 +47,7 @@ package body Differences is
                   Went_Down : constant Boolean := Down (D, K);
                   From : constant Natural := Start (D, K);
                begin
-                  X := From;
+                  X := From;                    --  the place after the step; the equal elements behind it are passed
                   Y := From - K;
                   if Went_Down then
                      Back_To.Append (Hunk'(Head + X + 1, 0, Head + Y, 1));
@@ -74,7 +89,7 @@ package body Differences is
                end;
             end loop;
          end loop;
-         Result.Append (Hunk'(Head + 1, N, Head + 1, M));
+         Result.Append (Hunk'(Head + 1, N, Head + 1, M));           --  too far apart
       end Compare;
    begin
       while Head < A and then Head < B and then Old (Head + 1) = Now (Head + 1) loop

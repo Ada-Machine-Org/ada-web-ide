@@ -4,6 +4,7 @@ with Esp_Digests;
 
 package body Esp_Image is
 
+   --  The number of Size bytes at Offset, counted from 0, low byte first
    function Word (B : Bytes; Offset : Unsigned_32; Size : Positive := 4) return Unsigned_32 is
       R : Unsigned_32 := 0;
    begin
@@ -23,10 +24,14 @@ package body Esp_Image is
    -- Build --
    -----------
 
+   --  An image is a header of 24 bytes; for each segment its address, its length and its data; zeros and a checksum, so
+   --  that the length is a multiple of 16; and the SHA-256 of all that. The segments are the entries of the ELF file's
+   --  program header table with type 1 (PT_LOAD) that have bytes in the file. Out_Bytes has 1024 bytes more than the
+   --  ELF file, which is enough for all that is added if the segments do not overlap in the file.
    function Build (Elf : Bytes) return JSON.Value is
       Out_Bytes : Bytes (1 .. Elf'Length + 1024) := [others => 0];
       Last      : Natural := 0;
-      Sum       : Byte := 16#EF#;
+      Sum       : Byte := 16#EF#;               --  exclusive or of EF and the data of the segments
       Count     : Natural := 0;
 
       procedure Put (B : Byte) is
@@ -44,6 +49,7 @@ package body Esp_Image is
 
       Entry_Point, Table, Entry_Size, Entries : Unsigned_32;
    begin
+      --  ELF header: "\x7FELF" at 0, 32 bits and low byte first at 4, machine at 18 (243 is RISC-V)
       if Elf'Length < 52 or else Word (Elf, 0) /= 16#464C_457F# or else Word (Elf, 4, 2) /= 16#0101#
         or else Word (Elf, 18, 2) /= 243
       then
@@ -64,9 +70,11 @@ package body Esp_Image is
       Put (0); Put (0); Put (0); Put (0);
       Put (1);                                                       --  a SHA-256 follows at the end
 
+      --  Entries - 1 would wrap around if there are none
       for I in 0 .. Entries loop
          exit when I = Entries;
          declare
+            --  In an entry: type at 0, place in the file at 4, physical address at 12, size in the file at 16
             P       : constant Unsigned_32 := Table + I * Entry_Size;
             From    : constant Unsigned_32 := Word (Elf, P + 4);
             Address : constant Unsigned_32 := Word (Elf, P + 12);
@@ -96,6 +104,7 @@ package body Esp_Image is
       end if;
       Out_Bytes (2) := Byte (Count);
 
+      --  The checksum is the last byte of a block of 16
       while Last mod 16 /= 15 loop
          Put (0);
       end loop;

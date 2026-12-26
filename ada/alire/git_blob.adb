@@ -13,6 +13,8 @@ package body Git_Blob is
       Head  : constant Bytes := To_Bytes ("blob " & Texts.Image (Data'Length) & ASCII.NUL);
       Total : constant Natural := Head'Length + Data'Length;
       H     : Words (0 .. 4) := [16#67452301#, 16#EFCDAB89#, 16#98BADCFE#, 16#10325476#, 16#C3D2E1F0#];
+      --  After the bytes come 16#80#, zeros, and the length in bits as 8 bytes, high byte first, up to a full block.
+      --  Byte_At computes this ending, so that Data need not be copied.
       Count : constant Positive := (Total + 9 + 63) / 64;         --  blocks of 64 bytes, with the ending
 
       function Byte_At (I : Natural) return Unsigned_32 is

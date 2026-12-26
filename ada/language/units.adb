@@ -7,9 +7,12 @@ package body Units is
    procedure Free is new Ada.Unchecked_Deallocation (Unit, Unit_Access);
 
    package Unit_Lists is new Growing (Unit_Access);
-   All_Units : Unit_Lists.List;  --  by slot; empty slots are used again
+   All_Units : Unit_Lists.List;  --  by slot; empty ones are null and used again; 0 is no slot
 
-   --  Links symbols and use clauses to their scopes, and gives names their numbers.
+   --  Links symbols and use clauses to their scopes, and gives names their numbers. The tokens of a use clause learn
+   --  where it begins, for Use_At of Worlds.Look_Up.
+   --  The lists are built from the last element to the first, each put in front of the others. So they end up in the
+   --  order of the text, and what Decls holds in the end is the first symbol of a name.
    procedure Prepare (U : Unit_Access) is
       Symbols : Symbol_Lists.List renames U.D.Symbols;
       Scopes  : Scope_Lists.List renames U.D.Scopes;
@@ -26,6 +29,8 @@ package body Units is
          declare
             S : Symbol renames Symbols.Data (I);
          begin
+            --  Values keeps the case of strings and characters, but as a name "AND" is "and". Character literals go the
+            --  same way: 'a' and 'A' are one name here, and Worlds looks them up like that.
             S.Lower :=
               (if Kind (U, S.Tok) in Text | Char
                then Name_Of (Unicode_Text.Lower (Image (U, S.Tok)))
@@ -38,6 +43,7 @@ package body Units is
                if S.Next_Same /= None then
                   Symbols.Data (S.Next_Same).Is_First := False;
                end if;
+               --  + 1 because 0 is no key
                Maps.Set (U.Decls, Maps.Pair (S.Scope + 1, Natural (S.Lower)), I);
             end if;
          end;

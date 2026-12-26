@@ -4,6 +4,8 @@ with Storage.Strings; use Storage.Strings;
 
 package body Storage.Declarations is
 
+   --  A word, a literal or a single character other than white space, as Text (First .. Last). Comments are no tokens.
+   --  Numbers fall apart at a ".", and "=>" or ":=" are two tokens; for finding declarations that does no harm.
    type Token is record
       First, Last : Positive;
    end record;
@@ -16,6 +18,11 @@ package body Storage.Declarations is
    Before_Literal : constant String_Sets.Set :=
      To_Set (["and", "case", "else", "elsif", "if", "in", "is", "mod", "not", "or", "range", "rem", "return", "then", "when", "while", "xor"]);
 
+   --  Tick tells an attribute or qualified expression from a character literal: '(' must not open a parenthesis,
+   --  and the apostrophe in X'(1) must not hide one. After a name, a closing parenthesis or a string it belongs to
+   --  these, after a reserved word such as "when" it begins a literal. A literal may hold a character of several
+   --  bytes, hence the search for its end behind all UTF-8 continuation bytes. A string ends with its line at the
+   --  latest.
    function Tokens (Text : String) return Token_Vectors.Vector is
       I, From : Integer := Text'First;
       Tick    : Boolean := False;                          --  after a name an apostrophe is not the start of a literal
@@ -60,12 +67,23 @@ package body Storage.Declarations is
       return R;
    end Tokens;
 
+   --  One pass over the tokens with a stack of the open constructs: Depth is 0 outside of the unit, 1 directly
+   --  inside it. A ";" at depth 0 or 1, outside of parentheses and of a generic formal part, ends a part. What
+   --  opens a construct is "is" of a body, package, task or protected unit, and "declare", "record", "case", "if",
+   --  "loop", "select", "do" and a "begin" that belongs to none of these; "end" closes the last one. Where the text
+   --  contradicts this, Known stays False: then the texts are compared by lines, which is always possible.
+   --
+   --  Not every "is" opens something, so Head keeps what the next one belongs to: the first of the words "package",
+   --  "procedure", "type" and so on since the last ";" or "is". In_Generic is True from "generic" to the word that
+   --  begins the generic unit itself; "with procedure" and the like are formal parameters and do not end it.
    procedure Cut (Text : String; Parts : out Part_Vectors.Vector; Known : out Boolean) is
       T     : constant Token_Vectors.Vector := Tokens (Text);
       Count : constant Natural := Natural (T.Length);
 
+      --  Token K in lower case, "" outside of the text, so that looking ahead and back needs no checks
       function S (K : Integer) return String is (if K in 1 .. Count then Lower (Text (T (K).First .. T (K).Last)) else "");
 
+      --  A text that is nested deeper is not Known.
       Max_Depth : constant := 250;
       type Frame is record
          Body_Like : Boolean := False;                      --  has declarations, then perhaps "begin"
@@ -88,6 +106,7 @@ package body Storage.Declarations is
       package Counts is new Ada.Containers.Indefinite_Ordered_Maps (String, Positive);
       Times : Counts.Map;
 
+      --  Opens a construct. Bad is checked at the end of each step of the loop below.
       procedure Push (Body_Like : Boolean) is
       begin
          if Depth = Max_Depth then
@@ -98,7 +117,8 @@ package body Storage.Declarations is
          end if;
       end Push;
 
-      --  The words From .. up to one of these stops, outside of parentheses
+      --  Tokens First .. Last in lower case with blanks between them, up to the first of these stops that is outside of
+      --  parentheses
       function Until_Stop (First, Last : Positive; Stops : String_Sets.Set) return String is
          R     : Unbounded_String;
          Level : Natural := 0;
@@ -115,6 +135,7 @@ package body Storage.Declarations is
          return To_String (R);
       end Until_Stop;
 
+      --  A set of these words, always with ";"
       function Stops (A : String; B, C, D, E, F : String := ";") return String_Sets.Set is
          R : String_Sets.Set;
       begin
@@ -127,7 +148,9 @@ package body Storage.Declarations is
          return R;
       end Stops;
 
-      --  The part ends with token Last: name it and go on after the end of its line
+      --  The part ends with token Last: name it and go on after the end of its line.
+      --  Key and name follow from its words unless they are given. If more tokens follow on this line nothing happens
+      --  yet, and the part goes on to a later end.
       procedure Finish (Last : Natural; Key_Of, Name_Of : String := "") is
          Line_End : Integer := (if Last = 0 then Text'First - 1 else T (Last).Last);
          First    : Integer := From;
@@ -182,7 +205,7 @@ package body Storage.Declarations is
          if In_Private and then Key_Of = "" then
             Key := "private: " & Key;
          end if;
-         --  The same name again, such as a type and its full declaration
+         --  The same name again, such as an incomplete type and its full declaration, or a procedure and its body
          declare
             N : constant Positive := (if Times.Contains (To_String (Key)) then Times (To_String (Key)) + 1 else 1);
          begin
@@ -241,6 +264,8 @@ package body Storage.Declarations is
             elsif Now in "overriding" | "not" and then Was then
                Start := True;
             elsif Now = "private" and then Was and then Depth = 1 and then S (K + 1) not in "with" | "package" then
+               --  The private part. A declaration that has not ended before it is one that this scan did not
+               --  understand.
                if K > From then
                   return;
                end if;
@@ -250,6 +275,7 @@ package body Storage.Declarations is
             elsif Now = "private" and then Was then
                Start := True;                               --  private with, private package
             elsif Now = "is" then
+               --  Instances, abstract, separate and null ones, expression functions and "is <>" have no "end".
                if Head in Unit | Subprogram and then S (K + 1) not in "new" | "abstract" | "separate" | "null" | "(" | "<" | "[" then
                   Push (Body_Like => True);
                   Start := True;
@@ -259,6 +285,7 @@ package body Storage.Declarations is
                end if;
                Head := None;
             elsif Now = "begin" then
+               --  Either that of the innermost body or block with declarations, or a block without any
                if Depth > 0 and then Open (Depth).Body_Like and then not Open (Depth).Begun then
                   Open (Depth).Begun := True;
                   if Depth = 1 then
@@ -313,6 +340,7 @@ package body Storage.Declarations is
             end if;
          end;
       end loop;
+      --  All tokens are in parts, and the unit is closed or its statements took the rest.
       Known := From > Count and then Paren = 0 and then (Depth = 0 or else (Depth = 1 and then Open (1).Begun));
       if Known and then At_Char <= Text'Last then           --  comments at the very end
          Parts.Append (Part'(At_Char, Text'Last, To_Unbounded_String ("tail"), To_Unbounded_String ("end")));

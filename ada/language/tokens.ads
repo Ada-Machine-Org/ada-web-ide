@@ -1,18 +1,42 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
---  The lexer: Ada text to tokens, each with the comments around it. Texts are UTF-8.
---  Offsets into them, tokens and comments count from 0. The page counts UTF-16 units,
---  so every place has both.
-
 with Ada.Strings.Unbounded;
 with Growing;
 
+--  The lexer: Ada text to tokens, each with the comments around it. Language and Units call Read; Syntax, Layout,
+--  Model and Worlds work on what it leaves in a Source.
+--
+--  Texts are UTF-8. Offsets into them, tokens and comments count from 0. The page counts UTF-16 units, so every place
+--  has both. A Source keeps its own copy of the text, whose first character is Text (1): the bytes From .. To - 1 are
+--  Text (From + 1 .. To).
+--
+--  Lexical elements are those of RM 2.2 to 2.7 and 2.9 with some liberties, because the text may be half typed and GNAT
+--  has the last word:
+--    - Every character from U+00C0 on counts as a letter.
+--    - Numbers are not checked against their base.
+--    - Only a line feed ends a line. Tabulators count as one column.
+--    - Between tokens there may be blanks, U+0009 to U+000D, U+0085 and U+00A0. The other separators of RM 2.2 are
+--      above U+00C0 and so count as letters.
+--    - A string ends at the end of its line, with a problem if its quote is missing. A character literal
+--      that is a line feed is a problem, and its first apostrophe a token of its own. A character that begins no
+--      token is skipped, with a problem. There are no other problems here, and no exceptions for broken text.
+--
+--  SPARK: proved is that for any text up to Max_Length, invalid UTF-8 included, Read ends without a run-time error and
+--  leaves what Is_Read says, and that the other subprograms have no run-time error if their preconditions hold.
+--  Callers that are not proved have to keep to these; they are checked at run time (Assertion_Error). Whoever changes
+--  the lists of a Source later on is responsible for them.
+--  Not covered: that the tokens are the right ones, for which there is test/language.test.mjs, and that memory
+--  suffices.
 package Tokens with SPARK_Mode is
 
    pragma Assertion_Policy (Pre => Check);  --  the body has no run-time checks, and not every caller is proved
 
    type Kinds is (Keyword, Identifier, Number, Text, Char, Operator, None);
+   --  Text is a string literal, also as an operator symbol. Operator includes all delimiters. None is no kind of a
+   --  token, but the answer for places without one. src/ada/syntax.js has the same order.
 
+   --  What a token is, as far as the parser and the layout ask: a reserved word or a delimiter. Operators are in no
+   --  order of precedence.
    type Words is
      (No_Word, K_Abort, K_Abs, K_Abstract, K_Accept, K_Access, K_Aliased, K_All, K_And, K_Array, K_At, K_Begin, K_Body,
       K_Case, K_Constant, K_Declare, K_Delay, K_Delta, K_Digits, K_Do, K_Else, K_Elsif, K_End, K_Entry, K_Exception,
@@ -30,11 +54,12 @@ package Tokens with SPARK_Mode is
 
    function Image (W : Keywords) return String;  --  in lower case
 
+   --  One line of comment, with its dashes and without white space at its end.
    --  From .. To - 1 are bytes, At_Unit is From in UTF-16 units
    type Comment is record
       From, To        : Natural;
       At_Unit, Length : Natural;  --  in UTF-16 units
-      Column          : Natural;
+      Column          : Natural;  --  in UTF-16 units, from 0 on
       Verbatim        : Boolean;  --  keeps its own line break and spacing
       Blank           : Boolean;  --  after an empty line
       Own             : Boolean;  --  on a line without code
@@ -46,18 +71,25 @@ package Tokens with SPARK_Mode is
    end record;
    function Is_Empty (S : Slice) return Boolean is (S.First = S.Last);
 
+   --  Comments are in the order of the text, and every one belongs to one token or to Tail in Source. So Lead and Trail
+   --  of a token follow each other, directly behind those of the token before it.
+   --  A comment is in Trail if it stands on the line of the token, or on the next line and at least 8 columns further
+   --  to the right than the code: that is how Layout hangs comments below their line. The lines that follow it in
+   --  this way are in Trail too. All others wait for the next token, in its Lead.
    type Token is record
       Kind             : Kinds;
       Word             : Words;  --  also set for an attribute that is spelled like a keyword
-      From, To         : Natural;
+      From, To         : Natural;  --  as in Comment, like the next three
       At_Unit, Length  : Natural;
       Column           : Natural;
       Blank, Gap_Blank : Boolean;  --  after an empty line: with its comments, without them
       Lead, Trail      : Slice;  --  comments before it and behind it
       Match            : Natural;  --  of an opening parenthesis: the closing one, or the last token
+      --  Brackets likewise, each kind for itself. 0 for all other tokens.
    end record;
    package Token_Lists is new Growing (Token);
 
+   --  An error in the text, for the page. The lexer and Syntax report them here.
    type Problem is record
       From, To  : Natural;  --  in UTF-16 units
       After     : Boolean := False;  --  something is missing after this place
@@ -68,6 +100,8 @@ package Tokens with SPARK_Mode is
 
    type Text_Access is access String;
 
+   --  A text and what was read from it. It owns Text and the lists; Free gives them back. A Source that was only
+   --  declared is empty, Text is null.
    type Source is limited record
       Text     : Text_Access;
       Units    : Natural := 0;  --  length of the text in UTF-16
@@ -75,11 +109,16 @@ package Tokens with SPARK_Mode is
       Comments : Comment_Lists.List;
       Tail     : Slice;  --  comments behind the last token
       Problems : Problem_Lists.List;
-      Too_Deep : Integer := -1;  --  a parenthesis nested deeper than anybody can read
+      Too_Deep : Integer := -1;  --  a parenthesis nested deeper than Max_Depth, brackets included
       Unpaired : Integer := -1;  --  the first closing parenthesis that does not fit, else the latest open one
+      --  Unpaired is also -1 if the nesting gets too deep before such a place is found.
+      --  Both are tokens, or -1 if there is none. The lexer does not report them: Syntax does, if it found no other
+      --  problem.
    end record;
 
    Max_Depth : constant := 200;  --  of blocks and of parentheses; protects the stack
+   --  The parser and the layout call themselves for what is nested. Text beyond this depth gets a problem, and text
+   --  with a problem is not laid out.
 
    Max_Length : constant := 2**27;  --  of a text, in bytes
 
@@ -87,6 +126,7 @@ package Tokens with SPARK_Mode is
      (Token_Lists.Is_Valid (S.List)
         and then Comment_Lists.Is_Valid (S.Comments)
         and then Problem_Lists.Is_Valid (S.Problems));
+   --  What Read needs of the Source it fills; true for one that was only declared or was freed.
 
    function Is_Token (S : Source; K : Integer) return Boolean is  --  one with a place in the text
      (Token_Lists.Has (S.List, K)
@@ -95,6 +135,7 @@ package Tokens with SPARK_Mode is
         and then S.Text'Last <= Max_Length
         and then S.List.Data (K).From <= S.List.Data (K).To
         and then S.List.Data (K).To <= S.Text'Last);
+   --  Text can be sliced with it. K may be any number.
 
    --  Tokens A .. B - 1, each behind the one before it
    function Is_Row (S : Source; A, B : Integer) return Boolean is
@@ -110,8 +151,8 @@ package Tokens with SPARK_Mode is
    function Is_Slice (L : Slice; Count : Natural) return Boolean is (L.First <= L.Last and then L.Last <= Count)
    with Ghost;
 
-   --  What the lexer promises for any text: each token satisfies Is_Token, any tokens in a
-   --  row satisfy Is_Row, and no index leads out of its list.
+   --  What the lexer promises for any text: each token satisfies Is_Token, any tokens in a row satisfy Is_Row, and no
+   --  index leads out of its list. It is for proofs only and never evaluated at run time.
    function Is_Read (S : Source) return Boolean is
      (Is_Valid (S)
         and then S.Text /= null
@@ -138,19 +179,23 @@ package Tokens with SPARK_Mode is
      Always_Terminates,
      Pre  => Text'First = 1 and then Text'Length <= Max_Length and then Is_Valid (S),
      Post => Is_Read (S);
+   --  Text may be the text of S itself, or a part of it that begins at 1. The memory of the lists is used again.
 
    procedure Free (S : in out Source)
    with Always_Terminates, Post => Is_Valid (S) and then S.List.Count = 0;
+   --  Gives the text and the lists back. S can be filled again with Read.
 
    procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False)
    with
      Always_Terminates,
      Pre  => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count < Problem_Lists.Max_Count,
      Post => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count = S.Problems.Count'Old + 1;
+   --  Adds a problem behind the others. From and To are UTF-16 units; the parameters are those of Problem.
 
    function Count (S : Source) return Natural is (S.List.Count) with Inline;
 
-   --  Outside the text there are only tokens of kind None
+   --  Outside the text there are only tokens of kind None and without a word, so that the parser can look ahead and
+   --  back without asking for the end. K may be any number, also a negative one.
    function Word_At (S : Source; K : Integer) return Words is
      (if Token_Lists.Has (S.List, K) then S.List.Data (K).Word else No_Word)
      with Inline;
@@ -164,8 +209,10 @@ package Tokens with SPARK_Mode is
    function Image (S : Source; K : Natural) return String is
      (S.Text (S.List.Data (K).From + 1 .. S.List.Data (K).To))
      with Pre => Is_Token (S, K), Post => Image'Result'Length = S.List.Data (K).To - S.List.Data (K).From;
+   --  Token K as it is written. The bounds are those within Text; they do not begin at 1.
 
    function Joined (S : Source; A, B : Integer) return String  --  tokens A .. B - 1 without anything between them
    with Pre => Is_Row (S, A, B);
+   --  For names such as A.B.C. The bounds begin at 1; "" if A >= B.
 
 end Tokens;

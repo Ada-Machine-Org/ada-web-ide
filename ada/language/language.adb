@@ -12,8 +12,10 @@ with Worlds;
 
 package body Language is
 
-   Current : Syntax.Tree;  --  of the text of this call
+   Current : Syntax.Tree;  --  of the text of this call; kept only so that its lists need not be allocated anew
 
+   --  Lexes the text of the call into Current. Text is laid over the bytes, which saves a copy; Tokens.Read makes its
+   --  own.
    procedure Read (Data : Bytes) is
       Text : String (1 .. Data'Length) with Import, Address => Data'Address;
    begin
@@ -23,8 +25,8 @@ package body Language is
    Edits    : Layout.Edits;
    Declared : Model.Declarations_Of_Unit;
 
-   --  The edits as numbers, three for each, and what they insert as one string; null if
-   --  the text has a syntax error
+   --  The edits as numbers, three for each, and what they insert as one string; null if the text has a syntax error.
+   --  Layout inserts only ASCII, so Length in bytes is also the length in the JavaScript string.
    function Format (Args : JSON.Value) return JSON.Value is
    begin
       Syntax.Parse (Current);
@@ -62,7 +64,7 @@ package body Language is
             List.Append (JSON."+" (Worlds.Standard_Names));
             List.Append (JSON."+" (Worlds.Predefined_Names));
          end return;
-      elsif World_Calls.Is_Call (Name) then
+      elsif World_Calls.Is_Call (Name) then  --  it leaves its integers in Output.Numbers
          declare
             Text   : String (1 .. Data'Length) with Import, Address => Data'Address;
             Result : constant JSON.Value := World_Calls.Handle (Name, Args, (if Data'Length = 0 then "" else Text));

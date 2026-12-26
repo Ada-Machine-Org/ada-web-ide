@@ -7,7 +7,7 @@ package body Connections is
    use Ada.Strings.Unbounded;
    use type JSON.Kinds;
 
-   Max_Candidates : constant := 16;
+   Max_Candidates : constant := 16;             --  addresses of one browser
 
    package Word_Vectors is new Ada.Containers.Indefinite_Vectors (Positive, String);
 
@@ -18,6 +18,7 @@ package body Connections is
       end if;
    end Need;
 
+   --  The parts of a line between blanks
    function Words (Line : String) return Word_Vectors.Vector is
       From : Positive := Line'First;
    begin
@@ -44,13 +45,20 @@ package body Connections is
    function Is_Secret (S : String; Least : Positive) return Boolean is
      (S'Length in Least .. 256 and then (for all C of S => C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '+' | '/' | '-'
                                          | '_' | '='));
+
+   --  IPv4, IPv6 or a .local name. Only the characters are checked: they cannot start another field or line.
    function Is_Address (S : String) return Boolean is
      (S'Length in 3 .. 64 and then (for all C of S => C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | ':' | '-'));
+
    function Is_Number (S : String) return Boolean is (S'Length in 1 .. 10 and then (for all C of S => C in '0' .. '9'));
+
+   --  32 bytes, "AB:CD: .. :EF"
    function Is_Fingerprint (S : String) return Boolean is
      (S'Length = 95 and then (for all I in S'Range =>
         (if (I - S'First) mod 3 = 2 then S (I) = ':' else S (I) in '0' .. '9' | 'A' .. 'F')));
 
+   --  Raises Not_Usable unless this is an essence as the specification describes it. RFC 8839 asks for at least 4
+   --  characters of the name and 22 of the password.
    procedure Check (E : JSON.Value) is
       List : constant JSON.Value := E.Item (4);
    begin
@@ -65,6 +73,7 @@ package body Connections is
       end loop;
    end Check;
 
+   --  Reads line by line. Check then sees whether all that is needed was there.
    function Essence (Description : String) return JSON.Value is
       Result, List : constant JSON.Value := JSON.New_Array;
       User, Password, Fingerprint : Unbounded_String;
@@ -112,6 +121,9 @@ package body Connections is
       return Result;
    end Essence;
 
+   --  Everything but the essence is the same for each data channel. "raddr 0.0.0.0 rport 0" stands for the address
+   --  behind a "srflx" one: RFC 8839 asks for it, but it is not in the essence. The guest, who answers, is the
+   --  active side that starts the DTLS handshake.
    function Description (Essence : JSON.Value; Offer : Boolean) return String is
       Result : Unbounded_String;
       procedure Put (Line : String) is
@@ -145,11 +157,13 @@ package body Connections is
       return To_String (Result);
    end Description;
 
+   --  Goes through the UTF-8 character by character. Size is the length that the first byte announces. Whether the
+   --  bytes after it are valid is not checked.
    function Shown_Name (Name : String) return String is
       Result : Unbounded_String;
       I      : Positive := Name'First;
       Count  : Natural := 0;
-      Blank  : Boolean := False;
+      Blank  : Boolean := False;                --  something hidden was passed since the last visible character
    begin
       while I <= Name'Last and then Count < 40 loop
          declare
@@ -167,7 +181,7 @@ package body Connections is
                                   + Bits (3),
                         when others => Character'Pos (Part (Part'First))));
             --  Control characters, blanks of all kinds, fillers and marks without a shape, and what changes the
-            --  direction
+            --  direction; also bytes that begin no character, and with Code = 0 a character that is cut off
             Hidden : constant Boolean :=
               (Size = 1 and then Code >= 16#7F#)
               or else Code in 0 .. 16#20# | 16#7F# .. 16#A0# | 16#AD# | 16#34F# | 16#61C# | 16#115F# .. 16#1160#

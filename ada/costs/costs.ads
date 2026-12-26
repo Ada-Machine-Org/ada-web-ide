@@ -1,22 +1,43 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+
 --  What each subprogram of a linked program costs: stack, instructions, bytes.
+--  src/platform/costs.js calls it after a build, for the hover and the list of costs.
 --
---  Call "analyse" with the ELF file as bytes and { declared: [{ name, places: [{ file, first, last }], instance }] }:
---  the subprograms of the project by expanded Ada name, with the lines where their declaration and body start.
---  Answer: { subprograms: [...], declared: [...] }, the latter in the order of the question. Subprograms are referred
---  to by index, from 0.
---    subprograms: { name, title, address, size, instructions,
+--  How the figures come about: Program_Image reads code and symbols of the ELF file. Stack_Flow follows the
+--  instructions of one subprogram and finds its frame and its calls. The body of this package adds these up along the
+--  calls, and with Debug_Lines finds what became of each declaration in the source.
+--
+--  There is one call (package Bridge):
+--
+--    Name     Arguments       Bytes          Answer
+--    analyse  { declared }    the ELF file   { subprograms, declared }
+--
+--  declared, which may be left out: [{ name, places: [{ file, first, last }], instance }], the subprograms of the
+--  project by expanded Ada name in lower case, with the lines where their declaration and body start, from 1 on. file
+--  is the name the compiler was given. instance: it comes from an instance of a generic and is found by its name alone,
+--  because its code stands at the generic's place.
+--  In the answer, declared is in the order of the question. Subprograms are referred to by index, from 0.
+--    subprograms: { name, title, address, size, instructions, stack, dynamic, calls, total, atLeast,
+--                   path, why, failing }:
+--                   name: as in the symbol table, title: the same for people, address and size: in bytes,
 --                   stack: its own frame, on AVR with the return address its caller pushed,
 --                   dynamic: the frame also has parts whose size is known only at run time,
---                   calls: [index], total: with the deepest path of calls below it, or null if there is no limit,
---                   atLeast: total is only a lower bound, path: [index] of the deepest path,
+--                   calls: [index] of what it calls or jumps to,
+--                   total: with the deepest path of calls below it, or null if there is no limit,
+--                   atLeast: total is only a lower bound, path: [index] of the deepest path, from itself on,
 --                   why: [{ what, at: index }] for the reasons of null and atLeast,
 --                   failing: { total, atLeast, path, why } if they differ once a check fails and the last chance
---                   handler runs }
+--                   handler runs
 --    what: "recursion", "data" (frame with dynamic parts), "calls" (through access values or dispatching), "stack"
 --    (stack replaced)
 --    declared: { own: [index], inlined, into: [index] }
+--                   own: its code, more than one for a subprogram of a generic with several instances,
+--                   inlined: there are copies of it inside others, into: those others
+--  All stack figures are in bytes. With "recursion", path ends where the circle closes.
 --  Interrupts are not part of any figure. The source position needs debug information (gnat1 -g), all else does not.
+--
+--  Errors: Program_Image.Not_Supported with a message for what is no ELF file or for another processor; other
+--  exceptions if the file is damaged. Nothing is kept from one call to the next.
 package Costs is
    pragma Elaborate_Body;
 end Costs;

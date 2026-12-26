@@ -3,6 +3,18 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 with Interfaces;
 
+--  Follow runs the subprogram with States instead of values. For each instruction it keeps one State that holds for all
+--  paths that lead there: where paths meet, the depth is the greatest, and a register is only known if all paths agree
+--  (Join). An instruction whose State changed is looked at again, until nothing changes any more. This comes to an end:
+--  registers only go from known to unknown and depths only grow, and a depth that grows without limit is stopped after
+--  300 changes at one instruction.
+--
+--  Two sequences explain most of what a State holds:
+--    AVR moves the stack pointer through a pair of registers.  "in r28, 0x3d" and "in r29, 0x3e" make them Low and High
+--    of the present depth.  "subi r28, lo8 (N)" only sets Pending, because the carry belongs to the high byte;
+--    "sbci r29, hi8 (N)" then subtracts N from both.  "out 0x3d, r28" makes that the depth.
+--    Thumb-1 may return with "pop {r3}" and "bx r3".  The pop at the depth where lr was pushed (Saved) makes r3 the
+--    return address (Back), so that bx is the end of a path and not a jump to an unknown place.
 package body Stack_Flow with SPARK_Mode => Off is
 
    use Program_Image, Interfaces;
@@ -25,11 +37,12 @@ package body Stack_Flow with SPARK_Mode => Off is
       R     : Registers;
    end record;
 
+   --  An instruction that was reached, with what is known before it
    type Step is record
       Address : Word;
       S       : State;
       Visits  : Natural := 0;
-      Waiting : Boolean := False;
+      Waiting : Boolean := False;                           --  it is in the queue
    end record;
    package Step_Vectors is new Ada.Containers.Vectors (Positive, Step);
    package Place_Vectors is new Ada.Containers.Vectors (Positive, Positive);
@@ -38,8 +51,12 @@ package body Stack_Flow with SPARK_Mode => Off is
    LR : constant := 14;
    PC : constant := 15;
 
-   Most : constant := 2 ** 24;                              --  no stack of these processors is as large, in bytes
+   --  No stack of these processors is as large, in bytes. A sum beyond that is no place in the stack, and its negation
+   --  might not even be an Integer.
+   Most : constant := 2 ** 24;
 
+   --  Words as numbers with a sign in two's complement, and arithmetic that wraps around like the processor's.
+   --  Difference is not Sum (A, -B), because Integer'First has no negation.
    function To_Integer (W : Word) return Integer is (if W < 2 ** 31 then Integer (W) else -Integer (not W) - 1);
    function To_Word (I : Integer) return Word is (if I >= 0 then Word (I) else not Word (-(I + 1)));
    function Sum (A, B : Integer) return Integer is (To_Integer (To_Word (A) + To_Word (B)));
@@ -91,6 +108,7 @@ package body Stack_Flow with SPARK_Mode => Off is
       Queue : Place_Vectors.Vector;
 
       --  Where a step for an address is, by distance to the first code. Most subprograms stay in their own range.
+      --  Seen has indices of Steps, 0 for none; steps outside the subprogram are searched for.
       Seen_First : constant Word := Self.Address;
       Seen       : array (0 .. Integer'Max (1, Self.Size / 2)) of Natural := [others => 0];
 
@@ -122,6 +140,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Note_Depth;
 
+      --  What holds on both paths
       procedure Join (Into : in out State; From : State) is
       begin
          Into.Depth := Integer'Max (Into.Depth, From.Depth);
@@ -159,6 +178,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Note_Dynamic;
 
+      --  The instruction at Address may be next, with S before it.
       procedure Go (Address : Word; S : State) is
          P : Natural;
       begin
@@ -192,6 +212,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Go;
 
+      --  Follows a jump. One to the start of another subprogram is noted as a call too, for the path that is shown.
       procedure Jump (Target : Word; S : State) is
       begin
          if not Inside (Target) and then Starting (Target) /= None then
@@ -200,6 +221,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          Go (Target, S);
       end Jump;
 
+      --  A jump through a table was found; its targets are looked for at the end of Follow.
       procedure Switch (S : State) is
       begin
          if Switched then
@@ -221,6 +243,7 @@ package body Stack_Flow with SPARK_Mode => Off is
 
       --  Thumb --------------------------------------------------------------------------------------------------------
 
+      --  The effect of the instruction at A. The first case is over the top five bits of its first halfword.
       procedure Thumb_Step (A : Word; Before : State) is
          I    : constant Word := Word (Code (A));
          S    : State := Before;
@@ -256,6 +279,7 @@ package body Stack_Flow with SPARK_Mode => Off is
             end loop;
          end Forget;
 
+         --  What a call may change by the calling convention: r0 to r3, r12 and lr
          procedure Called is
          begin
             Forget (0, 3);
@@ -445,6 +469,7 @@ package body Stack_Flow with SPARK_Mode => Off is
 
       --  AVR ----------------------------------------------------------------------------------------------------------
 
+      --  The effect of the instruction at A. The first case is over the top four bits of its first word.
       procedure AVR_Step (A : Word; Before : State) is
          I    : constant Word := Word (Code (A));
          S    : State := Before;
@@ -503,6 +528,7 @@ package body Stack_Flow with SPARK_Mode => Off is
             end if;
          end Add_Word;
 
+         --  What a call may change by the calling convention: r18 to r27, r30, r31 and r0. r1 is 0 after it.
          procedure Called is
          begin
             for N in 18 .. 27 loop
@@ -523,6 +549,7 @@ package body Stack_Flow with SPARK_Mode => Off is
             After_Call (A, Next, S);
          end To_Call;
 
+         --  Registers 30 and 31, which hold the target of icall and ijmp, in words
          function Z_Known return Boolean is (S.R (30).Kind = Fixed and then S.R (31).Kind = Fixed);
          function Z return Word is (2 * Word (S.R (30).Amount + 256 * S.R (31).Amount));
          function From (Address : Word) return String is
@@ -732,6 +759,8 @@ package body Stack_Flow with SPARK_Mode => Off is
                end if;
             end;
          end loop;
+         --  All that jumps and calls lead to is done. Now the targets of a switch: the first instruction nothing has
+         --  reached yet is taken for one, and all it leads to is followed before the next is looked for.
          exit when not Switched or else Ada.Strings.Fixed.Index (Named, "__gnu_thumb1_case") = 1;
          for V of At_Switch.R loop                          --  constants may be other ones there
             if V.Kind not in Stack | Low | High then

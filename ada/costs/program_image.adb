@@ -28,11 +28,12 @@ package body Program_Image with SPARK_Mode => Off is
       Address : Word;
       Data    : Boolean;
    end record;
+   --  At one address data comes last, so it is what counts there.
    function "<" (A, B : Mark) return Boolean
      is (A.Address < B.Address or else (A.Address = B.Address and then A.Data < B.Data));
    package Mark_Vectors is new Ada.Containers.Vectors (Natural, Mark);
    package Mark_Sorting is new Mark_Vectors.Generic_Sorting;
-   Marks : Mark_Vectors.Vector;
+   Marks : Mark_Vectors.Vector;                             --  sorted; each holds up to the next one
 
    function "<" (A, B : Subprogram) return Boolean is (A.Address < B.Address);
    package Subprogram_Sorting is new Subprogram_Vectors.Generic_Sorting;
@@ -103,6 +104,7 @@ package body Program_Image with SPARK_Mode => Off is
       return 0;
    end Place;
 
+   --  Without any mark before it, all in a section with code counts as code.
    function Is_Code (Address : Word) return Boolean is
       Low, Mid : Integer := 0;
       High     : Integer := Marks.Last_Index;
@@ -172,11 +174,14 @@ package body Program_Image with SPARK_Mode => Off is
       return Subprograms.Last_Index;
    end Entry_At;
 
+   --  Fills Marks and Subprograms from the symbol table, whose entries have 16 bytes: name, value, size (4 bytes each),
+   --  type and binding, visibility (1 each), section (2). The first entry is empty.
    procedure Read_Symbols (Table : Part) is
       Strings : constant Natural := Parts (Table.Link).Offset;
       Found   : Subprogram_Vectors.Vector;
 
       --  Assembler files give no type to some of their subprograms, and leave local labels behind.
+      --  Category 2 is STT_FUNC, 0 is STT_NOTYPE; Binding 0 is STB_LOCAL.
       function Is_Subprogram (Name : String; Category, Binding, Size : Natural) return Boolean is
         (Category = 2
          or else (Category = 0 and then Name'Length > 0 and then Name (Name'First) in 'a' .. 'z' | 'A' .. 'Z' | '_'
@@ -219,12 +224,14 @@ package body Program_Image with SPARK_Mode => Off is
       Unload;
       File := new Bytes'(1 .. Data'Length => 0);
       File.all := Data;
+      --  The header has 52 bytes. In it: magic number at 0, class at 4 (1: 32 bits), byte order at 5 (1:
+      --  little-endian), e_machine at 18, e_shoff at 32, e_shentsize at 46, e_shnum at 48, e_shstrndx at 50.
       if Data'Length < 52 or else U32 (0) /= 16#464C_457F# or else U8 (4) /= 1 or else U8 (5) /= 1 then
          raise Not_Supported with "this is not a 32-bit little-endian ELF file";
       end if;
       case U16 (18) is
-         when 40     => Kind := Thumb;
-         when 83     => Kind := AVR;
+         when 40     => Kind := Thumb;                      --  EM_ARM
+         when 83     => Kind := AVR;                        --  EM_AVR
          when others => raise Not_Supported with "this processor is not supported";
       end case;
       Table := Natural (U32 (32));
@@ -245,6 +252,7 @@ package body Program_Image with SPARK_Mode => Off is
             Read_Symbols (P);
          end if;
       end loop;
+      --  A subprogram without a size goes up to the next one, or to the first data.
       for I in Subprograms.First_Index .. Subprograms.Last_Index loop
          if not Subprograms (I).Sized then
             declare

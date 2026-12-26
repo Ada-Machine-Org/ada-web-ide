@@ -15,6 +15,10 @@ console.log(`--  SPDX-License-Identifier: AGPL-3.0-or-later
 --  Written by tools/build-unicode.mjs from Unicode ${process.versions.unicode}. Not edited by hand.
 package Unicode_Tables with SPARK_Mode is
 
+   --  Lower: characters from U+0080 on whose lower case is one other character. Cased and Case_Ignorable: the Unicode
+   --  properties of these names, which decide how a capital sigma is written in lower case.
+   --  All three are in ascending order without overlaps, which the binary search in Unicode_Text needs.
+
    pragma Style_Checks (Off);
 
    type Range_Of is record

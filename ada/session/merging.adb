@@ -15,9 +15,11 @@ package body Merging is
    procedure Free is new Ada.Unchecked_Deallocation (Document, Document_Access);
 
    function Bit (P : Person) return Interfaces.Unsigned_64 is (Interfaces.Shift_Left (1, P));
+   --  See Stamp
    function Clock_Of (S : Stamp) return Natural is (S / 64);
    function To_Stamp (Clock : Positive; Who : Person) return Stamp is (Clock * 64 + Who);
 
+   --  What a change would add
    type Counts is record
       Atoms, Bytes, Docs : Natural := 0;
    end record;
@@ -33,9 +35,8 @@ package body Merging is
    -- Checks --
    ------------
 
-   --  Kinds: t token, b blank line, w word of a comment;
-   --  o, i, a start a comment: on its own line, deeper than the `end` behind it, behind code; v, n, q likewise, but
-   --  whole lines.
+   --  An atom, if it keeps the rules for its kind; the kinds are explained in the specification. Tabs are allowed in
+   --  whole lines of comments only, other control characters nowhere.
    function To_Atom (Kind, Text : String; Lines, Indent : Integer) return Atom is
    begin
       Need (Kind'Length = 1 and then Kind (Kind'First) in 't' | 'b' | 'w' | 'o' | 'i' | 'a' | 'v' | 'n' | 'q',
@@ -56,7 +57,7 @@ package body Merging is
    function To_Atom (V : JSON.Value) return Atom is
      (To_Atom (V.Item (1).Str, V.Item (2).Str, V.Item (3).Int, V.Item (4).Int));
 
-   --  climate.alarm#body, board@pico#spec
+   --  Last character of the unit's name in a document's name: climate.alarm#body, board@pico#spec
    function Name_End (Name : String) return Natural is
    begin
       for I in Name'Range loop
@@ -67,6 +68,7 @@ package body Merging is
       return Name'Last;
    end Name_End;
 
+   --  Bytes from 128 on belong to letters outside ASCII and are let through as they are.
    procedure Check_Name (Name : String) is
       Last : constant Natural := Name_End (Name);
       Hash : Natural := 0;
@@ -117,7 +119,7 @@ package body Merging is
             end loop;
          end;
       end if;
-      if S.Has ("lock") then                                --  releases of crates; the page looks at them before it uses one
+      if S.Has ("lock") then                                --  the page looks at these releases before it uses one
          Need (S.Get ("lock").Kind = JSON.Array_Kind and then S.Get ("lock").Length <= 200
                and then JSON.Image (S.Get ("lock"))'Length <= 400_000, "impossible settings");
       end if;
@@ -145,6 +147,7 @@ package body Merging is
       return N = 1;
    end Checked_Flag;
 
+   --  Marks are a set of persons, one bit each. In JSON they are a list.
    function Marks_Of (V : JSON.Value) return Interfaces.Unsigned_64 is
    begin
       return M : Interfaces.Unsigned_64 := 0 do
@@ -203,6 +206,7 @@ package body Merging is
       return null;
    end Find;
 
+   --  Like Find, but Refused if there is none
    function Known (R : Replica; Id : Integer) return Document_Access is
       D : constant Document_Access := Find (R, Id);
    begin
@@ -210,6 +214,7 @@ package body Merging is
       return D;
    end Known;
 
+   --  Frees all documents. Me stays.
    procedure Clear (R : in out Replica) is
    begin
       for D of R.Docs loop
@@ -235,19 +240,29 @@ package body Merging is
       R.Me := Me;
    end Start;
 
+   --  Such an atom yields to what goes on with the line above it, see All_Yield.
    function Starts_Line (A : Atom) return Boolean is (A.Lines > 0 or else A.Kind in 'b' | 'o' | 'i' | 'v' | 'n');
 
    --  Put an element behind another one. What others have put there before stays in front of it if it comes first in
    --  the order. All that was inserted behind an atom, directly or not, follows it without gaps; so whole such groups
    --  are passed.
+   --
+   --  In other words: the atoms are a tree, in which each hangs below the one it was inserted behind. Those below the
+   --  same atom are ordered by First, which depends on nothing but the atoms, and the document is the tree read from
+   --  the top, each atom before those below it. So the order in which atoms arrive does not matter, as long as each
+   --  comes after the one it hangs below. Ready and Check_Atom see to that.
+   --
+   --  Example: behind the c of "b . c", one person types "( e )", and another one starts a new line "new ;". Both hang
+   --  below c, but the new line yields. So every copy reads "b . c ( e ) new ;", whoever has the younger stamp.
    procedure Link (D : in out Document; E : Element) is
 
+      --  Does A come before B, both inserted behind the same atom?
       function First (A, B : Element) return Boolean is
         (if A.Yields /= B.Yields then B.Yields else A.Id > B.Id);
 
       Before : Natural := (if E.Behind = 0 then 0 else D.Index (E.Behind));
       After  : Natural := (if Before = 0 then D.First else D.Elements (Before).Next);
-      Passed : Stamp_Maps.Map;
+      Passed : Stamp_Maps.Map;                  --  used as a set, as in other places: the 1 means nothing
       New_E  : Element := E;
    begin
       while After /= 0 loop
@@ -278,6 +293,7 @@ package body Merging is
       return I = 0 or else D.Elements (I).Behind /= Behind or else D.Elements (I).Yields;
    end All_Yield;
 
+   --  In the order of the document
    procedure Each_Visible (D : Document; Process : not null access procedure (E : Element)) is
       I : Natural := D.First;
    begin
@@ -354,7 +370,7 @@ package body Merging is
    procedure Open (R : in out Replica; State : JSON.Value; Me : Person) is
       Seen : constant JSON.Value := State.Get ("seen");
       Docs : constant JSON.Value := State.Get ("docs");
-      Used : Stamp_Maps.Map;
+      Used : Stamp_Maps.Map;                    --  stamps of documents and atoms so far
 
       procedure Take (S : Stamp) is             --  a stamp occurs once, and not from the future
       begin
@@ -412,7 +428,7 @@ package body Merging is
                   Need (Clock_Of (E.Written) <= R.Clock, "impossible state");
                   if L.Item (7).Int /= 0 then
                      E.Behind := Checked_Stamp (L.Item (7));
-                     Need (D.Index.Contains (E.Behind), "impossible state");
+                     Need (D.Index.Contains (E.Behind), "impossible state");         --  it comes earlier in the list
                   end if;
                   E.Yields := Checked_Flag (L.Item (8));
                   if L.Length > 8 then
@@ -440,15 +456,16 @@ package body Merging is
    -- Changes --
    -------------
 
+   --  An operation of a change, after it was checked
    type Operation is record
-      Code  : Character;
+      Code  : Character;                        --  as in the change, see the specification
       Doc   : Stamp := 0;
       Id    : Stamp := 0;                       --  its own first stamp
       Place : Stamp := 0;                       --  behind this atom, or this atom
       Yields : Boolean := False;
       Atoms : Atom_Vectors.Vector;              --  N, D: the name as Text
-      Ids   : Stamp_Vectors.Vector;
-      Value : JSON.Value;
+      Ids   : Stamp_Vectors.Vector;             --  d, u: the atoms
+      Value : JSON.Value;                       --  P: the settings
    end record;
    package Operation_Vectors is new Ada.Containers.Vectors (Positive, Operation);
 
@@ -461,18 +478,20 @@ package body Merging is
 
    --  A change whose predecessors are here, taken apart and checked against the documents. Nothing is changed yet.
    --  Work is an upper bound for the steps that this and Apply take, above all for finding the places of insertions
-   --  (Link). Edit and Undo count in the same way.
+   --  (Link). Looking at one document in Find counts as 1/16 of a step. Edit and Undo count in the same way.
+   --  Refused if it exceeds Max_Work.
    function Checked (R : Replica; Change : JSON.Value; Work : out Work_Count; Max_Work : Work_Count := Work_Count'Last)
      return Operation_Vectors.Vector is
       Who   : constant Person := Change.Int ("r");
       Clock : Natural := Change.Int ("c");
       Ops   : constant JSON.Value := Change.Get ("o");
       Made  : Stamp_Maps.Map;                   --  atoms this change inserts, each with its document
-      New_Docs : Stamp_Maps.Map;
+      New_Docs : Stamp_Maps.Map;                --  documents this change makes, which are not in R yet
       Added : Stamp_Maps.Map;                   --  how many atoms it inserts, for each document
       Sum   : Counts;
       Result : Operation_Vectors.Vector;
 
+      --  A document that exists, or that an earlier operation of this change makes; the same for Check_Atom
       function Doc_Of (V : JSON.Value) return Stamp is
          S : constant Stamp := Checked_Stamp (V);
       begin
@@ -579,6 +598,7 @@ package body Merging is
       return Result;
    end Checked;
 
+   --  What Apply did, added up over all changes that one call applies
    type Outcome is record
       Applied   : Natural := 0;
       Docs      : Stamp_Vectors.Vector;
@@ -587,17 +607,22 @@ package body Merging is
       Effects   : Effect_Vectors.Vector;        --  of own changes
    end record;
 
-   --  Ops has been checked, so nothing in here can fail and leave half a change.
+   --  Ops has been checked, so nothing in here can fail and leave half a change. Every operation gives the same result
+   --  in whatever order independent changes come: atoms have their place by Link, a value is only replaced by a younger
+   --  one, and each person has marks of his own, whose changes come in order. The settings need no such comparison, as
+   --  only the host sets them.
    procedure Apply (R : in out Replica; Change : JSON.Value; Ops : Operation_Vectors.Vector; Result : in out Outcome) is
       Who  : constant Person := Change.Int ("r");
       Last : Stamp := 0;
 
+      --  Set or remove the mark of the author. Changed: it was the other way before.
       procedure Mark (Marks : in out Interfaces.Unsigned_64; On : Boolean; Changed : out Boolean) is
       begin
          Changed := ((Marks and Bit (Who)) /= 0) /= On;
          Marks := (if On then Marks or Bit (Who) else Marks and not Bit (Who));
       end Mark;
 
+      --  Only own changes can be undone here.
       procedure Note (E : Effect) is
       begin
          if Who = R.Me then
@@ -619,8 +644,10 @@ package body Merging is
                   Eff : Effect := (Kind => Inserted, Doc => O.Doc, others => <>);
                   Behind : Stamp := O.Place;
                begin
+                  --  Each atom goes behind the one before it. The author's answer for yields is about the first one;
+                  --  the others are alone at their place.
                   for A of O.Atoms loop
-                     Last := (if Eff.Ids.Is_Empty then O.Id else Last + 64);
+                     Last := (if Eff.Ids.Is_Empty then O.Id else Last + 64);       --  the clock goes on by 1
                      Link (D.all, (Id => Last, Value => A, Written => Last, Origin => Last,
                                    Behind => Behind,
                                    Yields => (if Eff.Ids.Is_Empty then O.Yields else Starts_Line (A)), others => <>));
@@ -731,6 +758,7 @@ package body Merging is
       Answer : constant JSON.Value := JSON.New_Object;
       Work   : Work_Count := 0;
 
+      --  Check a change and apply it.
       procedure Take (Change : JSON.Value; Limit : Work_Count) is
          More : Work_Count;
          Ops  : constant Operation_Vectors.Vector := Checked (R, Change, More, Limit);
@@ -756,7 +784,8 @@ package body Merging is
             R.Waiting.Append (Change);
          end if;
       end if;
-      --  What waited for this one
+      --  What waited for this one. Each that is applied may have been missing for any other, so the search starts
+      --  again.
       declare
          I : Positive := 1;
       begin
@@ -785,8 +814,8 @@ package body Merging is
       return Answer;
    end Receive;
 
-   --  Operations of this person become a change, take effect here, and go to the others. What the host would refuse as
-   --  too much work is refused here, before it takes effect.
+   --  Operations of this person become a change, take effect here, and go to the others. Raises Refused before anything
+   --  has changed, also for what the host would refuse as too much work.
    function Commit (R : in out Replica; Ops : JSON.Value; Result : in out Outcome) return JSON.Value is
       Change : constant JSON.Value := JSON.New_Object;
       Before : constant JSON.Value := JSON.New_Array;
@@ -825,6 +854,8 @@ package body Merging is
    --  Equal atoms get equal numbers, others never do.
    package Number_Maps is new Ada.Containers.Indefinite_Hashed_Maps (String, Positive, Ada.Strings.Hash, "=");
 
+   --  Append an atom to S. Numbers holds the numbers given so far, under kind and text. Sequences that are compared
+   --  have to share it.
    procedure Take (S : in out Sequence; Numbers : in out Number_Maps.Map; A : Atom) is
       Place : Number_Maps.Cursor;
       Is_New : Boolean;
@@ -855,6 +886,7 @@ package body Merging is
       end return;
    end To_Sequence;
 
+   --  As in the specification: [kind, text, lines, indent]
    function To_JSON (A : Atom) return JSON.Value is
    begin
       return L : constant JSON.Value := JSON.New_Array do
@@ -865,6 +897,7 @@ package body Merging is
       end return;
    end To_JSON;
 
+   --  The beginning of an operation; the caller appends the rest.
    function Op (Code : Character; Doc : Stamp) return JSON.Value is
    begin
       return O : constant JSON.Value := JSON.New_Array do
@@ -873,6 +906,7 @@ package body Merging is
       end return;
    end Op;
 
+   --  What the person has on the screen, as far as we know
    function Shown (D : Document; Numbers : in out Number_Maps.Map) return Sequence is
    begin
       return Result : Sequence do
@@ -892,6 +926,8 @@ package body Merging is
    end Set_Shown;
 
    --  The differences, where only New_From .. New_To - 1 may have changed. If more has, more is compared.
+   --  When somebody types a second C next to a C, the numbers do not tell which of the two is new. Leaving equal atoms
+   --  aside only outside the range makes it the one that was edited.
    function Between (Was, Now : Differences.Number_Vectors.Vector; New_From, New_To : Natural)
      return Differences.Hunk_Vectors.Vector is
       A : constant Natural := Natural (Was.Length);
@@ -924,11 +960,12 @@ package body Merging is
    --  with two.
    Max_Rewritten : constant := 3;
 
+   --  Append to Ops what turns Was, which are atoms of D, into Now. Each is the work of one operation. Work adds up the
+   --  steps over all documents of a change, but without those of a document that is replaced as one piece.
    procedure Compare (Ops : JSON.Value; Doc : Stamp; D : Document; Was, Now : Sequence; Each : Work_Count;
                       Work : in out Work_Count; New_From : Natural := 0; New_To : Natural := Natural'Last) is
 
       --  Very many places would be too much work for the others: then all from the first to the last one is replaced.
-      --  Each: work of one operation
       function Places return Differences.Hunk_Vectors.Vector is
          More : Work_Count := 0;
       begin
@@ -1006,6 +1043,8 @@ package body Merging is
       end loop;
    end Compare;
 
+   --  Compares every document with the copy and commits all differences as one change. Until Commit only Ops is built,
+   --  so an exception leaves the copy as it was.
    function Edit (R : in out Replica; Args : JSON.Value) return JSON.Value is
       Ops    : constant JSON.Value := JSON.New_Array;
       Docs   : constant JSON.Value := Args.Get ("docs");
@@ -1125,11 +1164,13 @@ package body Merging is
    -- Undo --
    ----------
 
+   --  For a loop over two values
    type Lists is array (Positive range <>) of JSON.Value;
 
-   --  The settings, but without the crates that a step added, and with those that it removed. Targets, runtime, CI files
-   --  and what was added since stay as they are. The plan keeps what it has and gets back what the old one had: the page
-   --  only uses the releases that the crates need.
+   --  The settings, but without the crates that a step added, and with those that it removed. Targets, runtime, CI
+   --  files and what was added since stay as they are. The plan ("lock") keeps what it has and gets back what the old
+   --  one had: the page only uses the releases that the crates need. Old and Now are the settings before and after the
+   --  step.
    function Other_Crates (Current, Old, Now : JSON.Value) return JSON.Value is
 
       function Has (List : JSON.Value; Name : String) return Boolean is
@@ -1175,10 +1216,14 @@ package body Merging is
       end return;
    end Other_Crates;
 
+   --  Each effect of the step is reversed by an ordinary operation, which others receive like any other edit. What
+   --  these operations do is noted as effects again, and they are the step for the opposite direction. An atom that was
+   --  inserted is not removed but marked as deleted, so redo only has to take the mark away.
    function Undo (R : in out Replica; Redo : Boolean) return JSON.Value is
 
       Mine : constant Interfaces.Unsigned_64 := Bit (R.Me);
 
+      --  Append the operation Code, d or u, for those atoms of E where it changes something.
       procedure Reverse_Atoms (Ops : JSON.Value; E : Effect; Code : Character) is
          D : constant Document_Access := Find (R, E.Doc);
          L : constant JSON.Value := JSON.New_Array;
@@ -1242,8 +1287,9 @@ package body Merging is
          end case;
       end Reverse_Effect;
 
-      --  Refuse a step before any of it is taken back if the whole would break a limit, here or at the host. This is an
-      --  upper bound: effects that somebody else has overwritten since count too.
+      --  Refuse a step before any of it is taken back if the whole would break a limit, here or at the host: each
+      --  effect is committed by itself below, so a limit found there would leave half a step. This is an upper bound:
+      --  effects that somebody else has overwritten since count too.
       procedure Check_Step (Step : Effect_Vectors.Vector) is
          Each  : constant Work_Count := Operation_Work (Natural (R.Docs.Length));
          Work  : Work_Count := 0;
@@ -1295,7 +1341,7 @@ package body Merging is
                            for I in 1 .. Ops.Length loop
                               Change.Get ("o").Append (Ops.Item (I));
                            end loop;
-                           R.Seen (R.Me) := Change.Int ("q");
+                           R.Seen (R.Me) := Change.Int ("q");         --  Commit has counted a change of its own
                         end if;
                      end;
                      for X of Result.Effects loop
@@ -1418,6 +1464,8 @@ package body Merging is
 
    function Settings (R : Replica) return JSON.Value is (R.Settings);
 
+   --  Compares by kind and text. If the person has exactly what is in Shown, the stamps of those atoms are known, and
+   --  the comparison is by stamp too: then an atom that somebody else inserted is told from an equal one beside it.
    function Patch (R : Replica; Doc : Integer; Atoms : JSON.Value) return JSON.Value is
       D        : constant Document_Access := Known (R, Doc);
       Numbers  : Number_Maps.Map;
@@ -1428,6 +1476,7 @@ package body Merging is
         and then (for all I in 1 .. Was.Atoms.Last_Index =>
                     Was.Atoms (I).Kind = D.Shown (I).Value.Kind and then Was.Atoms (I).Text = D.Shown (I).Value.Text);
 
+      --  Replace the number of an atom by one for the pair of it and the stamp.
       procedure Take (Id : Stamp; Number : in out Natural) is
          Place  : Number_Maps.Cursor;
          Is_New : Boolean;
@@ -1510,6 +1559,7 @@ package body Merging is
       return Result;
    end Places;
 
+   --  Builds every document that stays anew, in its order, without the atoms that nobody needs.
    procedure Compact (R : in out Replica) is
       Needed : Stamp_Maps.Map;
 

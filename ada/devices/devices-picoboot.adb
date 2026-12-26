@@ -7,21 +7,29 @@ with Interfaces; use Interfaces;
 
 package body Devices.Picoboot is
 
-   Magic       : constant Unsigned_32 := 16#431F_D10B#;
-   Flash       : constant Unsigned_32 := 16#1000_0000#;
-   RAM_End     : constant Unsigned_32 := 16#2004_2000#;
-   Sector_Size : constant := 4096;
-   Page_Size   : constant := 256;
+   Magic       : constant Unsigned_32 := 16#431F_D10B#;             --  begins each command
+   Flash       : constant Unsigned_32 := 16#1000_0000#;             --  where the flash memory begins
+   RAM_End     : constant Unsigned_32 := 16#2004_2000#;             --  the stack pointer that a restart asks for
+   Sector_Size : constant := 4096;                                  --  what is erased at once
+   Page_Size   : constant := 256;                                   --  the unit of writing; a command may write several
 
    --  The top bit of a command means that data comes in
    type Commands is (Exclusive, Reboot, Erase, Write, Exit_XIP, Read);
    Code : constant array (Commands) of Byte := [1, 2, 3, 5, 6, 16#84#];
 
-   --  What an upload does, one after the other
+   --  What an upload does, one after the other. The flash memory cannot be erased or written while programs may be run
+   --  from it (XIP, execute in place), so that is left first. The phases that are Counted make the progress: each
+   --  sector is erased, written and compared once.
    type Phases is (Connect, Leave_XIP, Erase_All, Write_Rest, Compare_Rest, Write_First, Compare_First, Restart);
    subtype Counted is Phases range Erase_All .. Compare_First;
 
-   --  Where a command is
+   --  Where a command is, that is, which transfer was asked for last:
+   --     Preparing       reset or reclaim, before the first command and before the ones of Undo
+   --     Sending         the 32 bytes of the command
+   --     Writing         its data, to the Pico
+   --     Reading         its data, from the Pico
+   --     Acknowledging   the transfer that ends it
+   --     Asking_Why      the status, after the Pico refused one of the others
    type Stages is (Preparing, Sending, Writing, Reading, Acknowledging, Asking_Why);
 
    type Session is limited record
@@ -30,11 +38,11 @@ package body Devices.Picoboot is
       Room      : Natural := 0;
       Sectors   : Natural := 0;
       Phase     : Phases := Connect;
-      Sector    : Natural := 0;
+      Sector    : Natural := 0;                 --  from 0 on
       Command   : Commands := Exclusive;
       Stage     : Stages := Preparing;
       Second    : Boolean := False;             --  claimed for the second time
-      Token     : Unsigned_32 := 1;
+      Token     : Unsigned_32 := 1;             --  number of the next command
       Done      : Natural := 0;                 --  sectors of all phases
       Differs   : Boolean := False;             --  what was read is not what was written
       Undo      : Boolean := False;             --  erasing a first sector that may be damaged; Title and Text say why
@@ -102,6 +110,7 @@ package body Devices.Picoboot is
    function Part (S : Session) return Bytes is
      (S.Image (S.Sector * Sector_Size + 1 .. Natural'Min (S.Image'Last, (S.Sector + 1) * Sector_Size)));
 
+   --  V with its low byte first. At_Byte counts from 0, like the offsets in picoboot.h.
    procedure Put (B : in out Bytes; At_Byte : Natural; V : Unsigned_32) is
    begin
       for I in 0 .. 3 loop
@@ -109,7 +118,11 @@ package body Devices.Picoboot is
       end loop;
    end Put;
 
-   --  The 32 bytes with which a command begins
+   --  The 32 bytes with which a command begins (struct picoboot_cmd), by their offsets:
+   --     0 magic, 4 token, 8 command, 9 length of its arguments, 12 length of the data that follows, 16 the arguments.
+   --  B counts from 1, so B (9) is the command. The arguments: 1 to shut out the USB drive (Exclusive); address and
+   --  size (Erase, Write, Read); program counter, stack pointer and delay in ms (Reboot). There a program counter of 0
+   --  means the usual start from the flash memory.
    function Send (S : in out Session; Command : Commands) return JSON.Value is
       B : Bytes (1 .. 32) := [others => 0];
       At_Flash : constant Unsigned_32 := Flash + Unsigned_32 (S.Sector * Sector_Size);
@@ -135,6 +148,7 @@ package body Devices.Picoboot is
       return Transfer ("out");
    end Send;
 
+   --  Sends the command of the present phase for the present sector, and says how far the upload is
    function Begin_Phase (S : in out Session) return JSON.Value is
       R : constant JSON.Value :=
         Send (S, (case S.Phase is
@@ -157,7 +171,9 @@ package body Devices.Picoboot is
       return R;
    end Begin_Phase;
 
-   --  A command has ended well
+   --  A command has ended well: on to the next sector or, after the last one, to the next phase. The phases for the
+   --  rest begin at sector 1. With one sector there is no rest: Erase_All, Write_First, Compare_First. An empty image
+   --  only restarts the Pico.
    function Go_On (S : in out Session) return JSON.Value is
    begin
       if S.Phase = Restart then
@@ -178,7 +194,8 @@ package body Devices.Picoboot is
       return Begin_Phase (S);
    end Go_On;
 
-   --  The upload ends here. A first sector that was not found to be right is erased before that.
+   --  The upload ends here. A first sector that was not found to be right is erased before that; the error is told
+   --  whether or not that succeeds.
    --  Stuck: a command did not end, so the Pico takes no other one until its interface is reset.
    function Give_Up (S : in out Session; Title, Message : String; Stuck : Boolean) return JSON.Value is
    begin
@@ -197,8 +214,10 @@ package body Devices.Picoboot is
       return Failed (Title, Message);
    end Give_Up;
 
+   --  Why a transfer did not succeed: the Pico refused it, did not react in time, or the browser reported an error
    type Reasons is (Refused, Silent, Gone);
 
+   --  What follows from a transfer that did not succeed. Why completes "At step ...:".
    function Trouble (S : in out Session; Reason : Reasons; Why : String) return JSON.Value is
       Last : constant Natural := (if Why'Length > 0 and then Why (Why'Last) = '.' then Why'Last - 1 else Why'Last);
    begin
@@ -219,6 +238,7 @@ package body Devices.Picoboot is
                       & ". Hold BOOTSEL and plug in the Pico again.", Stuck => Reason /= Gone);
    end Trouble;
 
+   --  Data is struct picoboot_cmd_status: the token, then the number of the error (enum picoboot_status) as 32 bits
    function Status_Text (Data : Bytes) return String is
       Number : constant Natural := (if Data'Length >= 8 and then Data (Data'First + 5 .. Data'First + 7) = [0, 0, 0]
                                     then Natural (Data (Data'First + 4)) else 0);
@@ -246,6 +266,7 @@ package body Devices.Picoboot is
       return Fetch (64);
    end Acknowledge;
 
+   --  The transfer that was asked for has ended well. Data is what came in.
    function Transferred (S : in out Session; Data : Bytes) return JSON.Value is
    begin
       case S.Stage is

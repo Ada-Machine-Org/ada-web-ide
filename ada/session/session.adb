@@ -1,10 +1,4 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
---  Calls: new { me } and open { me, state } return the number of a copy, which all others take as "copy"; close { }
---  drops it.
---    edit, receive { change, from }, undo { redo }, allow { who, edit }, state, docs, settings, patch { doc, atoms },
---    stamps { doc, at: [index...] }, places { doc, at: [stamp...] }, compact, size: see Merging.
---    fits { atoms, name, settings } -> null, or why this cannot be shared: see Merging; takes no copy.
---    essence { description }, description { essence, offer }, shown { name }: see Connections.
 with Ada.Unchecked_Deallocation;
 with Bridge; use Bridge;
 with JSON;
@@ -31,12 +25,14 @@ package body Session is
       raise Merging.Refused with "too many sessions";
    end New_Copy;
 
+   --  Frees the copy, whose number may be given to another one from now on.
    procedure Close (I : Positive) is
    begin
       Merging.Start (Copies (I).all, Merging.Host);          --  gives its documents back
       Free (Copies (I));
    end Close;
 
+   --  See the package specification for the calls. Those that need no copy come first.
    function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
       pragma Unreferenced (Data);
       I : Positive;
@@ -59,7 +55,7 @@ package body Session is
             end if;
          exception
             when others =>
-               Close (I);
+               Close (I);                       --  the page never learns this number
                raise;
          end;
          return JSON."+" (I);

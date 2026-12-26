@@ -10,13 +10,14 @@ package body Devices.Monitor is
    type Modes is (Events, Text, Hex);
    type Levels is (Error, Warning, Info, Debug, Trace);          --  as in Machine.Log
    type Event_Id is mod 2 ** 16;
-   Record_Size : constant := 7;
+   Record_Size : constant := 7;                 --  bytes of an event
 
    --  A pause that ends an event or a line, in milliseconds. USB adapters deliver bytes every 16 ms at the latest.
    --  Where an event has clearly begun, the page may just have been busy.
    Pause      : constant := 50;
    Long_Pause : constant := 400;
 
+   --  A row ends after this many bytes, also without a line end
    Longest_Run : constant array (Modes) of Positive := [Events => 160, Text => 160, Hex => 16];
 
    package Id_Sets is new Ada.Containers.Ordered_Sets (Event_Id);
@@ -25,6 +26,11 @@ package body Devices.Monitor is
    Others_Fit : constant := 3;
    type Fits is array (1 .. Record_Size - 1) of Natural;
 
+   --  Between two calls of Feed: Buffer (First .. Last) has arrived but is not in a row yet. If Run > 0, these are Run
+   --  bytes that belong to no event (in the modes Text and Hex: a line that has not ended), fewer than
+   --  Longest_Run (Mode). If Run = 0, they begin with a level and are fewer than Needed. So the buffer always has room
+   --  for more.
+   --  Before is 255 where there is no event before: that is no level, so no border is found there.
    type Session is limited record
       Mode       : Modes := Events;
       Known      : Id_Sets.Set;
@@ -121,7 +127,8 @@ package body Devices.Monitor is
       S.Fit := [others => 0];
    end Forget_Before;
 
-   --  Bytes that are no event: text if they are, else their numbers
+   --  Moves the first Length bytes into a row. In the mode Events: text if they are, else their numbers. In the mode
+   --  Text always text, with dots. The line end is left out of a text, but not of the numbers.
    procedure Add_Run (S : in out Session; Rows : JSON.Value; Length : Positive) is
       R : constant JSON.Value := JSON.New_Object;
       Data : Bytes renames S.Buffer (S.First .. S.First + Length - 1);
@@ -164,6 +171,7 @@ package body Devices.Monitor is
       S.At_Border := S.At_Border and then Clean;                --  noise: a byte may have been lost
    end Add_Run;
 
+   --  Nothing more belongs to what has arrived: show all of it, also an event that is not complete
    procedure Flush (S : in out Session; Rows : JSON.Value) is
    begin
       while S.First <= S.Last loop
@@ -173,6 +181,7 @@ package body Devices.Monitor is
 
    function To_Signed is new Ada.Unchecked_Conversion (Unsigned_32, Integer_32);
 
+   --  Moves the 7 bytes at First into a row. They must be there and begin with a level.
    procedure Add_Event (S : in out Session; Rows : JSON.Value) is
       R : constant JSON.Value := JSON.New_Object;
       E : constant Event_Id := Event_At (S, S.First);
@@ -194,7 +203,8 @@ package body Devices.Monitor is
       S.First := S.First + Record_Size;
    end Add_Event;
 
-   --  The stream may have begun in the middle of an event: bytes to skip until a known one begins, or 0
+   --  The stream may have begun in the middle of an event: bytes to skip until a known one begins, or 0.
+   --  A border can only be seen if the number after it has arrived, see Needed.
    function Skip (S : Session) return Natural is
    begin
       if not S.At_Border and then not Known_At (S, S.First) then
@@ -207,22 +217,28 @@ package body Devices.Monitor is
       return 0;
    end Skip;
 
-   --  Bytes needed to tell what begins here. Without a border, Skip has to see the number of an event that begins later.
-   --  If a known one begins at the next byte, it is whole one byte earlier.
+   --  How many bytes have to be there to tell what begins at First. Without a border, Skip has to see the number of an
+   --  event that begins up to 6 bytes later, which takes 9 bytes. If a known one begins at the next byte, 8 are enough:
+   --  Skip finds that one first, and it is complete then.
    function Needed (S : Session) return Positive is
      (if S.At_Border or else Known_At (S, S.First) then Record_Size
       elsif Known_At (S, S.First + 1) then Record_Size + 1
       else Record_Size + 2);
 
-   --  A byte may have been lost in a stream without pauses. Then events are read in the wrong place from there on: their
-   --  numbers are unknown, while known ones begin the same few bytes later each time. Once that has happened often enough,
-   --  the answer is how many bytes to skip, else 0. One match proves nothing: a value may contain a small known number.
-   --  So the value there must also be nearer to 0 than the one here: read in the wrong place, a value takes in the number
-   --  or the level of another event, or loses its highest bytes to it, and mostly gets larger.
+   --  A byte may have been lost in a stream without pauses. Then events are read in the wrong place from there on:
+   --  their numbers are unknown, while known ones begin the same few bytes later each time. Once that has happened
+   --  often enough, the answer is how many bytes to skip, else 0. One match proves nothing: a value may contain a small
+   --  known number. So the value there must also be nearer to 0 than the one here: read in the wrong place, a value
+   --  takes in the number or the level of another event, or loses its highest bytes to it, and mostly gets larger.
+   --  Both is the event before without its level, then the one at First, which stands at Both (7). An event that begins
+   --  at Both (K) lies completely in it for K in 1 .. 6; it began 7 - K bytes before First, so the next one is K bytes
+   --  after First. Fit (K) counts how often in a row a known event stood there with a smaller value, while the
+   --  number at First was unknown. A known number at First sets all of them back to 0.
    procedure Compare_Borders (S : in out Session; Ahead : out Natural) is
       Both : constant Bytes (1 .. 2 * Record_Size - 1) := S.Before & S.Buffer (S.First .. S.First + Record_Size - 1);
       Here : constant Boolean := Is_Known (S, Event_At (S, S.First));
 
+      --  The distance of a signed value from 0
       function Magnitude (Value : Bytes) return Unsigned_32 is
          Sum : Unsigned_32 := 0;
       begin
@@ -246,6 +262,9 @@ package body Devices.Monitor is
       end loop;
    end Compare_Borders;
 
+   --  Bytes that are no level form a run, which ends at the next level, at a line end or when it is too long. At a
+   --  level, an event is taken as soon as the bytes Needed are there, unless Skip or Compare_Borders says that it
+   --  begins later.
    procedure Take_Events (S : in out Session; Rows : JSON.Value) is
       Place : Positive;
       Ahead : Natural;
@@ -280,6 +299,7 @@ package body Devices.Monitor is
       end loop;
    end Take_Events;
 
+   --  The modes Text and Hex: rows end at a line end (Text) or at their greatest length; Feed also ends them at a pause
    procedure Take_Lines (S : in out Session; Rows : JSON.Value) is
    begin
       while S.First + S.Run <= S.Last loop
@@ -298,7 +318,7 @@ package body Devices.Monitor is
    begin
       if Quiet >= (if S.Mode = Events and then S.Run = 0 and then Known_At (S, S.First) then Long_Pause else Pause) then
          if S.Run = 0 and then S.Last - S.First + 1 >= Record_Size then
-            Add_Event (S, Rows);                --  whole, and only waited for what might follow
+            Add_Event (S, Rows);                --  complete, and only waited for more because of Needed
          end if;
          Flush (S, Rows);
          Forget_Before (S);

@@ -7,7 +7,12 @@ package body Maps is
 
    procedure Free is new Ada.Unchecked_Deallocation (Cells, Cells_Access);
 
-   function Place (D : Cells; K : Key) return Key is  --  of K, or the free cell where it belongs
+   --  The cell of K, or the free cell where it belongs.
+   --  Open addressing: K is at its hash or in one of the cells behind it, without a free one between; behind the last
+   --  cell comes the first. The search ends because Set always leaves free cells. The hash multiplies by 2 ** 64
+   --  divided by the golden ratio (Fibonacci hashing) and uses bits 32 and up of the product, on which all lower bits
+   --  of the key have an effect.
+   function Place (D : Cells; K : Key) return Key is
       Mask : constant Key := D'Last;
       H    : Key := K * 16#9E37_79B9_7F4A_7C15#;
    begin
@@ -35,7 +40,7 @@ package body Maps is
    begin
       if Old = null then
          M.Data := new Cells (0 .. 15);
-      elsif 2 * M.Count >= Old'Length then
+      elsif 2 * M.Count >= Old'Length then  --  half full; a key's place depends on the size, so all are placed anew
          M.Data := new Cells (0 .. 2 * Old'Length - 1);
          for C of Old.all loop
             if C.K /= 0 then

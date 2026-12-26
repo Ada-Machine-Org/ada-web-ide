@@ -10,21 +10,29 @@ package body Layout is
    Step        : constant := 3;  --  GNAT style
    Hang        : constant := 8;  --  attached comments below their line
    Comment_Max : constant := 88;  --  prose gets hard to read beyond this
-   Narrowest   : constant := 24;
+   Narrowest   : constant := 24;  --  the editor does not ask for less either
 
-   type Places is array (Positive range <>) of Integer;
+   type Places is array (Positive range <>) of Integer;  --  indexes of tokens; also lengths, where None does not count
    None : constant := -1;
 
    -----------------------------------
    --  From tokens to a document --
    -----------------------------------
 
+   --  The whole text as a document. The functions below take ranges of tokens A .. B - 1 and return the node for them.
+   --  They split a range at the words or operators that bind least, and call themselves for the pieces, so what binds
+   --  least is also where lines break first. Every token of a range is printed exactly once.
+   --  There are no syntax errors, so parentheses match, and neither they nor items are nested deeper than
+   --  Tokens.Max_Depth. But the parser does not look into expressions: whatever stands in one must be laid out somehow,
+   --  and the last resort is Primary, tokens in a row.
+   --  Width decides only whether things are lined up; see Paddings.
    function Document_Of (T : in out Syntax.Tree; Width : Positive) return Node is
       use Syntax;
       S : Source renames T.Source;
 
       Skip_Lead, Skip_Trail : Integer := None;  --  tokens whose comments are laid out by the line they belong to
 
+      --  Word, kind and length of token K; Close is the closing parenthesis of an opening one
       function V (K : Integer) return Words is (Word_At (S, K)) with Inline;
       function Is_Kw (K : Integer; W : Keywords) return Boolean is (Is_Keyword (S, K, W)) with Inline;
       function Is_Kw (K : Integer) return Boolean is (Kind_At (S, K) = Keyword) with Inline;
@@ -34,6 +42,7 @@ package body Layout is
       function Notes_Of (L : Slice; Own : Boolean := True) return Node is
         (if Is_Empty (L) then Nothing else Comments (L.First, L.Last, Own));
 
+      --  Token K with its comments, except those that Skip_Lead and Skip_Trail leave to Line and Block
       function Atom (K : Integer) return Node is
          X : Tokens.Token renames S.List.Data (K);
          R : Node := Documents.Token (K, X.Length);
@@ -60,6 +69,8 @@ package body Layout is
          Logical, Relations, Sums, Products,  --  operators, by precedence
          If_Parts, Aspect_Parts, Constraints);
 
+      --  Is token K of A .. B - 1 one that the search is for? If a word stands in several constructs, the token next to
+      --  it tells them apart: `and then`, `or else`, `not in`, `with private`, `with record`.
       function Holds (K, A, B : Integer; Search : Searches; Set : Word_Set) return Boolean is
         (case Search is
            when Marks => Set (V (K)),
@@ -104,6 +115,7 @@ package body Layout is
          return R (1 .. N);
       end Top;
 
+      --  The first of them, or None
       function First (A, B : Integer; Search : Searches; Set : Word_Set := No_Words) return Integer is
          K : Integer := A;
       begin
@@ -137,9 +149,11 @@ package body Layout is
                 or else (X in Minus | Plus and then Is_Unary (K - 1, -1)));
       end Has_Space;
 
-      function Expr (A, B : Integer) return Node;
-      function Paren (A, E : Integer) return Node;
+      function Expr (A, B : Integer) return Node;  --  any expression
+      function Paren (A, E : Integer) return Node;  --  parentheses A and E, and what is between them
 
+      --  Tokens in a row, which break only at and inside parentheses: names, calls, and all that has no layout of its
+      --  own. An opening parenthesis with a blank ahead of it, as that of a call, may go to the next line.
       function Primary (A, B : Integer) return Node is
          M : constant Natural := Mark;
          K : Integer := A;
@@ -197,7 +211,7 @@ package body Layout is
          return Grouped (Front & Indented (2, Collected (M)));
       end Chain;
 
-      function Choices (A, B : Integer) return Node is
+      function Choices (A, B : Integer) return Node is  --  A | B | C
          Cuts : constant Places := Top (A, B, Marks, [Bar => True, others => False]);
          M    : constant Natural := Mark;
          From : Integer := A;
@@ -216,7 +230,7 @@ package body Layout is
          return Grouped (Collected (M));
       end Choices;
 
-      function If_Expr (A, B : Integer) return Node is
+      function If_Expr (A, B : Integer) return Node is  --  if broken, one line for each of its keywords
          Cuts : constant Places := [A] & Top (A, B, If_Parts) & [B];
          M    : constant Natural := Mark;
       begin
@@ -231,7 +245,7 @@ package body Layout is
          return Grouped (Collected (M));
       end If_Expr;
 
-      function Case_Expr (A, B : Integer) return Node is
+      function Case_Expr (A, B : Integer) return Node is  --  if broken, one line for each `when`
          Is_At          : constant Integer := First (A, B, Keyword_Marks, [K_Is => True, others => False]);
          Whens          : constant Places := Top (A, B, Keyword_Marks, [K_When => True, others => False]);
          M              : constant Natural := Mark;
@@ -271,6 +285,9 @@ package body Layout is
          end;
       end Case_Expr;
 
+      --  The operators are tried from the lowest precedence to the highest, which is the order of Searches (RM 4.5):
+      --  logical, relational, the two dots of a range, adding, multiplying. The first kind that occurs outside
+      --  parentheses splits the range. `**`, `abs` and `not` stay within a Primary.
       function Expr (A, B : Integer) return Node is
 
          function Split (Search : Searches; Set : Word_Set := No_Words) return Node is
@@ -307,7 +324,7 @@ package body Layout is
          return (if R = Nothing then Primary (A, B) else R);
       end Expr;
 
-      function Flat_Length (A, B : Integer) return Natural is
+      function Flat_Length (A, B : Integer) return Natural is  --  columns on one line, without comments
          N : Natural := 0;
       begin
          for K in A .. B - 1 loop
@@ -316,8 +333,8 @@ package body Layout is
          return N;
       end Flat_Length;
 
-      --  Blanks behind texts of these lengths, so that what follows them lines up.
-      --  Lengths below 0 do not count.
+      --  Blanks behind texts of these lengths, so that what follows them lines up. Lengths below 0 do not count.
+      --  None at all if the lengths differ by more than 20 columns, or for a Width below 56.
       function Paddings (Lengths : Places) return Places is
          Most, Least : Integer := None;
       begin
@@ -341,6 +358,8 @@ package body Layout is
             else List ([Expr (A, C), Blank, Atom (C), Grouped (Indented (2, May_Break & Expr (C + 1, B)))]));
       end Typed;
 
+      --  One element of a list in parentheses or of aspects: `A => X`, `A : T := X` or `X`. Mark_At is its arrow or
+      --  colon, or None.
       function Element (A, B, Mark_At : Integer; Padding : Natural) return Node is
         (if Mark_At = None
          then Expr (A, B)
@@ -353,6 +372,8 @@ package body Layout is
                 Grouped (Indented (2, May_Break & Expr (Mark_At + 1, B)))])
          else List ([Primary (A, Mark_At), Pad (Padding), Blank, Atom (Mark_At), Blank, Typed (Mark_At + 1, B)]));
 
+      --  Elements each on their own line, below the first one, if they do not fit on one. Their arrows or colons line
+      --  up if all have one. More than five elements of at most two tokens, as in a table, fill the lines instead.
       function Paren (A, E : Integer) return Node is
          Separators : constant Word_Set := [Comma | Semicolon => True, others => False];
          Cuts       : constant Places := (if E <= A + 1 then [E] else Top (A + 1, E, Marks, Separators) & [E]);
@@ -435,13 +456,14 @@ package body Layout is
          end;
       end Aspects;
 
-      --  `raise X with "text"` is a message, not an aspect.
+      --  The `with` of the aspects in A .. E - 1, or None. `raise X with "text"` is a message, not an aspect.
       function Aspects_At (A, E : Integer) return Integer is
          Cuts : constant Places := Top (A + 1, E, Aspect_Parts);
       begin
          return (if Cuts'Length > 0 and then V (A) /= K_Raise then Cuts (Cuts'Last) else None);
       end Aspects_At;
 
+      --  What follows `is` or `renames` in a profile
       function Completion (A, E : Integer) return Node is
          P : constant Integer := (if Is_Kw (A, K_New) then First (A, E, Marks, Parentheses) else None);
       begin
@@ -460,7 +482,8 @@ package body Layout is
       end Completion;
 
       --  A subprogram's profile, perhaps completed by `is (expr)`, `is new G (...)`,
-      --  `is <>` or `renames X`
+      --  `is <>` or `renames X`. With Open, the lines of the profile belong to the group around it, so that they break
+      --  together with the `is` of a body.
       function Profile (A, M : Integer; Open : Boolean := False) return Node is
          Aspect : constant Integer :=
            Or_Else (First ((if Is_Kw (A + 1, K_With) then A + 2 else A + 1), M, Keyword_Marks, Withs), M);
@@ -488,7 +511,7 @@ package body Layout is
                  (List ([Grouped (Parts), Blank, Atom (C), Indented (2, May_Break & Completion (C + 1, Aspect))])));
       end Profile;
 
-      function Names (A, B : Integer) return Node is
+      function Names (A, B : Integer) return Node is  --  A, B, C: as many on a line as fit
          Cuts : constant Places := Top (A, B, Marks, Commas) & [B];
          M    : constant Natural := Mark;
       begin
@@ -523,6 +546,7 @@ package body Layout is
          end;
       end Type_Definition;
 
+      --  A declaration or simple statement without aspects and semicolon. Padding goes ahead of its colon.
       function Main_Part (A, M : Integer; Padding : Natural) return Node is
          Assigned, Colon_At, Renamed, C : Integer;
 
@@ -602,6 +626,7 @@ package body Layout is
          end if;
       end Main_Part;
 
+      --  The same with its aspects
       function Declaration (A, E : Integer; Is_Subprogram : Boolean := False; Padding : Natural := 0) return Node is
          Aspect : constant Integer := Aspects_At (A, E);
          M      : constant Integer := Or_Else (Aspect, E);
@@ -610,7 +635,7 @@ package body Layout is
          return (if Aspect = None then Main else Grouped (Main & Indented (2, May_Break & Aspects (Aspect, E))));
       end Declaration;
 
-      function For_Head (A, K : Integer) return Node is
+      function For_Head (A, K : Integer) return Node is  --  up to the word loop, which is K
          C : constant Integer := First (A, K, Keyword_Marks, [K_In | K_Of => True, others => False]);
       begin
          return
@@ -626,6 +651,8 @@ package body Layout is
                             else Expr (C + 1, K)))));
       end For_Head;
 
+      --  A line of an item (Syntax.Part), told apart by its first and last tokens. The comments ahead of A and behind
+      --  B - 1 are missing: Line adds the latter, Block or Parts_Of the former.
       function Content (A, B : Integer; Padding : Natural) return Node is
          E             : constant Integer := (if V (B - 1) = Semicolon then B - 1 else B);
          Tail          : constant Node := (if E < B then Atom (E) else Nothing);
@@ -735,6 +762,9 @@ package body Layout is
 
       Pads : Places (1 .. T.Items.Count) := [others => 0];  --  blanks ahead of the colon of a declaration
 
+      --  Sets Pads for the list of items that begins with First, so that colons of declarations line up as long as
+      --  no empty line, no comment ahead of one of them and no other item is between them; comments behind them do not
+      --  matter. While a run is collected, Pads holds the lengths up to the colons; Flush turns them into blanks.
       procedure Align_Colons (First : Natural) is
          From  : Natural := 0;  --  a run of declarations without anything between them
          Count : Natural := 0;
@@ -791,6 +821,7 @@ package body Layout is
          Flush;
       end Align_Colons;
 
+      --  The new line ahead of K and its comments, with an empty line if there was one (or more)
       function Break_Before (K : Integer) return Node is
          X : Tokens.Token renames S.List.Data (K);
       begin
@@ -803,8 +834,10 @@ package body Layout is
       function Break_Behind (K : Integer) return Node is  --  between the comments of K and K itself
         (if S.List.Data (K).Gap_Blank then Blank_Line else Hard_Line);
 
+      --  A list of items, each on lines of its own. Is_First: at the beginning of the text, without a line break ahead
       function Block (First : Natural; Is_First : Boolean) return Node;
 
+      --  Item I, without the comments ahead of its first line
       function Parts_Of (I : Positive) return Node is
          M : constant Natural := Mark;
          P : Natural := T.Items.Data (I).Parts;
@@ -896,7 +929,9 @@ package body Layout is
    end record;
    package Paragraph_Lists is new Growing (Paragraph);
 
-   type Frame is record  --  what is still to be laid out
+   --  Printing does not call itself but keeps what is still to be laid out on a stack, the next one on top. So it can
+   --  look at what will follow; see Rest.
+   type Frame is record
       Indent    : Natural;
       Is_Broken : Boolean;
       Doc       : Node;
@@ -904,11 +939,13 @@ package body Layout is
    end record;
    package Frame_Lists is new Growing (Frame);
 
+   --  Only used during Print; they are here so that their memory is used again.
    Frames        : Frame_Lists.List;
    Comment_Words : Word_Lists.List;
    Paragraphs    : Paragraph_Lists.List;
 
-   --  A word that starts an item of a list, so it may never begin a line by accident
+   --  A word that starts an item of a list, so it may never begin a line by accident: - * + and U+2022, and one or two
+   --  letters or digits with a point or parenthesis behind them, as in 1. or (a)
    function Is_List_Mark (W : String) return Boolean is
       A : constant Integer := W'First + Boolean'Pos (W (W'First) = '(');
    begin
@@ -923,10 +960,18 @@ package body Layout is
              and then (for all I in A .. W'Last - 1 => W (I) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_'));
    end Is_List_Mark;
 
+   --  Goes through the document once and writes the edits. White space is not written when a node asks for it, but kept
+   --  until the next piece of text: a later line break replaces what was waiting, so no line ends in blanks. Then the
+   --  gap between the two pieces is compared with that in the text, and only a difference becomes an edit.
+   --
+   --  Whether a Group breaks is decided once, when it comes off the stack: it stays on the line if its parts fit up to
+   --  Width together with what follows up to the next possible break (Rest). If it does not, all Lines directly in it
+   --  break, and the groups in it are decided later, each from the column where it then begins.
+   --  A comment always ends its line, whatever the group says: Must_Break makes the next token begin a new one.
    procedure Print (T : Syntax.Tree; Whole : Node; Width : Positive; Keep : Integer; Result : in out Edits) is
       S : Source renames T.Source;
 
-      Column      : Natural := 0;
+      Column      : Natural := 0;  --  of the next piece of text, with the white space that waits
       Line_Column : Natural := 0;  --  where the line starts
       Must_Break  : Boolean := False;  --  after a comment
       Is_Fresh    : Boolean := True;  --  nothing on the line yet
@@ -944,11 +989,14 @@ package body Layout is
          Character_Lists.Append (Result.Inserted, C);
       end Insert;
 
+      --  An edit whose text has just been inserted, from Text on
       procedure Edit_To (From, To, From_Unit, To_Unit, Text : Natural) is
       begin
          Edit_Lists.Append (Result.List, (From, To, From_Unit, To_Unit, Text, Result.Inserted.Count - Text));
       end Edit_To;
 
+      --  Replaces the white space from Done to To, and the dashes of a comment line in it, by what waits; not if it is
+      --  the same, or if it holds Keep and a line break
       procedure Gap (To, To_Unit : Natural) is
          Length : constant Natural := Breaks + Blanks + (if Dashes then 4 else 0);
          Start  : constant Natural := Result.Inserted.Count;
@@ -997,6 +1045,7 @@ package body Layout is
          Column := Column + N;
       end Skip;
 
+      --  The piece of text From .. To - 1, with the gap ahead of it. The text itself changes only if it is a keyword.
       procedure Emit (From, To, At_Unit, Length : Natural; Is_Keyword : Boolean := False; Word : Words := No_Word) is
       begin
          if not Any then
@@ -1023,7 +1072,8 @@ package body Layout is
          Is_Fresh := False;
       end Emit;
 
-      --  Does what follows on the stack leave room up to its next possible line break?
+      --  The width of what follows on the stack up to its next possible line break. This much has to stand on the same
+      --  line as what is being decided. Without_Next leaves out the topmost frame.
       function Rest (Without_Next : Boolean := False) return Natural is
          N : Natural := 0;
          R : Reach;
@@ -1058,7 +1108,9 @@ package body Layout is
          end loop;
       end Push_Parts;
 
-      procedure Read_Paragraphs (L : Slice) is  --  joins lines of prose
+      --  Splits comments L into Paragraphs and Comment_Words, and joins lines of prose. A paragraph ends ahead of an
+      --  empty line, a verbatim comment, and a line that begins with the mark of a list.
+      procedure Read_Paragraphs (L : Slice) is
       begin
          Word_Lists.Clear (Comment_Words);
          Paragraph_Lists.Clear (Paragraphs);
@@ -1074,7 +1126,7 @@ package body Layout is
                   while K <= C.To loop
                      if Unicode_Text.Space_At (S.Text.all, K) > 0 then
                         K := K + Unicode_Text.Space_At (S.Text.all, K);
-                        U := U + 1;
+                        U := U + 1;  --  white space has one unit
                      else
                         Start := K;
                         Start_Unit := U;
@@ -1102,6 +1154,9 @@ package body Layout is
          end loop;
       end Read_Paragraphs;
 
+      --  With Own on lines of their own, indented by Base. Otherwise behind the code if there is one paragraph that
+      --  fits there, else on the next line, Hang columns to the right of where this one starts. Tokens takes comments
+      --  that hang this way as trailing ones again.
       procedure Print_Comments (L : Slice; Own : Boolean; Base : Natural) is
          Indent    : Natural := Base;
          Is_Inline : Boolean := False;
@@ -1158,7 +1213,7 @@ package body Layout is
                   for J in P.First .. P.Last - 1 loop
                      declare
                         W    : Word renames Comment_Words.Data (J);
-                        Need : Natural := W.Length;
+                        Need : Natural := W.Length;  --  with the marks behind it, which have to stay on its line
                      begin
                         if J > P.First then
                            --  A mark of a list must not start a line, or it would
@@ -1237,6 +1292,8 @@ package body Layout is
                      Documents.Parts.Data
                        (if Column + Nodes.Data (Documents.Parts.Data (D.A)).Width <= Width then D.A + 1 else D.A + 2));
                when Fill =>
+                  --  First the parts go on the stack, and ahead of each but the first a frame for the gap. That frame
+                  --  then breaks the line only if the next part does not fit.
                   if F.Separator = 0 then
                      for I in reverse D.A .. D.B - 1 loop
                         Push (F.Indent, False, Documents.Parts.Data (I));
@@ -1266,7 +1323,7 @@ package body Layout is
             end case;
          end;
       end loop;
-      Breaks := Boolean'Pos (Any);
+      Breaks := Boolean'Pos (Any);  --  one line feed ends the text, unless it is empty
       Blanks := 0;
       Dashes := False;
       Gap (S.Text'Length, S.Units);

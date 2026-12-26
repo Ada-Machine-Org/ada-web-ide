@@ -4,11 +4,13 @@ with Texts; use Texts;
 
 package body Versions is
 
-   type Part is range 0 .. 10 ** 15;
+   type Part is range 0 .. 10 ** 15;                              --  has room for the 15 digits that are accepted
    type Numbers is array (1 .. 3) of Part;
 
    function Digit_Only (S : String) return Boolean is (S /= "" and then (for all C of S => C in '0' .. '9'));
 
+   --  A version is Core, "-" and Pre, "+" and build metadata; the last two parts may be missing. The metadata has to go
+   --  first, because it may contain "-".
    function Pre_From (S : String) return Natural is (Ada.Strings.Fixed.Index (S, "-"));
    function No_Build (S : String) return String is
       P : constant Natural := Ada.Strings.Fixed.Index (S, "+");
@@ -57,6 +59,8 @@ package body Versions is
         & S (S'First + C'Length .. S'Last);
    end Whole;
 
+   --  Section 11 of semver.org: identifiers one by one, numbers by value and before words, words as text; if all are
+   --  the same, the shorter list comes first. Numbers with more than 15 digits are compared as text.
    function Pre_Less (Left, Right : String) return Boolean is
       A : constant Lists.Vector := Split (Left, '.');
       B : constant Lists.Vector := Split (Right, '.');
@@ -101,6 +105,10 @@ package body Versions is
      (To_Numbers (L) = To_Numbers (R) and then not Pre_Less (Pre (L), Pre (R))
        and then not Pre_Less (Left => Pre (R), Right => Pre (L)));
 
+   --  The set is evaluated while it is read, by recursive descent:
+   --    Alternatives = Conjunction { "|" Conjunction }      Conjunction = Term { "&" Term }
+   --    Term = "!" Term | "(" Alternatives ")" | "*" | "any" | [operator] version
+   --  Every part is read even if the result is certain, so a mistake anywhere in Set is found; Is_Set relies on that.
    function Is_In (Version, Set : String) return Boolean is
 
       --  The signs for "at least" and so on, as ASCII

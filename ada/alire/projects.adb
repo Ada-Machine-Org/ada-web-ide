@@ -1,6 +1,8 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Latin_1; use Ada.Characters.Latin_1;
 
+--  Reads and evaluates in one pass, by recursive descent: project files have no loops, and a name is declared before it
+--  is used. Branches of a case that are not taken are read too, without effect, to get past them.
 package body Projects is
 
    use Texts;
@@ -10,6 +12,7 @@ package body Projects is
    type JSON_Pair is array (1 .. 2) of JSON.Value;
    type Token_Kinds is (Word, Text_Literal, Symbol, Ending);
 
+   --  Text in words, strings and symbols. A Reader always stands on a token, and Next goes on to the one after it.
    package Scanner is
       type Reader (Length : Natural) is record
          Text       : String (1 .. Length);
@@ -123,7 +126,7 @@ package body Projects is
    end Scanner;
    use Scanner;
 
-   --  Also the project that is extended, which Read learns from the same place
+   --  The with clauses. Names gets the files.
    procedure Context (R : in out Reader; Names : in out Lists.Vector) is
    begin
       loop
@@ -154,6 +157,7 @@ package body Projects is
       return Rest (Take_Word (R));
    end Dotted;
 
+   --  From the qualifier to "is". Name is in lower case; Kind and Extends are "" if they are missing.
    procedure Heading (R : in out Reader; Kind, Name, Extends : out JSON.Value) is
       Qualifier : JSON.Value := +"";
    begin
@@ -245,6 +249,8 @@ package body Projects is
          return JSON.Null_Value;
       end Prefixed;
 
+      --  The value of a name with or without a prefix. Without one, it is looked for in the package around, then in the
+      --  project.
       function Variable (Full : String) return JSON.Value is
          Dot : Natural := 0;
       begin
@@ -266,6 +272,9 @@ package body Projects is
          end;
       end Variable;
 
+      --  The value of Prefix'Full, where Full has its index: name(index). If it was not set, the answer is "." for
+      --  Source_Dirs, null for other folders and the target, and else an empty list, also where a string is expected.
+      --  Project_Dir has the folder of the project that Prefix stands for, which may be another one than this.
       function Attribute (Prefix, Full : String) return JSON.Value is
          From : constant JSON.Value := Prefixed (Prefix);
       begin
@@ -288,6 +297,8 @@ package body Projects is
 
       function Expression return JSON.Value;
 
+      --  The functions of project files, with their arguments still to be read. Null for others, or if the first
+      --  argument is not known. A separator that is missing, unknown or empty counts as a blank.
       function Call (Name : String) return JSON.Value is
          A : constant JSON.Value := JSON.New_Array;
       begin
@@ -327,6 +338,7 @@ package body Projects is
          return JSON.Null_Value;
       end Call;
 
+      --  A string, a list, an attribute, a function or a variable. A list with an unknown element is unknown.
       function Term return JSON.Value is
       begin
          if R.Kind = Text_Literal then
@@ -440,7 +452,7 @@ package body Projects is
                   for I in 1 .. From.Get ("attributes").Length loop
                      S.Get ("attributes").Set (From.Get ("attributes").Name (I), From.Get ("attributes").Item (I));
                   end loop;
-               elsif P = "naming" then
+               elsif P = "naming" then           --  an exception without a value, which Sources refuses
                   S.Get ("attributes").Set ("unknown", JSON.Null_Value);
                end if;
             end Copy;
@@ -467,6 +479,7 @@ package body Projects is
             Expect (R, ";");
          end Package_Declaration;
 
+         --  With a value that is not known no branch is taken, and unknown_case says so.
          procedure Case_Construction is
             On   : constant JSON.Value := Expression;
             Done : Boolean := not Active or else On.Kind /= JSON.String_Kind;
@@ -491,7 +504,7 @@ package body Projects is
                      Next (R);
                   end loop;
                   Expect (R, "=>");
-                  Declarations (Active and then Hit and then not Done);
+                  Declarations (Active and then Hit and then not Done);   --  the first branch that fits
                   Done := Done or else Hit;
                end;
             end loop;

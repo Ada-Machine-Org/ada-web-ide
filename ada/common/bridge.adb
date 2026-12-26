@@ -7,6 +7,8 @@ package body Bridge is
 
    procedure Free is new Ada.Unchecked_Deallocation (Bytes, Bytes_Access);
 
+   --  What the last Room, Call and Answer have left for JavaScript. Each is freed when its successor is made, so
+   --  between two calls the memory of one call stays in use.
    Input, Text, Data_Out : Bytes_Access;
 
    function Address (B : Bytes_Access) return Integer is

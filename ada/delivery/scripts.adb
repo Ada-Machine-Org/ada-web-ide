@@ -9,9 +9,12 @@ package body Scripts is
 
    use Ada.Strings;
 
+   --  What the script and the templates install. Alire_Sum is the SHA-256 of the archive that Install_Alire loads.
    GNATprove : constant String := "16.1.0";
    Alire     : constant String := "2.1.0";
    Alire_Sum : constant String := "e3b32cb0afe981b23d1a68da77452cf81ee1d82de8ebaf01c5e233be8b463fbe";
+   --  The first two lines of a CI file. Is_Edited looks for them, so another wording would make all stored files
+   --  count as edited.
    Mark_1    : constant String := "# Written by the Ada Machine IDE, which updates it when targets, runtime or name change.";
    Mark_2    : constant String := "# Once edited by hand it stays as it is. Checksum: ";
 
@@ -19,6 +22,7 @@ package body Scripts is
    -- Script --
    ------------
 
+   --  The ids of the selected targets, separated by spaces
    function Ids (P : Project) return String is
       T : Text;
    begin
@@ -30,6 +34,9 @@ package body Scripts is
       return To_String (T);
    end Ids;
 
+   --  One shell function for each target, "crates" to fetch Ada Machine, "prove", and a loop over the arguments
+   --  that calls them. Each target runs in a subshell, because its function changes the folder.
+   --  ada-machine/.fetched is written last, so a fetch that was broken off is repeated.
    function Build_Script (P : Project) return String is
       T   : Text;
       Set : constant Board_Set := Selected (P);
@@ -74,6 +81,9 @@ package body Scripts is
                case B is
                   when Pico =>
                      Line (T, "   alr -n exec -- arm-eabi-objcopy -O binary " & C & ".elf " & C & ".bin");
+                     --  Blocks of 512 bytes with 256 of the image each, for the flash at 16#1000_0000#. The flag
+                     --  16#2000# says that the last number of the header names the family of chips, here the RP2040.
+                     --  The first two and the one at the end mark the format: https://github.com/microsoft/uf2
                      Line (T, "   # UF2, the format that the Pico's drive takes");
                      Line (T, "   python3 - " & C & ".bin " & C & ".uf2 <<'PYTHON'");
                      Line (T, "import struct, sys");
@@ -126,6 +136,8 @@ package body Scripts is
    -- Templates --
    ---------------
 
+   --  Actions are named by commit, which nobody can move to other code as a tag can be. Outside of GitHub they
+   --  need the whole address.
    function Checkout (On_GitHub : Boolean) return String is
      (if On_GitHub then "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
       else "https://github.com/actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0");
@@ -138,8 +150,10 @@ package body Scripts is
    function Under (P : Project; Path : String) return String is
      (if P.Str ("folder") = "" then Path else P.Str ("folder") & "/" & Path);
 
+   --  What stands for itself in the shell and in YAML
    function Is_Plain (C : Character) return Boolean is (C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '/' | '-');
 
+   --  The call of the script, to which a target is added. Find_Other reads it back.
    --  Backslashes serve the shell and YAML at once: no " #" or ": " is left, which would end the text for YAML.
    --  Bytes of UTF-8 stay as they are.
    function Run (P : Project) return String is
@@ -151,7 +165,7 @@ package body Scripts is
       return To_String (T) & " ";
    end Run;
 
-   --  A path as a value in YAML
+   --  A path as a value in YAML: between ' if the folder needs that, where a ' is written twice. No shell reads it.
    function Listed (P : Project; Path : String) return String is
       T : Text;
    begin
@@ -167,6 +181,7 @@ package body Scripts is
    function Label (P : Project; B : Boards) return String is
      (Fact (P, B, "name") & " (" & Profile (P) & (if Has_Image (P, B) then ")" else ", sources only, no image)"));
 
+   --  The commands that load, check and set up Alire, for Linux on x86-64
    procedure Install_Alire (T : in out Text; Indent : String) is
       Zip : constant String := "alr-" & Alire & "-bin-x86_64-linux.zip";
    begin
@@ -176,11 +191,13 @@ package body Scripts is
       Line (T, Indent & """$HOME/alr/bin/alr"" -n settings --global --set toolchain.assistant false");
    end Install_Alire;
 
+   --  A workflow for GitHub Actions. Forgejo and Gitea take the same format, but other actions and runners.
    function Actions (P : Project; On_GitHub : Boolean) return String is
       T : Text;
 
       First : Boolean := True;
 
+      --  A job up to the call of the script with Id as its argument
       procedure Job (Id, Title : String; Minutes : String) is
       begin
          if not First then
@@ -205,6 +222,7 @@ package body Scripts is
          Line (T, "      - run: " & Run (P) & Id);
       end Job;
 
+      --  The step that stores results. The caller adds the member path.
       procedure Keep (Name, Condition : String) is
       begin
          Line (T, "      - uses: " & Upload (On_GitHub));
@@ -283,7 +301,8 @@ package body Scripts is
       return To_String (T);
    end GitLab_CI;
 
-   --  FNV-1a, 64 bits. It finds edits; it is no protection against forgery, and need not be.
+   --  FNV-1a, 64 bits, as 16 hexadecimal digits. It finds edits; it is no protection against forgery, and need not be.
+   --  CR does not count, nor do blanks and line feeds at the end.
    function Checksum (S : String) return String is
       use Interfaces;
       Digit : constant String := "0123456789abcdef";
@@ -317,18 +336,24 @@ package body Scripts is
       At_2 : constant Natural := (if At_1 = 0 then 0 else Fixed.Index (File, "" & ASCII.LF, At_1 + 1));
       Sum  : constant Natural := Fixed.Index (File, Mark_2);
    begin
+      --  The checksum has 16 digits, all in the second line, where nothing but the CR of a line end may follow. The
+      --  first comparisons make sure that the slices exist.
       return At_2 = 0 or else Sum /= At_1 + 1 or else Sum + Mark_2'Length + 15 > At_2
         or else Fixed.Index (File, Mark_1) /= File'First
         or else File (Sum + Mark_2'Length + 16 .. At_2 - 1) not in "" | [1 => ASCII.CR]
         or else File (Sum + Mark_2'Length .. Sum + Mark_2'Length + 15) /= Checksum (File (At_2 + 1 .. File'Last));
    end Is_Edited;
 
+   --  Looks at every call of a script: ": sh ", then a path that ends in the name of the script, either with
+   --  backslashes as Run writes it or between ', see Path_In. The call for P itself ends the search, whatever else was
+   --  found.
    procedure Find_Other (File : String; P : Project; Found : out Boolean; Folder : out Text) is
       Script : constant String := "ada-machine.sh";
       Call   : constant String := ": sh ";                  --  see Run
       From   : Natural := Fixed.Index (File, Call);
 
-      --  Earlier versions put the path between ' and changed nothing in it.
+      --  The path that Word stands for, where Word goes up to the name of the script. Files of earlier versions have it
+      --  between ', with nothing in it changed, not even a '.
       function Path_In (Word : String) return String is
          T       : Text;
          Escaped : Boolean := False;

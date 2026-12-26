@@ -6,6 +6,12 @@ with Config;
 with Projects;
 with Texts;                 use Texts;
 
+--  Plan goes through these steps:
+--    1. Load reads the project files of the crate, each after those it names, until all texts are there.
+--    2. Use_Project goes through the files of the repository for each project and takes those that are its sources,
+--       under the name that GNAT expects without a project file.
+--    3. The generated package is added.
+--  A reason to refuse the crate is raised as Refused wherever it is found; Plan turns it into the answer.
 package body Sources is
 
    use type JSON.Kinds;
@@ -16,6 +22,7 @@ package body Sources is
 
    package Places is new Ada.Containers.Indefinite_Ordered_Maps (String, Positive);
 
+   --  The folder of a path, without "/" at the end; "" at the top. Base is the rest.
    function Directory (Path : String) return String is
    begin
       for I in reverse Path'Range loop
@@ -29,6 +36,7 @@ package body Sources is
      (if Directory (Path) = "" then Path else Path (Path'First + Directory (Path)'Length + 1 .. Path'Last));
 
    --  Base/Relative without "." and "..". What starts with a project's Project_Dir does not depend on Base.
+   --  Raises Outside if it leaves the repository or is any other absolute path.
    function Joined (Base, Relative : String) return String is
       L : Lists.Vector := Split (Base, '/');
    begin
@@ -60,6 +68,7 @@ package body Sources is
       return N & (if Spec then ".ads" else ".adb");
    end Standard_File;
 
+   --  A name of a unit in lower case, with any of the characters that may separate its parts
    function Is_Unit (S : String) return Boolean is
      (S /= "" and then S (S'First) in 'a' .. 'z' and then S (S'Last) not in '-' | '~' | '.' | '_'
       and then (for all I in S'Range =>
@@ -75,12 +84,12 @@ package body Sources is
       Values    : constant JSON.Value := JSON.New_Object;       --  what other crates set in <crate>_config
       Known     : constant JSON.Value := JSON.New_Object;
       Need      : constant JSON.Value := JSON.New_Array;
-      Blobs     : Places.Map;
+      Blobs     : Places.Map;                                   --  path of a file -> its place in Tree
       Modules   : Lists.Vector;                                 --  folders whose contents are in another repository
       Visited   : Texts.Sets.Set;
       --  Project files of this crate, those used by others first
       Own       : Lists.Vector;
-      Own_Names : Lists.Vector;
+      Own_Names : Lists.Vector;                                 --  names of these projects, in the same order
 
       Found    : Places.Map;                                    --  standard file name -> place in Listed
       Listed   : constant JSON.Value := JSON.New_Array;
@@ -88,6 +97,7 @@ package body Sources is
       Notes    : constant JSON.Value := JSON.New_Array;
       Bytes    : Natural := 0;
 
+      --  External values and settings that any crate of the solution gives; where several do, the last one counts.
       procedure Collect_Settings is
       begin
          Externals.Set ("ALIRE", "True");
@@ -111,6 +121,8 @@ package body Sources is
       end Collect_Settings;
 
       --  Reads a project file after those it names. Without its text, notes that it is needed.
+      --  A file in a with clause is looked for next to the project file, then in the crate's top folder. A project is
+      --  only evaluated while nothing is needed: its values may depend on the missing ones.
       procedure Load (Path : String) is
       begin
          if Visited.Contains (Path) then
@@ -156,6 +168,8 @@ package body Sources is
            & Ada.Exceptions.Exception_Message (E);
       end Load;
 
+      --  Takes the sources, exceptions and switches of one project. Path is its file, P the project from package
+      --  Projects.
       procedure Use_Project (Path : String; P : JSON.Value) is
          A : constant JSON.Value := P.Get ("attributes");
          N : constant JSON.Value := P.Get ("packages").Get ("naming");
@@ -186,8 +200,13 @@ package body Sources is
          Without_2 : constant Texts.Sets.Set := Lower_List ("locally_removed_files");
          Languages : constant Texts.Sets.Set := Lower_List ("languages");
 
+         --  Folders with sources: Direct as they are, Deep with all below them (written "src/**"), Parents only what is
+         --  one level below them ("src/*"). Those whose names begin with No_ are excluded in the same three ways, and
+         --  that counts more. Each starts with "/", so that the top is "/".
          Direct, Deep, Parents, No_Direct, No_Deep, No_Parents : Lists.Vector;
 
+         --  Adds the folders that Attribute names: Flat is Direct or No_Direct, Below is one for Deep, Above one for
+         --  Parents.
          procedure Folders (Attribute : String; Flat, Below, Above : in out Lists.Vector) is
             V : constant JSON.Value := A.Get (Attribute);
          begin
@@ -216,6 +235,7 @@ package body Sources is
             or else (for some B of Below => B = "/" or else B = "/" & Folder or else Starts ("/" & Folder, B & "/"))
             or else (Folder /= "" and then Above.Contains ("/" & Directory (Folder))));
 
+         --  An attribute of package Naming
          function Naming (Attribute, Default : String) return String is
             Attributes : constant JSON.Value := N.Get ("attributes");
          begin
@@ -229,6 +249,8 @@ package body Sources is
 
          Exceptions, Replaced : Maps.Map;       --  file -> standard name; standard names that have an exception
 
+         --  for Spec ("Unit") use "file", for Body (...), and their older names. The name of the attribute contains
+         --  the unit: spec(unit).
          procedure Add_Exceptions is
             Attributes : constant JSON.Value := N.Get ("attributes");
          begin
@@ -253,6 +275,7 @@ package body Sources is
             end loop;
          end Add_Exceptions;
 
+         --  Adds the file at Path under the name File. The same contents twice in this crate are no conflict.
          procedure Take (Path, File : String; Blob : JSON.Value) is
          begin
             if Settings.Bool ("ada") and then not Settings.Bool ("disabled") and then File = Name & "_config.ads" then
@@ -282,6 +305,7 @@ package body Sources is
             end;
          end Take;
 
+         --  Only switches that change what the sources mean. Optimisation, checks and warnings are the board's.
          procedure Add_Switches is
             Attributes : constant JSON.Value := C.Get ("attributes");
             procedure Add (V : JSON.Value) is
@@ -374,6 +398,7 @@ package body Sources is
                function Has_Suffix (S : Unbounded_String) return Boolean is
                  (Length (S) > 0 and then Ends (File, To_String (S)) and then File'Length > Length (S));
 
+               --  A file named after its unit. Not taken if the project gives the unit another file.
                procedure By_Name (Suffix : Unbounded_String; Spec : Boolean) is
                   Plain : constant String := File (File'First .. File'Last - Length (Suffix));
                   Unit  : constant String := Lower (if Dot = "-" then Plain else Replace (Plain, To_String (Dot), "."));

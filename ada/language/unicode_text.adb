@@ -17,7 +17,8 @@ package body Unicode_Text with SPARK_Mode is
       return N;
    end Units;
 
-   function Is_Wide_Space (S : String) return Boolean is  --  one character beyond ASCII
+   --  Whether S is one character of white space beyond ASCII. The bytes are compared directly, without decoding.
+   function Is_Wide_Space (S : String) return Boolean is
      (case S (S'First) is
         when Character'Val (16#C2#) => S'Length = 2 and then S (S'Last) = Character'Val (16#A0#),
         when Character'Val (16#E1#) =>
@@ -73,6 +74,7 @@ package body Unicode_Text with SPARK_Mode is
    subtype Code is Natural range 0 .. Stray + 16#FF#;
    type Code_List is array (Positive range <>) of Code;
 
+   --  C in UTF-8, or the stray byte itself
    function Encode (C : Code) return String is
      (if C < 16#80#
       then [Character'Val (C)]
@@ -110,7 +112,9 @@ package body Unicode_Text with SPARK_Mode is
               when 2 => Lead mod 32 * 64 + Bits (1),
               when 3 => Lead mod 16 * 4096 + Bits (1) * 64 + Bits (2),
               when others => Lead mod 8 * 2**18 + Bits (1) * 4096 + Bits (2) * 64 + Bits (3));
-         --  Well-formed is what encodes back to the same bytes.
+         --  Well-formed is what encodes back to the same bytes: this rules out overlong forms and missing
+         --  continuation bytes. Surrogates (U+D800 .. U+DFFF) pass, although UTF-8 does not allow them; they have no
+         --  lower case and come out as they went in.
          if C < Stray and then Encode (C) = S (S'First .. S'First + (Size - 1)) then
             return C;
          end if;
@@ -118,6 +122,7 @@ package body Unicode_Text with SPARK_Mode is
       return Stray + Lead;
    end First_Of;
 
+   --  The characters and stray bytes of S. Encoding each of them again gives S.
    function Decode (S : String) return Code_List
    with Post => Decode'Result'First = 1 and then Decode'Result'Length <= S'Length
    is
@@ -135,6 +140,8 @@ package body Unicode_Text with SPARK_Mode is
       return R (1 .. N);
    end Decode;
 
+   --  Binary search: the ranges of the tables are in ascending order and do not overlap. The proof does not need this,
+   --  the right answer does.
    function Contains (L : Range_List; C : Natural) return Boolean is
       A : Integer := L'First;
       B : Integer := L'Last;
@@ -157,11 +164,15 @@ package body Unicode_Text with SPARK_Mode is
       return False;
    end Contains;
 
+   --  The properties Cased and Case_Ignorable of the Unicode Standard, section 3.13. The tables begin at U+0080. A
+   --  stray byte is beyond all ranges and has neither.
    function Is_Cased (C : Natural) return Boolean is
      (if C < 16#80# then Character'Val (C) in 'A' .. 'Z' | 'a' .. 'z' else Contains (Cased, C));
    function Is_Ignorable (C : Natural) return Boolean is
      (if C < 16#80# then Character'Val (C) in ''' | '.' | ':' | '^' | '`' else Contains (Case_Ignorable, C));
 
+   --  Characters whose lower case is a single character that depends on nothing around it. With Step = 2, upper and
+   --  lower case alternate in a range, and every other character stays as it is.
    function Lower_Of (C : Code) return Code is
       A : Integer := Unicode_Tables.Lower'First;
       B : Integer := Unicode_Tables.Lower'Last;
@@ -188,7 +199,8 @@ package body Unicode_Text with SPARK_Mode is
       return C;
    end Lower_Of;
 
-   --  A sigma that ends a word has a form of its own.
+   --  A sigma that ends a word has a form of its own. This is the condition Final_Sigma of the Unicode Standard,
+   --  section 3.13: a cased character stands before it and none behind it, where Case_Ignorable characters are skipped.
    function Ends_Word (P : Code_List; I : Positive) return Boolean
    with Pre => I in P'Range and then P'Last < Integer'Last
    is
@@ -211,6 +223,8 @@ package body Unicode_Text with SPARK_Mode is
       return K > P'Last or else not Is_Cased (P (K));
    end Ends_Word;
 
+   --  Lower for any text. The two characters named here are those that the table cannot hold: U+0130 becomes two
+   --  characters, and U+03A3 depends on its place.
    function Lower_Wide (S : String) return String
    with Pre => S'Length <= Natural'Last / 4
    is

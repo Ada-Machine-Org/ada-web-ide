@@ -10,7 +10,8 @@ package body Config is
 
    function Quoted (S : String) return String is ("""" & Replace (S, """", """""") & """");
 
-   --  A number as Ada text; JSON writes 1e+20 for large ones. From 9.0e15 on, it does not write all their digits.
+   --  A number as Ada text, always with all its digits; JSON writes 1e+20 for large ones. From 9.0e15 on, a Long_Float
+   --  may already be another number than the one in the manifest.
    function Whole (V : JSON.Value) return String is
      (if V.Kind /= JSON.Number_Kind or else V.Num /= JSON.Number'Truncation (V.Num) then
          raise Error with "expected a whole number"
@@ -22,6 +23,7 @@ package body Config is
 
    type Forms is (As_Ada, As_Project);
 
+   --  The declarations, which are the same in both files but for their syntax
    function Body_Text (Form : Forms; Release, Values, System : JSON.Value) return String is
       R : Unbounded_String;
       C : constant JSON.Value := Release.Get ("config");
@@ -31,6 +33,7 @@ package body Config is
       begin
          Append (R, "   " & S & LF);
       end Put;
+      --  Declarations of a string, a number and an enumeration with its type. Value is not quoted yet.
       procedure Text (Name, Value : String) is
       begin
          Put (Name & (if Form = As_Ada then " : constant String := " else " := ") & Quoted (Value) & ";");
@@ -55,6 +58,7 @@ package body Config is
 
       Profiles : constant JSON.Value := JSON.Parse ("[""release"", ""validation"", ""development""]");
 
+      --  What another crate set for this name; null if none did
       function Given (Name : String) return JSON.Value is
       begin
          for I in 1 .. Values.Length loop
