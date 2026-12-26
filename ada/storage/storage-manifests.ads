@@ -16,7 +16,8 @@ package Storage.Manifests is
    function Runtime (Text : String) return String;                            --  "" if it is not named
    function Dependencies (Text : String) return String_Vectors.Vector;
 
-   --  Like is the manifest that the IDE would write, or "": from it come the versions and pins of added crates.
+   --  Like is the manifest that the IDE would write, followed by the one it would have written before, or "".
+   --  From it come the versions and pins of added crates. The pin of a removed crate goes only if it stands there too.
    function Changed
      (Text : String; Targets : String_Vectors.Vector; Runtime : String; Add, Remove : String_Vectors.Vector; Like : String := "") return String;
 

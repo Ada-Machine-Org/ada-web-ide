@@ -101,6 +101,8 @@ test('an edited manifest gets crates of Ada Machine with version and pin, and lo
   const f = new FakeFolder(await stored({ ...project('climate_station'), crates: [] })); f.put('alire.toml', f.all()['alire.toml'].replace('[configuration]', 'authors = ["Me"]\n\n[configuration]')); const was = f.all()['alire.toml'], a = await opened(new Folder(f)); a.p.crates = ['bme280']; await a.s.commit(a.p, a.o.base, a.o.settings)
   const now = f.all()['alire.toml']; assert.match(now, /\[\[depends-on\]\][^[]*\nbme280 = "~0\.1\.0-dev"\n/); assert.match(now, /\[\[pins\]\]\n[^[]*\nbme280 = \{ path = "ada-machine\/ada-machine-spikes\/bme280" \}\n/); assert.match(now, /authors = \["Me"\]/)
   const b = await opened(new Folder(f)); b.p.crates = []; await b.s.commit(b.p, b.o.base, b.o.settings); assert.equal(f.all()['alire.toml'], was.replace('"pico", "uno"', '"pico","uno"'))
+  // A pin that somebody wrote is not touched, neither when the crate comes nor when it goes.
+  const own = 'bme280 = { path = "../own" }'; f.put('alire.toml', was.replace('[[pins]]\n', `[[pins]]\n${own}\n`)); for (const crates of [['bme280'], []]) { const c = await opened(new Folder(f)); c.p.crates = crates; await c.s.commit(c.p, c.o.base, c.o.settings); assert.deepEqual(f.all()['alire.toml'].match(/^bme280 = \{.*/gm), [own]); assert.equal(/^bme280 = "/m.test(f.all()['alire.toml']), crates.length > 0) }
 })
 test('derived files follow in a checkout with the line ends of Windows', async () => {
   const p = project('climate_station', ['pico']), ci = await ciFile(p, 'github'), f = new FakeFolder(await stored({ ...p, ci: { [ci.path]: ci.text } })); delete p.docs['board@uno#spec']; for (const [k, t] of Object.entries(f.all())) f.put(k, t.replace(/\n/g, '\r\n'))
@@ -146,6 +148,8 @@ test('a file that is no longer UTF-8 is not taken for a removed one', async () =
   for (const k of ['src/climate.ads', 'alire.toml']) {
     const f = new FakeFolder(await stored()), { s, o, p } = await opened(new Folder(f)); f.put(k, latin(f.all()[k])); const says = e => e.kind === 'unreadable' && e.message.startsWith(`${k} is not UTF-8 text.`); f.log.length = 0
     await assert.rejects(s.moved(o.base, o.settings), says); p.docs['events#spec'] = 'package Events is\nend Events;\n'; await assert.rejects(s.commit(p, o.base, o.settings), says); assert.deepEqual(f.log, [])
+  }
+})
 test('CI files are stored at the top of the repository, come back, and follow the project', async () => {
   const GH = '.github/workflows/ada-machine.yml', ci = await ciFile(project('climate_station'), 'github'), f = new FakeFolder({ '.gitignore': 'mine\n' }), first = { ...project('climate_station'), ci: { [ci.path]: ci.text } }
   await new Storage(new Folder(f)).commit(first, null, null); assert.equal(f.all()['.gitignore'], 'mine\n'); assert.equal(f.all()[GH], ci.text); const a = await opened(new Folder(f)); assert.deepEqual(a.p.ci, { [GH]: ci.text }); assert.equal(await a.s.moved(a.o.base, a.o.settings), null)
@@ -221,9 +225,9 @@ test('github.com: a list of files that is cut off, and workflows', async () => {
   const place = new HOSTS['github.com']('me/big', 'main'); await assert.rejects(projects(place), /too many files.*\/tree\/branch\/folder/); const s = new Storage(place, 'ide/station'), o = await s.open(); assert.equal(o.project.name, 'Climate_Station'); assert.ok(o.paths['main#body'].startsWith('ide/station/src/'))
   // Refused after the first file of an empty repository: with a better token the same store works, also if a package was edited in between.
   const empty = new Repo(null), given = { repos: { 'me/new': 'write' } }; install(new FakeGitHub({ 'me/new': empty }, { good: given })); try {
-    setDerived(p => ({ 'alire.toml': manifest(p), '/.github/workflows/build.yml': 'x' })); const p = project('blink'), again = () => new Storage(new HOSTS['github.com']('me/new', 'main')).commit(p, null, null, { message: 'x' }); await assert.rejects(again(), /Workflows: Read and write/); assert.equal(Object.keys(empty.files()).length, 1)
+    setDerived(async p => ({ 'alire.toml': await manifest(p), '/.github/workflows/build.yml': 'x' })); const p = project('blink'), again = () => new Storage(new HOSTS['github.com']('me/new', 'main')).commit(p, null, null, { message: 'x' }); await assert.rejects(again(), /Workflows: Read and write/); assert.equal(Object.keys(empty.files()).length, 1)
     given.workflows = true; p.docs['main#body'] = p.docs['main#body'].replace('end Main;', '   --  Better\nend Main;'); for (const k of Object.keys(p.docs)) p.docs[k] = '--  Better\n' + p.docs[k]; await again(); assert.ok(empty.files()['.github/workflows/build.yml'] && empty.files()['src/main.adb'])
-  } finally { setDerived(p => ({ 'alire.toml': manifest(p) })); install(host) }
+  } finally { setDerived(); install(host) }
   repo.truncated = false; try { setDerived(async p => ({ 'alire.toml': await manifest(p), '/.github/workflows/build.yml': 'x' })); await assert.rejects(s.commit(o.project, o.base, o.settings, { message: 'x' }), e => /Workflows: Read and write/.test(e.message)) } finally { setDerived() }
 })
 test('tokens stay out of storage and messages', () => {

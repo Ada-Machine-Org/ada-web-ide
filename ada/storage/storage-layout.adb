@@ -465,7 +465,7 @@ package body Storage.Layout is
                   Write (Path, "update",
                          Manifests.Changed (Stored (Path), To_Vector (Args.Get ("settings").Get ("targets")),
                                             Args.Get ("settings").Str ("runtime"), Add, Remove,
-                                            Like => (if Complete then Text else "")), "");
+                                            Like => (if Complete then Text & LF & Text_Of (Was, Manifest) else "")), "");
                end;
             end if;                                         --  changed by hand: it stays
          end;

@@ -207,7 +207,9 @@ package body Storage.Manifests is
             elsif Name = "runtime" then
                Append (R, Runtime_Line & New_Line);
                Runtime_Done := True;
-            elsif not ((Inside or else (Pinned and then Like /= "")) and then Key (Line & " ") /= "" and then Remove.Contains (Key (Line))) then
+            elsif not ((Inside or else (Pinned and then Trimmed (Line) = Trimmed (Line_For (Like, Key (Line), Pins => True))))
+                       and then Key (Line & " ") /= "" and then Remove.Contains (Key (Line)))
+            then
                Append (R, Line & New_Line);
             end if;
             if I = Last_Dependency then
