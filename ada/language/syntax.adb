@@ -841,7 +841,8 @@ package body Syntax is
       end Find_Neighbours;
 
       procedure Sort_Problems is  --  by place; the order of those at one place stays
-         L : Problem_Lists.List renames S.Problems;
+         L    : Problem_Lists.List renames S.Problems;
+         Left : Problem_Lists.List;  --  not on the stack, since there can be a hundred thousand
 
          procedure Sort (A, B : Integer) is  --  A .. B - 1
             M : constant Integer := (A + B) / 2;
@@ -853,14 +854,17 @@ package body Syntax is
             Sort (M, B);
             if L.Data (M - 1).From > L.Data (M).From then
                declare
-                  Left : constant Problem_Lists.Elements := L.Data (A .. M - 1);
-                  I    : Integer := A;
-                  J    : Integer := M;
+                  I : Integer := A;
+                  J : Integer := M;
                begin
+                  Problem_Lists.Clear (Left);
+                  for K in A .. M - 1 loop
+                     Problem_Lists.Append (Left, L.Data (K));
+                  end loop;
                   for K in A .. B - 1 loop
-                     if J >= B or else (I < M and then Left (I).From <= L.Data (J).From) then
+                     if J >= B or else (I < M and then Left.Data (I - A).From <= L.Data (J).From) then
                         exit when I >= M;
-                        L.Data (K) := Left (I);
+                        L.Data (K) := Left.Data (I - A);
                         I := I + 1;
                      else
                         L.Data (K) := L.Data (J);
@@ -872,6 +876,7 @@ package body Syntax is
          end Sort;
       begin
          Sort (0, L.Count);
+         Problem_Lists.Free (Left);
       end Sort_Problems;
 
    begin

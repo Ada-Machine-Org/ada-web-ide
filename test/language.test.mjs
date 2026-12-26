@@ -63,6 +63,9 @@ test('text nested too deeply is an error, and the module goes on', () => {
   compare('nested 150 times', deep(150), [79]); for (const n of [250, 50000]) { assert.match(Syntax.parse(deep(n)).errors[0].msg, /nested too deeply/); assert.equal(Format.formatEdits(deep(n)), null) }
   assert.equal(Format.format('X:=1;'), 'X := 1;\n')
 })
+test('a text with a hundred thousand errors does not stop the module', () => {
+  const l = Syntax.parse("\x01' ".repeat(100000)).errors; assert.equal(l.length, 100001); assert.ok(l.every((e, i) => !i || l[i - 1].from <= e.from)); assert.deepEqual(Syntax.parse('X := 1;').errors, [])
+})
 test('parentheses that overlap are an error, since no layout can be right', () => { assert.equal(Syntax.parse('X := A (B [1) + 2];').errors[0].msg, 'unexpected ")"'); assert.equal(Format.formatEdits('X := A (B [1) + 2];'), null) })
 
 const part = f => f.endsWith('b') ? 'body' : 'spec', twice = l => [OldModel, Model].map(M => l.map(([src, meta]) => M.declare(src, meta)))
