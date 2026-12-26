@@ -1,0 +1,95 @@
+--  SPDX-License-Identifier: AGPL-3.0-or-later
+with Bridge;
+use Bridge;
+with JSON;
+with Layout;
+with Model;
+with Output;
+with Syntax;
+with Tokens;
+with World_Calls;
+with Worlds;
+
+package body Language is
+
+   Current : Syntax.Tree;  --  of the text of this call
+
+   procedure Read (Data : Bytes) is
+      Text : String (1 .. Data'Length) with Import, Address => Data'Address;
+   begin
+      Tokens.Read (Current.Source, (if Data'Length = 0 then "" else Text));
+   end Read;
+
+   Edits    : Layout.Edits;
+   Declared : Model.Declarations_Of_Unit;
+
+   --  The edits as numbers, three for each, and what they insert as one string; null if
+   --  the text has a syntax error
+   function Format (Args : JSON.Value) return JSON.Value is
+   begin
+      Syntax.Parse (Current);
+      if not Layout.Can_Format (Current) then
+         return JSON.Null_Value;
+      end if;
+      Layout.Format (Current, Args.Item (1).Int, Args.Item (2).Int, Edits);
+      for I in 0 .. Edits.List.Count - 1 loop
+         Output.Put (Edits.List.Data (I).From_Unit);
+         Output.Put (Edits.List.Data (I).To_Unit);
+         Output.Put (Edits.List.Data (I).Length);
+      end loop;
+      Output.Send;
+      declare
+         Inserted : String (1 .. Edits.Inserted.Count) with Import, Address => Edits.Inserted.Data (0)'Address;
+      begin
+         return JSON."+" (Inserted);
+      end;
+   end Format;
+
+   function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
+   begin
+      Output.Integer_Lists.Clear (Output.Numbers);  --  an exception may have left some
+      if Name = "keywords" then
+         return List : constant JSON.Value := JSON.New_Array do
+            for W in Tokens.Keywords loop
+               List.Append (JSON."+" (Tokens.Image (W)));
+            end loop;
+         end return;
+      elsif Name = "names" then  --  of package Standard, and of the libraries that come with a compiler
+         return List : constant JSON.Value := JSON.New_Array do
+            List.Append (JSON."+" (Worlds.Standard_Names));
+            List.Append (JSON."+" (Worlds.Predefined_Names));
+         end return;
+      elsif World_Calls.Is_Call (Name) then
+         declare
+            Text   : String (1 .. Data'Length) with Import, Address => Data'Address;
+            Result : constant JSON.Value := World_Calls.Handle (Name, Args, (if Data'Length = 0 then "" else Text));
+         begin
+            Output.Send;
+            return Result;
+         end;
+      elsif Name = "lex" then
+         Read (Data);
+         Output.Put (Current.Source);
+      elsif Name = "parse" then
+         Read (Data);
+         Syntax.Parse (Current);
+         Output.Put (Current);
+      elsif Name = "declare" then  --  as parse, and what the text declares
+         Read (Data);
+         Syntax.Parse (Current);
+         Output.Put (Current);
+         Model.Declare_All (Current, Declared);
+         Output.Put (Declared);
+      elsif Name = "format" then
+         Read (Data);
+         return Format (Args);
+      else
+         raise Constraint_Error with "no call " & Name;
+      end if;
+      Output.Send;
+      return Output.Problems (Current.Source);
+   end Handle;
+
+begin
+   Handler := Handle'Access;
+end Language;

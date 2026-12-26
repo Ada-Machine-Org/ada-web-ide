@@ -67,7 +67,7 @@ A further board needs an entry in `targets.js`, an entry in `KITS` with a librar
 ```
 ada/           the logic in Ada, one folder per module         real
 wasm/          the same, compiled; loaded by src/core/ada.js
-src/ada/       parser, formatter, symbol model, refactorings   real, no dependencies
+src/ada/       refactorings; wrappers of ada/language/         real, no dependencies
 src/platform/  targets, runtimes, presets, project analysis    real
 src/compiler/  calls GNAT, binder and linker in workers        real
 compiler/      the compiler and one library per board and runtime
@@ -87,7 +87,8 @@ The page is plain ES modules without a build step. Its logic in JavaScript is a 
 
 | Part | Language | Today's prototype |
 |---|---|---|
-| Parser, formatter, symbol model, refactorings | Ada, WebAssembly | `src/ada/` |
+| Parser, formatter, symbol model | Ada, WebAssembly | Done: `ada/language/`, called through `src/ada/` |
+| Refactorings | Ada, WebAssembly | `src/ada/refactor.js`; to be ported together with the project analysis in `src/platform/project.js`, which they use |
 | Alire: manifests, version sets, solver, project files, checksums | Ada, WebAssembly | Done: `ada/alire/`, called through `src/platform/alire.js` |
 | Derived files, CI templates, storage and merging | Ada, WebAssembly | Done: `ada/delivery/`, `ada/storage/` |
 | Projects, targets, runtime limits | Ada, WebAssembly | `src/platform/` |
@@ -109,12 +110,14 @@ Compiler and analysis then run in workers, so that the source view never waits.
 
 | Option | For | Against |
 |---|---|---|
-| **Own parser** (`src/ada/`), ported to Ada | Made for source that is being typed and for layout at any width; small: about 2,150 lines with formatter, symbol model and refactorings | Covers what the IDE needs, not all of Ada |
+| **Own parser** (`ada/language/`) | Made for source that is being typed and for layout at any width; about 7,500 lines of Ada with formatter and symbol model | Covers what the IDE needs, not all of Ada |
 | [Libadalang](https://github.com/AdaCore/libadalang) (Apache-2.0 WITH LLVM-exception) | All of Ada with name resolution, recovers from errors, keeps comments and positions | About 756,000 lines, mostly generated. As WebAssembly a 2.4 MB download, 12 to 31 MB of memory, which grows with every edit, so it has to be started anew now and then |
 | [AdaDesigner](https://gitlab.com/adalabs/adadesigner) (GPL-3.0-or-later) | A model for a diagram of package dependencies | Has no parser: it calls Libadalang. Refactoring is a goal, not built yet |
 
 - **Editing and layout** run on every keystroke, so they use the own parser in any case.
 - **The experiment** succeeded: after an edit, all references of a name take at most 22 ms and all names of the edited unit at most 54 ms. In the crates Libadalang and the symbol model differ in 78 names, and Libadalang is right each time. Proposal: it takes over navigation and refactoring in its own worker, and the symbol model answers until it is loaded.
+- **State:** parser, formatter and symbol model are ported, the refactorings are not. The JavaScript version is kept in `test/reference/` and compared with the Ada version by `test/language.test.mjs`: when it was ported, there was no difference on 2,853 Ada files and several hundred thousand changed or random texts. Since then the Ada version knows more of Ada; `test/reference/differences.mjs` lists what may differ, and `test/reference/programs.mjs` holds correct programs in which nothing may be called an error. Text nested deeper than 200 levels is an error.
+- **Speed**, measured in Node: laying out a file of 3,064 lines takes about 4 ms (JavaScript: 30 ms), analysing the project after a typed letter about 27 ms with that file and 2 ms for the largest sample project (JavaScript: about 50 ms and 2 ms).
 - **Errors:** GNAT in the browser has the last word either way.
 
 ## Compiler

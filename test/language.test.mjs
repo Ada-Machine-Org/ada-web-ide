@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// The Ada version of the parser, the formatter and the symbol model against the JavaScript one it replaced (test/reference/).  Where the two may differ: reference/differences.mjs.
+// CORPUS=folder:folder adds Ada files, ROUNDS=20 makes the random part 20 times as long, SEED=7 makes it another one.
+import test from 'node:test'
+import v8 from 'node:v8'
+import vm from 'node:vm'
+import assert from 'node:assert/strict'
+import * as OldSyntax from './reference/syntax.js'
+import * as OldFormat from './reference/format.js'
+import * as OldModel from './reference/model.js'
+import { declarations } from './reference/differences.mjs'
+import * as Syntax from '../src/ada/syntax.js'
+import * as Format from '../src/ada/format.js'
+import * as Model from '../src/ada/model.js'
+import { compareWorlds } from './reference/worlds.mjs'
+import { programs } from './reference/programs.mjs'
+import { library, project, samples, corpus, damage, rubble, vary, swap, words, random } from './reference/corpus.mjs'
+
+const files = [...samples(), ...corpus()], small = files.filter(([, s]) => s.length < 20000), WIDTHS = [24, 30, 41, 48, 57, 79, 88, 100, 120, 200]
+const ROUNDS = +process.env.ROUNDS || 1, SEED = +process.env.SEED || 1, next = random(SEED), pick = l => l[next(l.length)]
+
+/** Only a difference is turned into text, since there are many comparisons. */
+function same(actual, expected, what, src) { if (JSON.stringify(actual) !== JSON.stringify(expected)) { try { assert.deepEqual(actual, expected) } catch (e) { e.message = `${what}\n${JSON.stringify(src.slice(0, 2000))}\n${e.message}`; throw e } } }
+const sorted = o => Array.isArray(o) ? o.map(sorted) : o && typeof o === 'object' ? Object.fromEntries(Object.keys(o).sort().map(k => [k, sorted(o[k])])) : o
+function compare(name, src, widths, keep = -1) {
+  const { tailBlank, ...lexed } = OldSyntax.lex(src); same(Syntax.lex(src), lexed, `lex ${name}`, src)
+  same(sorted(Syntax.parse(src)), sorted(OldSyntax.parse(src)), `parse ${name}`, src)
+  const d = declarations(OldModel.declare(src, {}), Model.declare(src, {})); if (d) assert.fail(`declarations of ${name}\n${JSON.stringify(src.slice(0, 2000))}\n${d}`)
+  for (const w of widths) same(Format.formatEdits(src, w, keep), OldFormat.formatEdits(src, w, keep), `format ${name} for ${w}, keeping ${keep}`, src)
+}
+
+test('samples: same tokens, tree and layout at every width', () => {
+  for (const [name, src] of files) compare(name, src, WIDTHS)
+  const [, src] = samples()[0]; assert.deepStrictEqual(Syntax.parse(src), OldSyntax.parse(src), 'down to which properties exist')
+})
+test('varied samples: same tokens, tree and layout', () => {
+  let laid = 0
+  for (let i = 0; i < 700 * ROUNDS; i++) { const [name, src] = pick(small), s = vary(src, next).toWellFormed(); compare(`${name}, variation ${i} of seed ${SEED}`, s, [pick(WIDTHS)], next(3) ? -1 : next(s.length + 1)); if (Format.formatEdits(s)) laid++ }
+  assert.ok(laid > 200, 'most variations can still be laid out')
+})
+test('an END in capitals that belongs to nothing', () => compare('END', 'package body A is\n   procedure P (X : T;\n   is begin null; end P;\nEND A;\nEND A;\n', WIDTHS))
+test('damaged samples and rubble: same tokens, tree and errors', () => {
+  for (let i = 0; i < 500 * ROUNDS; i++) { const [name, src] = pick(small), s = damage(src, next); compare(`${name}, damage ${i} of seed ${SEED}`, s, [pick(WIDTHS)], next(s.length + 1)) }
+  for (let i = 0; i < 3000 * ROUNDS; i++) compare(`rubble ${i} of seed ${SEED}`, rubble(next).toWellFormed(), [pick(WIDTHS)])
+})
+test('every beginning of a sample, as it is while somebody types', () => {
+  const [name, src] = samples().find(([n]) => /blink\/main\.adb/.test(n)); for (let i = 0; i <= src.length; i++) compare(`${name} up to ${i}`, src.slice(0, i), [48], i)
+})
+test('positions are those of JavaScript, beyond ASCII and beyond U+FFFF', () => {
+  const src = 'procedure Größe is  --  ä ≤ 😀 weiter\n   𝒳 : String := "ä😀€" & Ω;C:Character:=\'€\';\nBEGIN\n   null; -- 😀\nEND GRÖSSE;\n'.replace('GRÖSSE', 'GRÖßE')
+  const t = Syntax.parse(src); assert.deepEqual(t.errors, []); for (const x of t.toks) assert.equal(src.slice(x.from, x.to), x.s)
+  assert.deepEqual(t.toks.filter(x => /[^\0-\x7f]/.test(x.s)).map(x => x.s), ['Größe', '𝒳', '"ä😀€"', 'Ω', "'€'", 'GRÖßE']); assert.equal(t.toks.find(x => x.s === 'Ω').col, 27)
+  assert.equal(t.toks.find(x => x.v === 'is').trail[0].text, '--  ä ≤ 😀 weiter'); compare('Unicode', src, WIDTHS); assert.match(Format.format(src), /^end GRÖßE;$/m)
+  assert.equal(Syntax.parse("procedure ΟΔΟΣ is begin null; end οδος;").errors.length, 0, 'a sigma at the end of a word'); assert.equal(Syntax.lex("'😀'").toks.length, 2 + 1, 'two UTF-16 units are not a character')
+  assert.equal(Syntax.lex('a ~ b').errors[0].msg, 'illegal character "~"'); assert.equal(Syntax.lex('a \u00a7 b').errors[0].msg, 'illegal character "\u00a7"')
+})
+test('lower case is that of JavaScript for every character', () => {
+  const bad = []; for (let c = 0xc0; c < 0x110000; c++) { if (c >= 0xd800 && c < 0xe000) continue; const x = 'a' + String.fromCodePoint(c) + 'B', src = `procedure ${x} is begin null; end ${x.toLowerCase()};`; if (c < 0x3000 || c > 0xa000 && c < 0xac00 || c > 0xf900 && c < 0x1f000) if (Syntax.parse(src).errors.length) bad.push(c.toString(16)) }
+  assert.deepEqual(bad, [])
+})
+test('text nested too deeply is an error, and the module goes on', () => {
+  const deep = n => `procedure P is begin X := ${'('.repeat(n)}1${')'.repeat(n)}; ${'if A then '.repeat(n)}null;${' end if;'.repeat(n)} end P;`
+  compare('nested 150 times', deep(150), [79]); for (const n of [250, 50000]) { assert.match(Syntax.parse(deep(n)).errors[0].msg, /nested too deeply/); assert.equal(Format.formatEdits(deep(n)), null) }
+  assert.equal(Format.format('X:=1;'), 'X := 1;\n')
+})
+test('an accept statement belongs to the entry with the same parameters', () => {
+  const linked = (entries, code, name) => {                 // tokens of the spec that count as the same symbol as the first `name` of the accept statement
+    const s = Model.declare(`package P is task T is ${entries} end T; end P;`, { part: 'spec' }), b = Model.declare(`package body P is task body T is begin ${code} end T; end P;`, { part: 'body' }), w = new Model.World([s, b], null)
+    const at = (u, n, from = 0) => u.symbols.filter(x => x.name === n && x.tok >= from), mine = at(b, name)[0]; assert.ok(mine, name)
+    return s.symbols.filter(x => x.kind === 'param' && w.canonical(x) === w.canonical(mine)).map(x => x.tok)
+  }
+  const a = src => Syntax.lex(`package P is task T is ${src} end T; end P;`).toks.flatMap((t, i) => t.s === 'A' ? [i] : [])
+  const two = 'entry E (A, B : Integer); entry E (A : Integer);', none = 'entry E (A : Integer); entry E;'
+  assert.deepEqual(linked(two, 'accept E (A : Integer) do null; end E;', 'A'), [a(two)[1]]); assert.deepEqual(linked(two, 'accept E (A, B : Integer) do null; end E;', 'A'), [a(two)[0]])
+  assert.deepEqual(linked(none, 'accept E do <<L>> null; end E;', 'L'), []); assert.deepEqual(linked(none, 'accept E; accept E (A : Integer);', 'A'), a(none))
+})
+test('a text with a hundred thousand errors does not stop the module', () => {
+  const l = Syntax.parse("\x01' ".repeat(100000)).errors; assert.equal(l.length, 100001); assert.ok(l.every((e, i) => !i || l[i - 1].from <= e.from)); assert.deepEqual(Syntax.parse('X := 1;').errors, [])
+})
+test('parentheses that overlap are an error, since no layout can be right', () => { assert.equal(Syntax.parse('X := A (B [1) + 2];').errors[0].msg, 'unexpected ")"'); assert.equal(Format.formatEdits('X := A (B [1) + 2];'), null) })
+
+const part = f => f.endsWith('b') ? 'body' : 'spec', twice = l => [OldModel, Model].map(M => l.map(([src, meta]) => M.declare(src, meta)))
+const crates = twice(library.crates.flatMap(c => Object.entries(c.specs).map(([file, src]) => [src, { crate: c.name, file, part: 'spec', origin: 'crate' }])))
+const projects = [...library.projects.map(p => ({ ...p.src, ...Object.values(p.boards)[0] })), project].map(p => Object.entries(p).map(([f, src]) => [src, { doc: f, part: part(f), origin: 'project' }]))
+const count = { texts: 0, unlike: 0 }
+function meanings(name, docs, opt) {
+  const [a, b] = twice(docs), r = compareWorlds(OldModel, Model, [...a, ...crates[0]], [...b, ...crates[1]], { next, ...opt })
+  count.texts += r.texts; count.unlike += r.unlike
+  assert.equal(r.error, null, `${name}\n${r.error}\n${r.error && docs.map(d => d[0]).join('\n')}`)
+}
+test('samples and a project full of overloads, generics and views: same meaning of every name, same problems', () => {
+  for (const [i, docs] of projects.entries()) meanings(`project ${i}`, docs, { queries: 300, all: true, exact: docs !== projects.at(-1) })
+  const l = files.filter(([, s]) => s.length < 60000).slice(94); for (let i = 0; i < l.length; i += 250) meanings(`corpus from ${i}`, l.slice(i, i + 250).map(([f, src]) => [src, { doc: f, part: part(f), origin: 'project' }]), { queries: 300, all: true })
+  const w = new Model.World(projects.at(-1).map(([src, meta]) => Model.declare(src, meta)), null), codes = new Set(w.units.flatMap(u => w.resolve(u).problems.map(p => p.code)))
+  assert.deepEqual([...codes].sort(), ['missing-with', 'no-member', 'no-param', 'no-unit', 'range', 'undefined'], 'the project reaches every kind of problem'); assert.ok(w.unsure.size && w.completion.size > 20)
+})
+test('projects with damaged texts and swapped names: same meaning, same problems', async () => {
+  for (let i = 0; i < 250 * ROUNDS; i++) {
+    const docs = pick([...projects, projects.at(-1), projects.at(-1)]).slice(), all = docs.flatMap(d => words(d[0])), how = next(4)
+    for (let n = 1 + next(4); n > 0; n--) { const k = next(docs.length), [src, meta] = docs[k]; docs[k] = [(how > 1 ? swap(src, all, next) : how ? damage(src, next) : vary(src, next)).toWellFormed(), meta] }
+    meanings(`round ${i} of seed ${SEED}`, docs, { queries: 20, resolve: docs.length }); if (i % 20 === 19) await new Promise(r => setImmediate(r))
+  }
+  assert.ok(count.unlike < count.texts / 25, `${count.unlike} of ${count.texts} texts differ`)
+})
+const partOf = s => /^(with [^;]*; *|use [^;]*; *|pragma [^;]*; *)*(package body|procedure|function)/.test(s) ? 'body' : 'spec'
+/** The units in one world, and all problems of theirs. */
+function world(units) {
+  const us = units.map((s, i) => Model.declare(s, { doc: `unit ${i}`, part: partOf(s), origin: 'project' })), w = new Model.World(us, null)
+  return { us, w, problems: us.flatMap(u => [...u.tree.errors.map(e => e.msg), ...w.resolve(u).problems.map(p => p.msg)]) }
+}
+test('correct programs of many constructs have no errors', () => {
+  const bad = Object.entries(programs).map(([n, units]) => [n, world(units).problems]).filter(([, l]) => l.length); assert.deepEqual(bad, [])
+})
+test('mistakes next to these constructs are still found', () => {
+  const wrong = (src, ...msgs) => assert.deepEqual(world([src]).problems, msgs, src)
+  wrong('procedure M is begin goto K; <<L>> null; end M;', '"K" is undefined')
+  wrong('procedure M is task T is entry S (A : Integer); end T; task body T is begin accept S (A : Integer) do if A = B then null; end if; end S; A := 1; end T; begin T.S (C => 1); end M;', '"B" is undefined', '"A" is undefined', '"S" has no parameter "C"')
+  wrong('procedure M is begin null; exception when E : others => declare X : Integer := 1; begin X := Y; end; X := 2; when others => E := 1; end M;', '"Y" is undefined', '"X" is undefined', '"E" is undefined')
+  wrong('procedure M is E : exception; begin raise E with Nam & "x"; end M;', '"Nam" is undefined')
+  wrong('procedure M is type A is tagged record X : Integer; end record; type B is new A with record Y : Integer; end record; V : A; W : B := (V with Y => Z); begin null; end M;', '"Z" is undefined')
+  wrong('procedure M is type A is record X : Integer; end record; type B is new A; V : B; begin V.Y := 1; end M;', '"Y" is not declared in "V"')
+  wrong('procedure M is type T is private with Convention => C, Foo => Bar; begin null; end M;')
+  wrong('procedure M is type Low is range 0 .. 9; procedure P (A : Low) is null; begin P (10); end M;', '10 is not in Low (0 .. 9)')
+  wrong('procedure M is package A renames B; package B renames C; package C renames B; begin A.X := 1; end M;', '"X" is not declared in "A"')
+  wrong('procedure M is package P is package Q is X : Integer; end Q; end P; use Q; use P; begin null; end M;', '"Q" is undefined')
+})
+test('only literals and operations of the parent type are handed down, and a use clause hides no undeclared name', () => {
+  const wrong = (src, ...msgs) => assert.deepEqual(world([src]).problems, msgs, src)
+  const p = 'procedure M is package P is type T is range 0 .. 9; type C is (Red, Green); procedure Other (X : Integer) is null; function F return T is (1); end P; type D is new P.T; V : D := F;'
+  wrong(`${p} begin Other (3); V := Red; end M;`, '"Other" is undefined', '"Red" is undefined')
+  for (const l of ['use Q;', 'package R renames Q; use R;', 'use all type Q.T;']) wrong(`procedure M is package Q renames Lost; ${l} begin null; end M;`, '"Lost" is undefined')
+  wrong('procedure M is type R is record A : Integer; end record; for R use record A at 0 range 0 .. 31; B at 4 range 0 .. 31; end record; begin null; end M;', '"B" is not declared in "R"')
+})
+test('thousands of derived types neither overflow the stack nor stall', () => {
+  const list = f => Array.from({ length: 1500 }, (_, i) => f(i)).join(' ')
+  assert.equal(world([`procedure M is ${list(i => `type T${i} is new U${i};`)} begin X := 1; end M;`]).problems.length, 1501)
+  assert.equal(world([`procedure M is type T0 is (A, B); ${list(i => `type T${i + 1} is new T${i};`)} begin ${list(i => `X${i} := 1;`)} end M;`]).problems.length, 1500)
+})
+test('a handler keeps its name while the text around it is not complete', () => assert.deepEqual(world(['procedure M is begin if exception when E : others => Put (E); end M;']).problems.filter(m => /"E"/.test(m)), []))
+test('a call means the overload with fitting types, even if there are only bodies', () => {
+  const { us: [u], w } = world(['procedure M is procedure P (X : Boolean) is begin null; end P; procedure P (X : Integer) is begin null; end P; begin P (1); P (True); end M;'])
+  const T = u.tree.toks, refs = w.resolve(u).refs, l = [...T.keys()].filter(k => T[k].v === 'p').map(k => refs.get(k).tok), [first, second] = [l[0], l[2]]
+  assert.deepEqual(l.slice(-2), [second, first]); assert.equal(w.unsure.size, 0)
+})
+test('a unit is meant although a package that is used declares the same name', () => {
+  const { us, w } = world(programs.hides_package), T = us[1].tree.toks, refs = w.resolve(us[1]).refs
+  assert.deepEqual([...T.keys()].filter(k => T[k].v === 'stack').map(k => refs.get(k).kind), ['package', 'package', 'package', 'type', 'package'])
+})
+test('a world that is not there is named in the error', () => { for (const n of [0, 60000]) assert.throws(() => Syntax.ask('withed', '', [n, 0]), new RegExp(`no world ${n}`)) })
+test('texts and worlds nobody refers to any more leave the module', async () => {
+  v8.setFlagsFromString('--expose-gc'); const gc = vm.runInNewContext('gc')
+  const size = () => Syntax.language.x.memory.buffer.byteLength, src = project['kinds.adb'], turn = async n => { for (let i = 0; i < n; i++) { new Model.World([Model.declare(src + '--' + i, { part: 'body' })], null); if (i % 50 === 49) { gc(); await new Promise(r => setImmediate(r)) } } }
+  await turn(300); const before = size(); await turn(1500); assert.equal(size(), before)
+})

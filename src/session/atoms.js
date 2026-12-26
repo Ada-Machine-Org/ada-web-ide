@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Between text, laid out for one window, and the atoms that people in a session exchange: tokens, blank lines, and comments word by word.
 // An atom is [kind, text, line breaks, columns before it]. The last two only suggest a layout; what counts is in the first two (ada/session/merging.adb).
-import { lex, LIST_MARK } from '../ada/syntax.js'
+import { lex } from '../ada/syntax.js'
+
+/** A word that starts a list item, as in ada/language/: it never joins the paragraph before it. */
+const LIST_MARK = /^(?:[-*+•]|\(?\w{1,2}[.)])$/
 
 const START = /[oia]/, WHOLE = /[vnq]/, OWN_LINE = /[oivn]/
 /** Comments ahead of these belong to the block above when they are indented deeper (format.js). */
