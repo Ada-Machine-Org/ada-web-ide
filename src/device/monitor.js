@@ -27,7 +27,8 @@ export class Monitor {
   constructor(port, { baud, mode = 'events', known = [], crates = [], rows, ended = () => {} }) { Object.assign(this, { line: new Line(port), baud, start: { mode, known, crates }, rows, ended }) }
   async open() { this.ada = await load('devices'); await this.line.open(this.baud); this.id = this.ada.call('monitor.start', this.start); this.done = this.run() }
   /** Read the same connection in another way, from now on. */
-  show(mode) { this.start.mode = mode; const old = this.id; this.id = this.ada.call('monitor.start', this.start); this.ada.call('monitor.end', { id: old }) }
+  show(mode) { this.restart({ mode }) }
+  restart(start) { Object.assign(this.start, start); const old = this.id; this.id = this.ada.call('monitor.start', this.start); this.ada.call('monitor.end', { id: old }) }
   async run() {
     let last = null, pending = 0                  // whether there was a pause before the first bytes is not known
     try {

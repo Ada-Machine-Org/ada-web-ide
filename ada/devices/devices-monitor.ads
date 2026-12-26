@@ -3,8 +3,9 @@
 --
 --  Machine.Blocking.Log_Sink sends an event as 7 bytes: its level (0 .. 4), the number of the event (2 bytes, high byte
 --  first) and a value (4 bytes, high byte first). There is no mark where one begins. So a pause in the stream counts as a
---  boundary, and until there was one, the numbers that the source declares tell where an event may begin. No level is a
---  letter, so text can stand between events.
+--  boundary, and until there was one, the numbers that the source declares tell where an event may begin. They also tell
+--  when a byte was lost: then a few events are read wrong before that is noticed. No level is a letter, so text can stand
+--  between events.
 --
 --  Start takes { mode: "events", "text" or "hex", known: [numbers of events declared in the source], crates: [names] }.
 --  Feed takes bytes and the milliseconds since the ones before; without bytes it only says how long nothing came.

@@ -34,6 +34,7 @@ package body Devices.STK500 is
       Attempt  : Natural := 0;                  --  sync commands since the reset
       Restarts : Natural := 0;                  --  after the connection was there and got lost
       Touched  : Boolean := False;              --  the program that was there is gone
+      Whole    : Boolean := False;              --  all of the new one may be there, so it may run
       Got      : Bytes (1 .. 256) := [others => 0];
       Count    : Natural := 0;
       At_Most  : Natural := 0;                  --  progress so far
@@ -86,7 +87,9 @@ package body Devices.STK500 is
 
    --  What is said when a program that was there has been overwritten
    function Gone (S : Session) return String is
-     (if S.Touched then " The program that was on it is gone, so it does nothing until an upload succeeds." else "");
+     (if not S.Touched then ""
+      elsif S.Whole then " The new program may be on it already, but it has not passed the comparison."
+      else " The program that was on it is gone, so it does nothing until an upload succeeds.");
 
    procedure Progress (S : in out Session; R : JSON.Value; Step : String; Done : Natural) is
    begin
@@ -211,8 +214,12 @@ package body Devices.STK500 is
                return Command (S, Read_Back, [16#74#, 0, Page_Size, Character'Pos ('F'), Space]);
             end if;
             S.Touched := True;
+            S.Whole := S.Whole or else S.Phase = Write_First;
             return Program_Page (S, Program, Page (S));
          when Program =>
+            if S.Phase = Block_First then
+               S.Whole := False;
+            end if;
             return Go_On (S);
          when Read_Back =>
             if Inner = Page (S) then
@@ -222,6 +229,7 @@ package body Devices.STK500 is
          when Guard_Address =>
             return Program_Page (S, Guard, Stay);
          when Guard =>
+            S.Whole := False;
             return Damage (S);
          when Leave =>
             return R : constant JSON.Value := JSON.New_Object do

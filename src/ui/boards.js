@@ -13,7 +13,7 @@ export class Boards {
   /** rows(list) gets { tid, sym | name, value } or { tid, text }; draw() is called when the state of a connection has changed. */
   constructor(app, { rows, draw }) {
     this.app = app; this.rows = rows; this.draw = draw; this.links = new Map(); this.ports = new Map(); this.busy = false; this.waiting = null; this.mode = 'events'; this.turn = Promise.resolve()
-    serial.onPlugged(p => { if (this.waiting?.(p)) return; for (const l of this.links.values()) if (l.state === 'gone' && serial.alike(l.port, p)) return this.read(l.tid, p, 5) })
+    serial.onPlugged(p => this.waiting?.(p) || this.resume(p))
   }
   /** What the monitor can be connected to in this project. */
   get readable() { return this.app.project.targets.filter(t => REAL.includes(t)) }
@@ -25,15 +25,30 @@ export class Boards {
   // ---- monitor -----------------------------------------------------------------
   /** Read a board through this port. tries: right after plugging in, the system may not hand it over yet. */
   read(...a) { return this.turn = this.turn.then(() => this.open(...a)).catch(e => console.warn(e)) }        // one after the other
+  /** A port was plugged in: go on reading, if it is clear which board that is. Its object is usually a new one, and two adapters of one kind look the same. */
+  resume(port) {
+    const gone = [...this.links.values()].filter(l => l.state === 'gone'), same = gone.filter(l => serial.alike(l.port, port)), l = gone.find(l => l.port === port) ?? (same.length === 1 ? same[0] : null)
+    if (l) return this.read(l.tid, port, 5)
+    for (const l of same) l.detail = 'Two ports of the same kind were unplugged, so it is not clear which one is back. Connect each one again.'
+    if (same.length) this.draw()
+  }
+  /** A new program runs on a board whose port stayed open during the upload: its events and its rate count from now on. */
+  renew(tid, analysis) {
+    return this.turn = this.turn.then(() => {
+      const l = this.links.get(tid); if (l?.state !== 'open') return
+      if ((l.chosen ?? baudOf(analysis, tid) ?? target(tid).baud) !== l.baud) return this.open(tid, l.port, 1, analysis)
+      l.events = events(analysis, tid); l.monitor.restart({ known: [...l.events.keys()], crates: this.app.project.crates }); this.draw()
+    }).catch(e => console.warn(e))
+  }
   async open(tid, port, tries = 1, analysis = this.app.analysis()) {
     await this.release(port); await this.stop(tid)
     const known = events(analysis, tid), old = this.links.get(tid), link = { tid, port, events: known, baud: old?.chosen ?? baudOf(analysis, tid) ?? target(tid).baud, chosen: old?.chosen, state: 'opening', detail: null }
     this.ports.set(tid, port); this.links.set(tid, link); this.draw()
-    const mine = () => this.links.get(tid) === link
-    link.monitor = new Monitor(port, { baud: link.baud, mode: this.mode, known: [...known.keys()], crates: this.app.project.crates, rows: l => mine() && this.show(link, l),
+    const mine = () => this.links.get(tid) === link && link.monitor === m         // not after Disconnect either
+    const m = link.monitor = new Monitor(port, { baud: link.baud, mode: this.mode, known: [...known.keys()], crates: this.app.project.crates, rows: l => mine() && this.show(link, l),
       ended: () => { if (mine()) { Object.assign(link, { state: 'gone', monitor: null, detail: `Unplugged. Reading goes on when the ${tid === 'uno' ? 'board' : 'adapter'} is plugged in again.` }); this.draw() } } })
     for (;;) {
-      try { await link.monitor.open(); if (!mine()) return link.monitor.close(); link.state = 'open'; break } catch (e) {
+      try { await m.open(); if (!mine()) return m.close(); link.state = 'open'; break } catch (e) {
         if (!mine()) return; if (--tries > 0) { await new Promise(r => setTimeout(r, 300)); if (mine()) continue; return }
         console.info(e.title || e, e.cause || ''); Object.assign(link, { state: 'failed', monitor: null, detail: `${e.title ? e.title + '. ' : ''}${e.message}` }); break
       }

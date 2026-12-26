@@ -171,8 +171,9 @@ async function make(send) {
         await pico.write(dev, r.image, (step, at) => set(id, { state: 'run', writing: true, step: `Upload: ${step}`, at, action: null, detail: 'You can let go of BOOTSEL.' }))
         set(id, { state: 'done', writing: false, step: 'Written, running on the Pico', detail: null, real: true })
         if (alive()) {
-          settled(); const back = waiting = () => { waiting = null; set(id, { real: false, step: 'Written, but the Pico is in its bootloader again', detail: 'BOOTSEL was still held. Plug it in without BOOTSEL to start the program.' }); panel.show('build') }
+          const back = waiting = () => { waiting = null; set(id, { real: false, step: 'Written, but the Pico is in its bootloader again', detail: 'BOOTSEL was still held. Plug it in without BOOTSEL to start the program.' }); panel.show('build') }
           setTimeout(() => { if (waiting === back) waiting = null }, 4000)
+          await boards.renew(id, an); if (alive() && app.builds.get(id)?.real) settled()
         }
       } catch (e) {
         if (!(e instanceof pico.UploadError)) throw e

@@ -21,6 +21,10 @@ package body Devices.Monitor is
 
    package Id_Sets is new Ada.Containers.Ordered_Sets (Event_Id);
 
+   --  For a border 1 .. 6 bytes later: how many events in a row fit there, but not where they were read
+   Others_Fit : constant := 3;
+   type Fits is array (1 .. Record_Size - 1) of Natural;
+
    type Session is limited record
       Mode       : Modes := Events;
       Known      : Id_Sets.Set;
@@ -30,6 +34,8 @@ package body Devices.Monitor is
       First      : Positive := 1;               --  first byte that is not in a row yet
       Last       : Natural := 0;
       Run        : Natural := 0;                --  bytes from First on that belong to no event
+      Before     : Bytes (1 .. Record_Size - 1) := [others => 255];         --  the end of the event before First
+      Fit        : Fits := [others => 0];
    end record;
    type Session_Access is access Session;
 
@@ -68,10 +74,13 @@ package body Devices.Monitor is
    function Event_At (S : Session; Place : Positive) return Event_Id is
      (Event_Id (S.Buffer (Place + 1)) * 256 + Event_Id (S.Buffer (Place + 2)));
 
+   function Is_Known (S : Session; E : Event_Id) return Boolean is
+     (S.Known.Contains (E) or else Crate_Event (S, E) /= "");
+
    --  An event that the source or a crate knows begins here, as far as the bytes are there
    function Known_At (S : Session; Place : Positive) return Boolean is
      (Place + 2 <= S.Last and then Is_Level (S.Buffer (Place))
-      and then (S.Known.Contains (Event_At (S, Place)) or else Crate_Event (S, Event_At (S, Place)) /= ""));
+      and then Is_Known (S, Event_At (S, Place)));
 
    function Hex_Image (B : Bytes) return String is
       Digit : constant String := "0123456789ABCDEF";
@@ -105,6 +114,12 @@ package body Devices.Monitor is
                    or else (Head = 16#F4# and then Next >= 16#90#) then 0 else Size);
       end;
    end Character_Size;
+
+   procedure Forget_Before (S : in out Session) is
+   begin
+      S.Before := [others => 255];
+      S.Fit := [others => 0];
+   end Forget_Before;
 
    --  Bytes that are no event: text if they are, else their numbers
    procedure Add_Run (S : in out Session; Rows : JSON.Value; Length : Positive) is
@@ -145,6 +160,7 @@ package body Devices.Monitor is
       Rows.Append (R);
       S.First := S.First + Length;
       S.Run := 0;
+      Forget_Before (S);
       S.At_Border := S.At_Border and then Clean;                --  noise: a byte may have been lost
    end Add_Run;
 
@@ -174,6 +190,7 @@ package body Devices.Monitor is
          R.Set ("name", Crate_Event (S, E));
       end if;
       Rows.Append (R);
+      S.Before := S.Buffer (S.First + 1 .. S.First + Record_Size - 1);
       S.First := S.First + Record_Size;
    end Add_Event;
 
@@ -189,6 +206,38 @@ package body Devices.Monitor is
       end if;
       return 0;
    end Skip;
+
+   --  A byte may have been lost in a stream without pauses. Then events are read in the wrong place from there on: their
+   --  numbers are unknown, while known ones begin the same few bytes later each time. Once that has happened often enough,
+   --  the answer is how many bytes to skip, else 0. One match proves nothing: a value may contain a small known number.
+   --  So the value there must also be nearer to 0 than the one here: read in the wrong place, a value takes in the number
+   --  or the level of another event, or loses its highest bytes to it, and mostly gets larger.
+   procedure Compare_Borders (S : in out Session; Ahead : out Natural) is
+      Both : constant Bytes (1 .. 2 * Record_Size - 1) := S.Before & S.Buffer (S.First .. S.First + Record_Size - 1);
+      Here : constant Boolean := Is_Known (S, Event_At (S, S.First));
+
+      function Magnitude (Value : Bytes) return Unsigned_32 is
+         Sum : Unsigned_32 := 0;
+      begin
+         for B of Value loop
+            Sum := Shift_Left (Sum, 8) or Unsigned_32 (B);
+         end loop;
+         return (if Value (Value'First) < 128 then Sum else not Sum + 1);
+      end Magnitude;
+
+      Present : constant Unsigned_32 := Magnitude (Both (Record_Size + 3 .. Both'Last));
+   begin
+      Ahead := 0;
+      for K in S.Fit'Range loop
+         S.Fit (K) :=
+           (if not Here and then Is_Level (Both (K)) and then Magnitude (Both (K + 3 .. K + 6)) < Present
+              and then Is_Known (S, Event_Id (Both (K + 1)) * 256 + Event_Id (Both (K + 2)))
+            then S.Fit (K) + 1 else 0);
+         if S.Fit (K) = Others_Fit and then Ahead = 0 then
+            Ahead := K;
+         end if;
+      end loop;
+   end Compare_Borders;
 
    procedure Take_Events (S : in out Session; Rows : JSON.Value) is
       Place : Positive;
@@ -213,7 +262,12 @@ package body Devices.Monitor is
                Add_Run (S, Rows, Ahead);
             end if;
             exit when S.Last - S.First + 1 < Record_Size;
-            Add_Event (S, Rows);
+            Compare_Borders (S, Ahead);
+            if Ahead > 0 then
+               Add_Run (S, Rows, Ahead);
+            else
+               Add_Event (S, Rows);
+            end if;
             S.At_Border := True;
          end if;
       end loop;
@@ -237,6 +291,7 @@ package body Devices.Monitor is
    begin
       if Quiet >= (if S.Mode = Events and then S.Run = 0 and then Known_At (S, S.First) then Long_Pause else Pause) then
          Flush (S, Rows);
+         Forget_Before (S);
          S.At_Border := True;
       end if;
       while Next <= Data'Last loop
