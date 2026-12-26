@@ -12,7 +12,8 @@ with Program_Image;
 --
 --  Costs calls it for each subprogram of the program in Program_Image and adds up the calls. All depths are in bytes
 --  and count from the stack pointer on entry; on AVR the return address is on the stack by then and is not included.
---  References: ARMv6-M Architecture Reference Manual; AVR Instruction Set Manual.
+--  References: ARMv6-M Architecture Reference Manual; AVR Instruction Set Manual; The RISC-V Instruction Set Manual,
+--  Volume I (RV32I, M, C, Zicsr); RISC-V ABIs Specification.
 package Stack_Flow with SPARK_Mode => Off is
 
    --  A call, or a jump to the start of another subprogram. Each instruction is there once for each target.
@@ -50,6 +51,7 @@ package Stack_Flow with SPARK_Mode => Off is
       --  The stack pointer is set to something else: a change of tasks, or not understood
       Replaced : Boolean := False;
 
+      Strange  : Boolean := False;                          --  an instruction that is not known here (RISC-V)
       Calls    : Call_Vectors.Vector;
    end record;
 

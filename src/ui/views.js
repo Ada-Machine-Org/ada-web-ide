@@ -143,7 +143,7 @@ export class Panel {
     return [app.stale && h('p.note', 'The source has changed since this build.'), h('div.builds', app.project.targets.map(id => { const b = app.builds.get(id), t = target(id); if (!b) return null
       return h('div.build', { class: b.state + (b.sim ? ' sim' : '') }, h('div.line', h('b', t.name), h('span.dim', b.step), b.state === 'wait' && t.link.hold && h('span.dim.fine', `${t.link.hold}.`), h('span.does', b.save && h('button', { onclick: b.save.run }, icon('save', 16), b.save.label), b.action && h('button', { onclick: b.action.run }, /^(Connect|.* is ready)/.test(b.action.label) && icon('usb', 16), b.action.label))),
         b.state === 'run' && h('progress', { max: 1, value: b.at, 'aria-label': `${t.name}: ${b.step}` }),
-        b.detail && h('p.dim.fine.detail', b.detail),
+        b.detail && h('p.dim.fine.detail', b.detail), costs.overfull(app, id) && h('p.note', costs.overfull(app, id)),
         b.flash && h('dl', this.meter('Flash', b.flash, t.flash), this.meter('RAM', b.ram, t.ram), h('div', h('dt', 'Runtime'), h('dd', b.runtime || t.runtimes[app.project.profile] || '')))) })), h('p.dim.fine', [...app.builds.values()].some(b => !b.sim) && 'GNAT compiles your source in this browser. Images are real, and so are uploads. Blink and Two Tasks run on a real Pico, Blink also on a real Uno; the rest is so far tried in emulators only. ', [...app.builds.values()].some(b => b.sim) && 'What is marked as simulated never reaches a board.')]
   }
   costs() { return costs.list(this.app, this) }

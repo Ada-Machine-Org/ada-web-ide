@@ -5,20 +5,20 @@ with Ada.Strings.Unbounded;
 with Bridge;
 with Interfaces;
 
---  The ELF file of a program for Thumb (ARMv6-M) or AVR: its code, its symbols, and what in the code is data.
---  Costs loads it; Stack_Flow and Debug_Lines read from it. There is one file at a time.
+--  The ELF file of a program for Thumb (ARMv6-M), AVR or RISC-V with 32 bits: its code, its symbols, and what in the
+--  code is data. Costs loads it; Stack_Flow and Debug_Lines read from it. There is one file at a time.
 --
 --  An address is one of the program's memory, a position one in the file, from 0 on. Addresses of code count bytes, on
 --  AVR too, where the processor counts words of two bytes; on Thumb they are without the lowest bit, which only says
 --  "Thumb".
 --  References: Tool Interface Standard (TIS), Executable and Linking Format (ELF) Specification; for the
---  symbols $t and $d "ELF for the Arm Architecture".
+--  symbols $t and $d "ELF for the Arm Architecture", for $x and $d "RISC-V ABIs Specification".
 package Program_Image with SPARK_Mode => Off is
 
    use Ada.Strings.Unbounded;
    subtype Word is Interfaces.Unsigned_32;
    subtype Half is Interfaces.Unsigned_16;
-   type Processors is (Thumb, AVR);
+   type Processors is (Thumb, AVR, RISC_V);
 
    --  Not a 32-bit little-endian ELF file, or for another processor
    Not_Supported : exception;
@@ -59,6 +59,9 @@ package Program_Image with SPARK_Mode => Off is
 
    --  A 32-bit word next to the code. False, and Value is 0, if the address is not in a section with code
    function Constant_At (Address : Word; Value : out Word) return Boolean;
+
+   --  The same for all that the file loads into memory, as it is when the program starts
+   function Word_At (Address : Word; Value : out Word) return Boolean;
 
    type Subprogram is record
       Name    : Unbounded_String;

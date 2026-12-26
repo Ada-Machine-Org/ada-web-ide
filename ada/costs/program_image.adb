@@ -22,8 +22,9 @@ package body Program_Image with SPARK_Mode => Off is
    Program_Data : constant Word := 1;                       --  SHT_PROGBITS
    Symbol_Table : constant Word := 2;                       --  SHT_SYMTAB
    Executable   : constant Word := 4;                       --  SHF_EXECINSTR
+   Loaded       : constant Word := 2;                       --  SHF_ALLOC
 
-   --  On ARM the symbols $t and $d mark where code and data begin.
+   --  The symbols $t (ARM) or $x (RISC-V) and $d mark where code and data begin.
    type Mark is record
       Address : Word;
       Data    : Boolean;
@@ -134,6 +135,19 @@ package body Program_Image with SPARK_Mode => Off is
       return Offset > 0;
    end Constant_At;
 
+   function Word_At (Address : Word; Value : out Word) return Boolean is
+   begin
+      Value := 0;
+      for P of Parts loop
+         if P.Category = Program_Data and then (P.Flags and Loaded) /= 0 and then P.Size >= 4 and then Address >= P.Address
+           and then Address - P.Address <= Word (P.Size) - 4 then
+            Value := U32 (P.Offset + Natural (Address - P.Address));
+            return True;
+         end if;
+      end loop;
+      return False;
+   end Word_At;
+
    function Holder (Address : Word) return Integer is
       Low, Mid : Integer := 0;
       High     : Integer := Listed;
@@ -188,6 +202,13 @@ package body Program_Image with SPARK_Mode => Off is
         (Category = 2
          or else (Category = 0 and then Name'Length > 0 and then Name (Name'First) in 'a' .. 'z' | 'A' .. 'Z' | '_'
                and then (Binding > 0 or else Size > 0)));
+
+      --  $t, $x and $d, also with a number like $d.3; after $x there may be the instruction set, as in $xrv32i2p1_m2p0.
+      function Is_Mark (Name : String) return Boolean is
+        (Name'Length >= 2 and then Name (Name'First) = '$'
+         and then (if Kind = RISC_V and then Name (Name'First + 1) = 'x' then True
+                   else Name (Name'First + 1) in 't' | 'x' | 'd'
+                        and then (Name'Length = 2 or else Name (Name'First + 2) = '.')));
    begin
       for I in 1 .. Table.Size / 16 - 1 loop
          declare
@@ -201,7 +222,7 @@ package body Program_Image with SPARK_Mode => Off is
          begin
             if Home = 0 or else Home > Parts.Last_Index or else not Holds_Code (Parts (Home)) then
                null;
-            elsif Name = "$t" or else Name = "$d" or else (Name'Length > 2 and then Name (1 .. 3) in "$t." | "$d.") then
+            elsif Is_Mark (Name) then
                Marks.Append (Mark'(Address, Name (2) = 'd'));
             elsif Is_Subprogram (Name, Info mod 16, Info / 16, Size) and then Place (Address, 2) > 0 then
                Found.Append (Subprogram'(To_Unbounded_String (Name), Address, Size, Size > 0));
@@ -235,6 +256,7 @@ package body Program_Image with SPARK_Mode => Off is
       case U16 (18) is
          when 40     => Kind := Thumb;                      --  EM_ARM
          when 83     => Kind := AVR;                        --  EM_AVR
+         when 243    => Kind := RISC_V;                     --  EM_RISCV
          when others => raise Not_Supported with "this processor is not supported";
       end case;
       Table := Natural (U32 (32));
@@ -264,7 +286,8 @@ package body Program_Image with SPARK_Mode => Off is
                Next    : Word := (if I < Subprograms.Last_Index then Subprograms (I + 1).Address else Code_Last + 1);
                A       : Word := Address;
             begin
-               while A < Next and then Is_Code (A) loop
+               --  RISC-V: two zero bytes are no instruction, but what fills the space up to an aligned address.
+               while A < Next and then Is_Code (A) and then (Kind /= RISC_V or else Code (A) /= 0) loop
                   A := A + 2;
                end loop;
                Next := Word'Min (Next, A);

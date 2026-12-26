@@ -15,18 +15,23 @@ with Interfaces;
 --    "sbci r29, hi8 (N)" then subtracts N from both.  "out 0x3d, r28" makes that the depth.
 --    Thumb-1 may return with "pop {r3}" and "bx r3".  The pop at the depth where lr was pushed (Saved) makes r3 the
 --    return address (Back), so that bx is the end of a path and not a jump to an unknown place.
+--    RISC-V makes large frames with "lui t0, 1" and "sub sp, sp, t0". A switch adds the scaled selector to the address of
+--    a table (Near), loads a word from there (Entry_Of) and jumps to it, or to a place that far from the table; the table
+--    is then read from the file.
 package body Stack_Flow with SPARK_Mode => Off is
 
    use Program_Image, Interfaces;
 
-   --  What is known about a register. Thumb registers have 32 bits, AVR registers 8.
-   --  Stack: the entry value of the stack pointer plus Amount. Low, High: a byte of such a sum. Back: the return
-   --  address. After "subtract low byte", Low and High disagree until the high byte is done too; Pending is the low
-   --  byte of what was added.
-   type Kinds is (Unknown, Fixed, Stack, Low, High, Back);
+   --  What is known about a register. Thumb and RISC-V registers have 32 bits, AVR registers 8.
+   --  Stack: the entry value of the stack pointer plus Amount. Low, High: a byte of such a sum. After "subtract low
+   --  byte", Low and High disagree until the high byte is done too; Pending is the low byte of what was added.
+   --  Back: the return address. Only on RISC-V: Near is the address Amount plus something unknown, Entry_Of a word
+   --  loaded from such an address, plus Pending. Where Fixed is the sum of an address and an index, Pending is the
+   --  address.
+   type Kinds is (Unknown, Fixed, Stack, Low, High, Back, Near, Entry_Of);
    type Value is record
       Kind    : Kinds := Unknown;
-      Amount  : Integer := 0;                               --  Fixed: 0 .. 255 on AVR, bits of the word on Thumb
+      Amount  : Integer := 0;                               --  Fixed: 0 .. 255 on AVR, else bits of the word
       Pending : Integer := 0;
    end record;
    type Registers is array (0 .. 31) of Value;
@@ -49,11 +54,16 @@ package body Stack_Flow with SPARK_Mode => Off is
       Waiting : Boolean := False;                           --  it is in the queue
    end record;
    package Step_Vectors is new Ada.Containers.Vectors (Positive, Step);
+   package Address_Vectors is new Ada.Containers.Vectors (Positive, Word);
    package Place_Vectors is new Ada.Containers.Vectors (Positive, Positive);
 
    SP : constant := 13;
    LR : constant := 14;
    PC : constant := 15;
+
+   RA : constant := 1;                                      --  the names of RISC-V's x1, x2 and x5
+   Pointer : constant := 2;
+   T0 : constant := 5;
 
    --  No stack of these processors is as large, in bytes. A sum beyond that is no place in the stack, and its negation
    --  might not even be an Integer.
@@ -78,12 +88,15 @@ package body Stack_Flow with SPARK_Mode => Off is
    function Signed (N, Width : Natural) return Integer is (if N >= 2 ** (Width - 1) then N - 2 ** Width else N);
    function Offset (Address : Word; By : Integer) return Word is (Address + To_Word (By));
 
-   --  Thumb: 32-bit instructions start with 11101, 11110 or 11111. AVR: call, jmp, lds and sts take two words.
+   --  Thumb: 32-bit instructions start with 11101, 11110 or 11111. AVR: call, jmp, lds and sts take two words. RISC-V:
+   --  compressed ones do not end in 11.
    function Length (Address : Word) return Word is
       I : constant Word := Word (Code (Address));
    begin
       if Processor = Thumb then
          return (if I >= 16#E800# then 4 else 2);
+      elsif Processor = RISC_V then
+         return (if (I and 3) = 3 then 4 else 2);
       else
          return (if (I and 16#FE0C#) = 16#940C# or else (I and 16#FC0F#) = 16#9000# then 4 else 2);
       end if;
@@ -119,6 +132,15 @@ package body Stack_Flow with SPARK_Mode => Off is
 
       --  A switch: the targets of a jump through a table are the places in the subprogram that nothing else reaches.
       Switched : Boolean := False;
+
+      --  RISC-V: jumps whose target is not known so far. What is known about one can change until all paths to it were
+      --  followed; so they are looked at again at the end (Final), and only then taken for calls to an unknown place.
+      Unsure : Place_Vectors.Vector;
+      Final  : Boolean := False;
+
+      Addresses : Address_Vectors.Vector;                   --  see Collect_Addresses
+      Collected : Boolean := False;
+
       At_Switch : State;
 
       function Inside (Address : Word) return Boolean
@@ -145,7 +167,11 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Note_Depth;
 
-      --  What holds on both paths
+      --  Near the table, for an address in it; else unknown. AVR and Thumb have neither.
+      function Table_Of (V : Value) return Value is
+        (if V.Kind = Near then V elsif V.Kind = Fixed and then V.Pending /= 0 then (Near, V.Pending, 0) else (others => <>));
+
+      --  What holds on both paths. Two selectors, known or not, still select from the same table.
       procedure Join (Into : in out State; From : State) is
       begin
          Into.Depth := Integer'Max (Into.Depth, From.Depth);
@@ -154,7 +180,11 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
          for I in Into.R'Range loop
             if Into.R (I) /= From.R (I) then
-               Into.R (I) := (others => <>);
+               if Table_Of (Into.R (I)) = Table_Of (From.R (I)) then
+                  Into.R (I) := Table_Of (Into.R (I));
+               else
+                  Into.R (I) := (others => <>);
+               end if;
             end if;
          end loop;
       end Join;
@@ -218,8 +248,13 @@ package body Stack_Flow with SPARK_Mode => Off is
       end Go;
 
       --  Follows a jump. One to the start of another subprogram is noted as a call too, for the path that is shown.
+      --  Code that is not in the file, such as the ROM of the chip, is an unknown place.
       procedure Jump (Target : Word; S : State) is
       begin
+         if not Is_Code (Target) then
+            Add_Call (0, False, S.Depth);
+            return;
+         end if;
          if not Inside (Target) and then Starting (Target) /= None then
             Add_Call (Target, True, S.Depth, Jump => True);
          end if;
@@ -237,11 +272,15 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Switch;
 
-      --  The last instruction of a subprogram was a call: it does not return. Subprograms without a size may run into
-      --  the next one.
+      --  If the last instruction of a subprogram is a call, it does not return. This also holds in those that Self
+      --  jumps to. Subprograms without a size may run into the next one.
       procedure After_Call (Address, Next : Word; S : State) is
+         H : constant Integer := (if Inside (Address) then None else Holder (Address));
+         Last : constant Boolean := (if Inside (Address) then Self.Sized and then not Inside (Next)
+                                     else H /= None and then Subprograms (H).Sized
+                                       and then Next = Subprograms (H).Address + Word (Subprograms (H).Size));
       begin
-         if Inside (Next) or else not Inside (Address) or else not Self.Sized then
+         if not Last then
             Go (Next, S);
          end if;
       end After_Call;
@@ -743,30 +782,461 @@ package body Stack_Flow with SPARK_Mode => Off is
          Go (Next, S);
       end AVR_Step;
 
+      --  RISC-V -------------------------------------------------------------------------------------------------------
+
+      --  The addresses the subprogram makes with "auipc r" and "addi r, r", one after the other
+      procedure Collect_Addresses is
+         A    : Word := Self.Address;
+         I, J : Word;
+         function Whole (At_Address : Word) return Word is
+           (Word (Code (At_Address)) or Shift_Left (Word (Code (At_Address + 2)), 16));
+      begin
+         while A + 8 <= Self.Address + Word (Self.Size) loop
+            if Length (A) = 4 and then Length (A + 4) = 4 then
+               I := Whole (A);
+               J := Whole (A + 4);
+               if Bits (I, 0, 7) = 2#0010111# and then Bits (J, 0, 7) = 2#0010011# and then Bits (J, 12, 3) = 0
+                 and then Bits (I, 7, 5) = Bits (J, 7, 5) and then Bits (I, 7, 5) = Bits (J, 15, 5) then
+                  Addresses.Append (Offset (A + (I and 16#FFFF_F000#), Signed (Bits (J, 20, 12), 12)));
+               end if;
+            end if;
+            A := A + Length (A);
+         end loop;
+         Collected := True;
+      end Collect_Addresses;
+
+      --  The effect of the instruction at A: RV32I with M, C and Zicsr. Compressed instructions are short forms of the
+      --  others and use the same procedures below. All others make the figures a lower bound.
+      procedure RISC_V_Step (A : Word; Before : State) is
+         Next : constant Word := A + Length (A);
+         I    : constant Word := Word (Code (A)) or (if Next = A + 4 then Shift_Left (Word (Code (A + 2)), 16) else 0);
+         S    : State := Before;
+
+         function Number (N : Integer) return Value is ((Fixed, N, 0));
+         function Get (N : Natural) return Value is
+           (if N = 0 then Number (0) elsif N = Pointer and then S.R (N).Kind /= Fixed then (Stack, -S.Depth, 0)
+            else S.R (N));
+
+         procedure Set (N : Natural; V : Value) is
+         begin
+            if N = Pointer then
+               if V.Kind = Stack and then V.Amount in -Most .. Most then
+                  S.Depth := -V.Amount;
+                  Note_Depth (A, S.Depth);
+               elsif V.Kind = Fixed then                    --  the start of the program: another stack, still empty
+                  R.Replaced := True;
+                  S.Depth := 0;
+                  --  "auipc sp" is only the first half of the address; "addi sp, sp" follows.
+                  S.R (N) := (if S.R (N).Kind = Unknown and then Bits (I, 0, 7) in 2#0010111# | 2#0110111# then V
+                              else (others => <>));
+               else
+                  Note_Dynamic;                             --  and the depth stays what is known for certain
+               end if;
+            elsif N /= 0 then
+               S.R (N) := V;
+            end if;
+         end Set;
+
+         --  Operations of the processor, by their number in the instruction (funct3)
+         Plus : constant := 0;
+         Conjunction : constant := 7;
+
+         function Added (X, Y : Value) return Value is
+           (if Y = Number (0) then X                        --  also how registers are copied
+            elsif X = Number (0) then Y
+            elsif X.Kind in Fixed | Stack | Near and then Y.Kind = Fixed then (X.Kind, Sum (X.Amount, Y.Amount), 0)
+            elsif X.Kind = Fixed and then Y.Kind in Stack | Near then (Y.Kind, Sum (X.Amount, Y.Amount), 0)
+            elsif X.Kind = Entry_Of and then Y.Kind = Fixed then (Entry_Of, X.Amount, Sum (X.Pending, Y.Amount))
+            elsif X.Kind = Fixed and then Y.Kind = Entry_Of then (Entry_Of, Y.Amount, Sum (Y.Pending, X.Amount))
+            elsif X.Kind = Fixed and then Y.Kind = Unknown then (Near, X.Amount, 0)
+            elsif X.Kind = Unknown and then Y.Kind = Fixed then (Near, Y.Amount, 0)
+            else (others => <>));
+
+         --  The sum of two registers. If both are known, the larger number is taken for an address, the
+         --  other for an index, which may be negative.
+         function Added_Registers (N, M : Natural) return Value is
+            X : constant Value := Get (N);
+            Y : constant Value := Get (M);
+         begin
+            return V : Value := Added (X, Y) do
+               if N /= 0 and then M /= 0 and then X.Kind = Fixed and then Y.Kind = Fixed then
+                  V.Pending := Integer'Max (X.Amount, Y.Amount);
+               end if;
+            end return;
+         end Added_Registers;
+
+         --  A place in the stack, rounded down to a multiple of To. On entry the stack pointer is a multiple of 16. How
+         --  it stands to larger powers of two depends on the callers; the deepest of these places counts.
+         function Aligned (V : Value; To : Positive) return Value is
+           (if V.Amount not in -Most .. Most then (others => <>)
+            elsif To <= 16 then (Stack, V.Amount - V.Amount mod To, 0)
+            else (Stack, V.Amount - V.Amount mod 16 - (To - 16), 0));
+         function Masked (X, Mask : Value) return Value is
+           (if X.Kind = Stack and then Mask.Kind = Fixed and then Mask.Amount in -4096 .. -1
+              and then (To_Word (-Mask.Amount) and To_Word (-Mask.Amount - 1)) = 0
+            then Aligned (X, -Mask.Amount) else (others => <>));
+
+         --  Other: subtract instead of add, or shift with the sign
+         function Result_Of (Operation : Natural; Other : Boolean; X, Y : Value) return Value is
+         begin
+            if Operation = Plus then
+               if not Other then
+                  return Added (X, Y);
+               elsif Y.Kind = Fixed then
+                  return Added (X, Number (Difference (0, Y.Amount)));
+               end if;
+            elsif X.Kind = Fixed and then Y.Kind = Fixed then
+               declare
+                  P  : constant Word := To_Word (X.Amount);
+                  Q  : constant Word := To_Word (Y.Amount);
+                  By : constant Natural := Natural (Q and 31);
+               begin
+                  return Number (To_Integer (case Operation is
+                     when 1      => Shift_Left (P, By),
+                     when 2      => (if X.Amount < Y.Amount then 1 else 0),
+                     when 3      => (if P < Q then 1 else 0),
+                     when 4      => P xor Q,
+                     when 5      => (if Other then Shift_Right_Arithmetic (P, By) else Shift_Right (P, By)),
+                     when 6      => P or Q,
+                     when others => P and Q));
+               end;
+            elsif Operation = Conjunction then
+               return (if X.Kind = Stack then Masked (X, Y) else Masked (Y, X));
+            end if;
+            return (others => <>);
+         end Result_Of;
+
+         procedure Load (Rd, Base, Displacement : Integer) is
+            V : constant Value := Table_Of (Get (Base));
+         begin
+            Set (Rd, (if V.Kind = Near then (Entry_Of, Sum (V.Amount, Displacement), 0) else (others => <>)));
+         end Load;
+
+         procedure Stranger is
+         begin
+            R.Strange := True;
+         end Stranger;
+
+         --  On to the next instruction. If data stands there, somebody wrote an instruction as a number.
+         procedure Go_On is
+         begin
+            if not Is_Code (Next) then
+               Stranger;
+            end if;
+            Go (Next, S);
+         end Go_On;
+
+         --  What a call may change by the calling convention: ra, t0 to t6, a0 to a7. A return address in one of the
+         --  others than ra stays: code that uses it after a call knows that the callee leaves it alone, as libgcc's
+         --  division does.
+         procedure Called is
+         begin
+            S.R (RA) := (others => <>);
+            for N in 5 .. 31 loop
+               if N not in 8 .. 9 | 18 .. 27 and then S.R (N).Kind /= Back then
+                  S.R (N) := (others => <>);
+               end if;
+            end loop;
+         end Called;
+
+         --  Jumps to a place that is not known
+         procedure Give_Up is
+         begin
+            if Final then
+               Add_Call (0, False, S.Depth);
+               Switch (S);                                  --  it may be a table that was not recognised
+            elsif not Unsure.Contains (Place_Of (A)) then
+               Unsure.Append (Place_Of (A));
+            end if;
+         end Give_Up;
+
+         --  A jump through a table: its words from Base on plus Distance, as far as that gives places in this
+         --  subprogram. LLVM's tables hold addresses. There, too many of them do no harm: they are targets of the
+         --  subprogram's next table. GCC's hold distances from the table, so the next table, with other distances, has
+         --  to be the end.
+         procedure Through_Table (Base, Distance : Word) is
+            At_Entry : Word := Base;
+            Target   : Word;
+            Found    : Boolean := False;
+         begin
+            if Distance /= 0 and then not Collected then
+               Collect_Addresses;
+            end if;
+            while Word_At (At_Entry, Target) and then Inside (Target + Distance)
+              and then Target + Distance /= Self.Address and then Is_Code (Target + Distance)
+              and then (Distance = 0 or else not Found or else not Addresses.Contains (At_Entry)) loop
+               Go (Target + Distance, S);
+               Found := True;
+               At_Entry := At_Entry + 4;
+            end loop;
+            if not Found then
+               Give_Up;
+            end if;
+         end Through_Table;
+
+         --  A jump to To that leaves the address of the next instruction in register Link. x0 as Link: nothing comes
+         --  back. t0 is used for helpers that make or remove the caller's frame, so these are followed like jumps.
+         procedure Leave (Link : Natural; To : Value) is
+            Target : constant Word := (if To.Kind = Fixed then To_Word (To.Amount) and not 1 else 0);
+         begin
+            if Link = 0 then
+               case To.Kind is
+                  when Back     => null;
+                  when Fixed    => Jump (Target, S);
+                  when Entry_Of => Through_Table (To_Word (To.Amount), To_Word (To.Pending));
+                  when others   => Give_Up;
+               end case;
+            elsif Link /= RA and then To.Kind = Fixed and then Is_Code (Target) then
+               Set (Link, Number (To_Integer (Next)));
+               Jump (Target, S);
+            else
+               Add_Call (Target, To.Kind = Fixed and then Is_Code (Target), S.Depth);
+               Called;
+               After_Call (A, Next, S);
+            end if;
+         end Leave;
+
+         --  jalr. "jr ra" is a return, wherever ra was loaded from.
+         procedure Leave_By (Link, Base : Natural; Displacement : Integer) is
+         begin
+            if Link /= 0 or else Base /= RA or else S.R (RA).Kind = Fixed then
+               Leave (Link, Added (Get (Base), Number (Displacement)));
+            end if;
+         end Leave_By;
+
+         procedure Branch (By : Integer) is
+         begin
+            Jump (Offset (A, By), S);
+            Go_On;
+         end Branch;
+
+         function Bit (N : Natural) return Natural is (Bits (I, N, 1));
+
+         --  Instructions of two bytes: the last two bits and the first three say which. Short is one of the registers
+         --  x8 to x15, for which there are three bits.
+         procedure Compressed is
+            function Short (First : Natural) return Natural is (8 + Bits (I, First, 3));
+            Rd    : constant Natural := Bits (I, 7, 5);
+            Rs    : constant Natural := Bits (I, 2, 5);
+            Small : constant Integer := Signed (32 * Bit (12) + Rs, 6);
+            Wide  : constant Boolean := Bit (12) = 1;
+         begin
+            case 8 * Bits (I, 0, 2) + Bits (I, 13, 3) is
+               when 0 =>                                    --  addi4spn
+                  if Bits (I, 5, 8) = 0 then
+                     return;                                --  defined to be illegal: stops the program
+                  end if;
+                  Set (Short (2), Added (Get (Pointer), Number (16 * Bits (I, 11, 2) + 64 * Bits (I, 7, 4) + 4 * Bit (6)
+                                                                + 8 * Bit (5))));
+               when 2 => Load (Short (2), Short (7), 8 * Bits (I, 10, 3) + 4 * Bit (6) + 64 * Bit (5));
+               when 6 | 16 + 6 => null;                     --  sw, swsp
+               when 8 => Set (Rd, Added (Get (Rd), Number (Small)));
+               when 8 + 1 | 8 + 5 =>                        --  jal, j
+                  Leave ((if Bits (I, 13, 3) = 1 then RA else 0), Number (To_Integer (Offset (A,
+                    Signed (2048 * Bit (12) + 16 * Bit (11) + 256 * Bits (I, 9, 2) + 1024 * Bit (8) + 64 * Bit (7)
+                            + 128 * Bit (6) + 2 * Bits (I, 3, 3) + 32 * Bit (2), 12)))));
+                  return;
+               when 8 + 2 => Set (Rd, Number (Small));      --  li
+               when 8 + 3 =>
+                  if Small = 0 then
+                     Stranger;
+                  elsif Rd = Pointer then                   --  addi16sp
+                     Set (Pointer, Added (Get (Pointer), Number
+                          (Signed (512 * Bit (12) + 16 * Bit (6) + 64 * Bit (5) + 128 * Bits (I, 3, 2) + 32 * Bit (2), 10))));
+                  else
+                     Set (Rd, Number (4096 * Small));       --  lui
+                  end if;
+               when 8 + 4 =>
+                  declare
+                     D : constant Natural := Short (7);
+                  begin
+                     case Bits (I, 10, 2) is
+                        when 0 | 1 =>                       --  srli, srai
+                           if Wide then
+                              Stranger;
+                           end if;
+                           Set (D, Result_Of (5, Bit (10) = 1, Get (D), Number (Rs)));
+                        when 2 => Set (D, Result_Of (Conjunction, False, Get (D), Number (Small)));
+                        when others =>
+                           if Wide then
+                              Stranger;
+                              Set (D, (others => <>));
+                           else
+                              Set (D, (case Bits (I, 5, 2) is
+                                 when 0      => Result_Of (Plus, True, Get (D), Get (Short (2))),
+                                 when 1      => Result_Of (4, False, Get (D), Get (Short (2))),
+                                 when 2      => Result_Of (6, False, Get (D), Get (Short (2))),
+                                 when others => Result_Of (Conjunction, False, Get (D), Get (Short (2)))));
+                           end if;
+                     end case;
+                  end;
+               when 8 + 6 | 8 + 7 =>                        --  beqz, bnez
+                  Branch (Signed (256 * Bit (12) + 8 * Bits (I, 10, 2) + 64 * Bits (I, 5, 2) + 2 * Bits (I, 3, 2)
+                                  + 32 * Bit (2), 9));
+                  return;
+               when 16 =>                                   --  slli
+                  if Wide then
+                     Stranger;
+                  end if;
+                  Set (Rd, Result_Of (1, False, Get (Rd), Number (Rs)));
+               when 16 + 2 => Load (Rd, Pointer, 0);        --  lwsp; nothing is known about what it loads
+               when 16 + 4 =>
+                  if Rs /= 0 then                           --  add, mv
+                     Set (Rd, Added_Registers ((if Wide then Rd else 0), Rs));
+                  elsif Rd /= 0 then                        --  jalr, jr
+                     Leave_By ((if Wide then RA else 0), Rd, 0);
+                     return;
+                  elsif Wide then                           --  ebreak
+                     After_Call (A, Next, S);
+                     return;
+                  else
+                     Stranger;
+                  end if;
+               when others => Stranger;                     --  floating point, or later extensions
+            end case;
+            Go_On;
+         end Compressed;
+
+         Rd  : constant Natural := Bits (I, 7, 5);
+         X   : constant Natural := Bits (I, 15, 5);
+         Y   : constant Natural := Bits (I, 20, 5);
+         F3  : constant Natural := Bits (I, 12, 3);
+         F7  : constant Natural := Bits (I, 25, 7);
+         Immediate : constant Integer := Signed (Bits (I, 20, 12), 12);
+         Upper     : constant Word := I and 16#FFFF_F000#;
+         Other     : constant Boolean := F7 = 32;
+      begin
+         Note_Depth (A, S.Depth);
+         if Next = A + 2 then
+            Compressed;
+            return;
+         end if;
+         case Bits (I, 0, 7) is
+            when 2#0110111# => Set (Rd, Number (To_Integer (Upper)));                              --  lui
+            when 2#0010111# => Set (Rd, Number (To_Integer (A + Upper)));                          --  auipc
+            when 2#1101111# =>                                                                     --  jal
+               Leave (Rd, Number (To_Integer (Offset (A, Signed
+                 (2 ** 20 * Bit (31) + 2 * Bits (I, 21, 10) + 2048 * Bit (20) + 4096 * Bits (I, 12, 8), 21)))));
+               return;
+            when 2#1100111# =>                                                                     --  jalr
+               Leave_By (Rd, X, Immediate);
+               return;
+            when 2#1100011# =>
+               if F3 in 2 | 3 then
+                  Stranger;
+               end if;
+               Branch (Signed (4096 * Bit (31) + 2048 * Bit (7) + 32 * Bits (I, 25, 6) + 2 * Bits (I, 8, 4), 13));
+               return;
+            when 2#0000011# =>
+               if F3 = 2 then
+                  Load (Rd, X, Immediate);
+               else
+                  if F3 in 3 | 6 | 7 then                                                          --  of 64-bit processors
+                     Stranger;
+                  end if;
+                  Set (Rd, (others => <>));
+               end if;
+            when 2#0001111# => null;                                                               --  fences
+            when 2#0100011# =>                                                                     --  stores
+               if F3 > 2 then
+                  Stranger;
+               end if;
+            when 2#0010011# =>
+               if F3 in 1 | 5 then                                                                 --  shifts
+                  if F7 = 0 or else (Other and then F3 = 5) then
+                     Set (Rd, Result_Of (F3, Other, Get (X), Number (Y)));
+                  else
+                     Stranger;
+                     Set (Rd, (others => <>));
+                  end if;
+               else
+                  Set (Rd, Result_Of (F3, False, Get (X), Number (Immediate)));
+               end if;
+            when 2#0110011# =>
+               if F7 = 0 and then F3 = Plus then
+                  Set (Rd, Added_Registers (X, Y));
+               elsif F7 = 0 or else (Other and then F3 in 0 | 5) then
+                  Set (Rd, Result_Of (F3, Other, Get (X), Get (Y)));
+               else
+                  if F7 /= 1 then                                                                  --  1: mul to remu
+                     Stranger;
+                  end if;
+                  Set (Rd, (others => <>));
+               end if;
+            when 2#1110011# =>
+               if F3 = 0 then
+                  if Bits (I, 20, 12) in 16#002# | 16#102# | 16#302# then
+                     return;                                                                       --  uret, sret, mret
+                  elsif Bits (I, 20, 12) = 1 then                                                  --  ebreak
+                     After_Call (A, Next, S);
+                     return;
+                  end if;                                                                          --  ecall, wfi
+               elsif I = 16#C000_1073# then
+                  return;                                   --  writes a counter that cannot be written: unimp
+               elsif Rd = Pointer then                      --  exchanged with a control register
+                  R.Replaced := True;
+               else
+                  Set (Rd, (others => <>));
+               end if;
+            when others =>
+               Stranger;
+               if Bits (I, 2, 3) = 7 then
+                  return;                                   --  longer than four bytes
+               end if;
+               if Rd /= Pointer then                        --  Rd may be part of something else here
+                  Set (Rd, (others => <>));
+               end if;
+         end case;
+         Go_On;
+      end RISC_V_Step;
+
+      --  Looks at all that waits in the queue, and at what that leads to
+      procedure Work_Off is
+      begin
+         loop
+            while not Queue.Is_Empty loop
+               declare
+                  P   : constant Positive := Queue.Last_Element;
+                  Now : constant Step := Steps (P);
+               begin
+                  Queue.Delete_Last;
+                  Steps (P).Waiting := False;
+                  Here := Now.Address;
+                  case Processor is
+                     when Thumb  => Thumb_Step (Now.Address, Now.S);
+                     when AVR    => AVR_Step (Now.Address, Now.S);
+                     when RISC_V => RISC_V_Step (Now.Address, Now.S);
+                  end case;
+               end;
+            end loop;
+            exit when Unsure.Is_Empty;
+            Final := True;
+            for P of Unsure loop
+               declare
+                  Now : constant Step := Steps (P);
+               begin
+                  Here := Now.Address;
+                  RISC_V_Step (Now.Address, Now.S);
+               end;
+            end loop;
+            Final := False;
+            Unsure.Clear;
+         end loop;
+      end Work_Off;
+
       Start : State;
    begin
-      if Processor = Thumb then
-         Start.R (LR) := (Back, 0, 0);
-      else
-         Start.R (1) := (Fixed, 0, 0);
-      end if;
+      case Processor is
+         when Thumb  => Start.R (LR) := (Back, 0, 0);
+         when AVR    => Start.R (1) := (Fixed, 0, 0);
+         when RISC_V =>
+            Start.R (RA) := (Back, 0, 0);
+            Start.R (T0) := (Back, 0, 0);                   --  for helpers that are called with "jal t0"
+      end case;
+      R.Strange := Processor = RISC_V and then Self.Size > 0 and then not Is_Code (Self.Address);      --  see Go_On
       Go (Self.Address, Start);
       loop
-         while not Queue.Is_Empty loop
-            declare
-               P   : constant Positive := Queue.Last_Element;
-               Now : constant Step := Steps (P);
-            begin
-               Queue.Delete_Last;
-               Steps (P).Waiting := False;
-               Here := Now.Address;
-               if Processor = Thumb then
-                  Thumb_Step (Now.Address, Now.S);
-               else
-                  AVR_Step (Now.Address, Now.S);
-               end if;
-            end;
-         end loop;
+         Work_Off;
 
          --  All that jumps and calls lead to is done. Now the targets of a switch: the first instruction nothing has
          --  reached yet is taken for one, and all it leads to is followed before the next is looked for.

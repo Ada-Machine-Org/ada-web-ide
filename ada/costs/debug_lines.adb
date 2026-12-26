@@ -11,11 +11,24 @@ package body Debug_Lines with SPARK_Mode => Off is
    --  Numbers of the DWARF standard that matter here
    Tag_Inlined_Subroutine : constant := 16#1D#;
    Tag_Subprogram         : constant := 16#2E#;
+   Tag_Array              : constant := 16#01#;
+   Tag_Member             : constant := 16#0D#;
+   Tag_Structure          : constant := 16#13#;
+   Tag_Typedef            : constant := 16#16#;
+   Tag_Range              : constant := 16#21#;
+   Tag_Variant            : constant := 16#19#;
+   Tag_Variant_Part       : constant := 16#33#;
+   Tag_Variable           : constant := 16#34#;
+   At_Location            : constant := 16#02#;
    At_Name                : constant := 16#03#;
    At_Statements          : constant := 16#10#;
    At_Low_PC              : constant := 16#11#;
    At_Folder              : constant := 16#1B#;
    At_Abstract_Origin     : constant := 16#31#;
+   At_Lower_Bound         : constant := 16#22#;
+   At_Upper_Bound         : constant := 16#2F#;
+   At_Member_Location     : constant := 16#38#;
+   At_Type                : constant := 16#49#;
    At_File                : constant := 16#3A#;
    At_Line                : constant := 16#3B#;
    At_Specification       : constant := 16#47#;
@@ -33,6 +46,19 @@ package body Debug_Lines with SPARK_Mode => Off is
    --  By offset
    package Item_Maps is new Ada.Containers.Ordered_Maps (Natural, Item);
 
+   --  A variable, a type, or a part of one: component or range. Those are found through their Parent. All offsets are
+   --  in .debug_info, 0 if there is none.
+   type Shape is record
+      Tag, Parent, Of_Type : Natural := 0;
+      Name, File           : Unbounded_String;
+      Line                 : Natural := 0;
+      Lower                : Integer := 1;                  --  Ada's default, which is left out
+      Upper                : Integer := 0;
+      Bounded              : Boolean := False;              --  Upper is known
+      Placed               : Boolean := False;
+      Address              : Word := 0;                     --  of a component: from the start of the record
+   end record;
+   package Shape_Maps is new Ada.Containers.Ordered_Maps (Natural, Shape);
    --  A copy as it is found; the entry it refers to, at offset Origin, may come later in the file.
    type Early_Copy is record
       Origin : Natural;
@@ -53,6 +79,7 @@ package body Debug_Lines with SPARK_Mode => Off is
       Table   : constant Section := Find (".debug_line");
       Items   : Item_Maps.Map;
       Early   : Early_Vectors.Vector;
+      Shapes  : Shape_Maps.Map;
 
       --  In the functions from here to Line_Text, P is a position in the file and moves on.
       function Byte (P : in out Natural) return Natural is
@@ -144,7 +171,7 @@ package body Debug_Lines with SPARK_Mode => Off is
          --  a number, an address, a file position of a text or an offset in .debug_info
          Value : Word := 0;
 
-         Block : Boolean := False;
+         Block : Boolean := False;                          --  several bytes, from file position Value on
       end record;
 
       --  Reads one attribute and moves on. Unit is the unit's offset in .debug_info, to which most references are
@@ -188,7 +215,7 @@ package body Debug_Lines with SPARK_Mode => Off is
             when others => raise Damaged;
          end case;
          P := P + N;
-         return (0, True);
+         return (Word (P - N), True);
       end Read;
 
       --  Entries of one unit, one after the other. Around has the address of the subprogram with code around the
@@ -202,6 +229,7 @@ package body Debug_Lines with SPARK_Mode => Off is
          P       : Natural := First;
          package Holders is new Ada.Containers.Vectors (Positive, Word);
          Around  : Holders.Vector;                          --  one for each level
+         Parents : Holders.Vector;                          --  the same: the entry they belong to
          Q, Code : Natural;
          No_Code : constant Word := Word'Last;
       begin
@@ -229,9 +257,11 @@ package body Debug_Lines with SPARK_Mode => Off is
                It       : Item;
                Folder   : Unbounded_String;
                Linkage  : Boolean := False;
+               Form_Of  : Shape;
             begin
                if Kind = 0 then
                   Around.Delete_Last;
+                  Parents.Delete_Last;
                else
                   A := Kinds (Kind);
                   Tag := Count (A);
@@ -241,10 +271,16 @@ package body Debug_Lines with SPARK_Mode => Off is
                      Form := Count (A);
                      exit when Name = 0 and then Form = 0;
                      D := Read (P, Form, Address_Size, Unit);
-                     if not D.Block then
+                     if D.Block then
+                        --  DW_OP_addr: a variable at a fixed place
+                        if Name = At_Location and then Address_Size = 4 and then U8 (Natural (D.Value)) = 3 then
+                           Form_Of.Placed := True;
+                           Form_Of.Address := U32 (Natural (D.Value) + 1);
+                        end if;
+                     else
                         case Name is
                            when At_Name =>
-                              if Tag = Tag_Subprogram and then not Linkage then
+                              if Tag in Tag_Subprogram | Tag_Variable | Tag_Member and then not Linkage then
                                  It.Name := To_Unbounded_String (Text (Natural (D.Value)));
                               end if;
                            when At_Linkage_Name | 16#2007# =>          --  or DW_AT_MIPS_linkage_name
@@ -254,6 +290,15 @@ package body Debug_Lines with SPARK_Mode => Off is
                               Statements := Natural (D.Value);
                               Has_Statements := True;
                            when At_Folder => Folder := To_Unbounded_String (Text (Natural (D.Value)));
+                           when At_Type => Form_Of.Of_Type := Natural (D.Value);
+                           when At_Member_Location => Form_Of.Address := D.Value;
+                           when At_Lower_Bound =>
+                              Form_Of.Lower := (if D.Value < 2 ** 31 then Integer (D.Value) else -Integer (not D.Value) - 1);
+                           when At_Upper_Bound =>
+                              if D.Value < 2 ** 31 and then Form not in 16#10# .. 16#15# then      --  not a reference
+                                 Form_Of.Upper := Integer (D.Value);
+                                 Form_Of.Bounded := True;
+                              end if;
                            when At_File => File := Natural (D.Value);
                            when At_Line => It.Line := Natural (D.Value);
                            when At_Low_PC =>
@@ -272,11 +317,23 @@ package body Debug_Lines with SPARK_Mode => Off is
                         It.File := Known (File);
                      end if;
                      Items.Include (Here, It);
+                  elsif Tag in Tag_Array | Tag_Member | Tag_Structure | Tag_Typedef | Tag_Range | Tag_Variable
+                    | Tag_Variant | Tag_Variant_Part
+                  then
+                     Form_Of.Tag := Tag;
+                     Form_Of.Name := It.Name;
+                     Form_Of.Line := It.Line;
+                     Form_Of.Parent := (if Parents.Is_Empty then 0 else Natural (Parents.Last_Element));
+                     if File in 1 .. Known.Last_Index then
+                        Form_Of.File := Known (File);
+                     end if;
+                     Shapes.Include (Here, Form_Of);
                   elsif Tag = Tag_Inlined_Subroutine and then not Around.Is_Empty
                     and then Around.Last_Element /= No_Code then
                      Early.Append (Early_Copy'(It.Origin, Around.Last_Element));
                   end if;
                   if Children then
+                     Parents.Append (Word (Here));
                      Around.Append (if Tag = Tag_Subprogram then (if It.Placed then It.Address else No_Code)
                                     elsif Around.Is_Empty then No_Code else Around.Last_Element);
                   end if;
@@ -285,6 +342,80 @@ package body Debug_Lines with SPARK_Mode => Off is
             end;
          end loop;
       end Read_Unit;
+
+      --  Looks for tasks in a variable or component of the type at offset Of_Type. Path, Address and Count are what led
+      --  there. A task is a record with a component _stack.
+      procedure Look (Of_Type : Natural; Path : String; Address : Word; Count : Positive; Level : Natural := 0) is
+         Number : Integer := 1;
+
+         --  How many elements the array has, 0 if that is not known. Its ranges follow it.
+         function Elements (At_Array : Natural) return Integer is
+            Most   : constant := 2 ** 24;                   --  more bytes than any memory here
+            Result : Integer := 1;
+            Any    : Boolean := False;
+            C      : Shape_Maps.Cursor := Shapes.Ceiling (At_Array + 1);
+         begin
+            while Shape_Maps.Has_Element (C) and then Shapes (C).Parent = At_Array loop
+               if Shapes (C).Tag = Tag_Range then
+                  Any := True;
+                  if not Shapes (C).Bounded or else Shapes (C).Lower not in -Most .. Most
+                    or else Shapes (C).Upper not in Shapes (C).Lower .. Most
+                    or else Result > Most / (Shapes (C).Upper - Shapes (C).Lower + 1) then
+                     return 0;
+                  end if;
+                  Result := Result * (Shapes (C).Upper - Shapes (C).Lower + 1);
+               end if;
+               Shape_Maps.Next (C);
+            end loop;
+            return (if Any then Result else 0);
+         end Elements;
+
+         --  Whether the component M belongs to the record at Of_Type, also in a variant of it
+         function Is_Part (M : Shape) return Boolean is
+           (M.Parent = Of_Type
+            or else (Shapes.Contains (M.Parent) and then Shapes (M.Parent).Tag in Tag_Variant | Tag_Variant_Part
+                     and then Is_Part (Shapes (M.Parent))));
+
+         C : Shape_Maps.Cursor;
+      begin
+         if Level > 8 or else not Shapes.Contains (Of_Type) then
+            return;
+         end if;
+         case Shapes (Of_Type).Tag is
+            when Tag_Typedef => Look (Shapes (Of_Type).Of_Type, Path, Address, Count, Level + 1);
+            when Tag_Array =>
+               Number := Elements (Of_Type);
+               if Number in 1 .. 1000 and then Count <= 1000 then
+                  Look (Shapes (Of_Type).Of_Type, Path, Address, Count * Number, Level + 1);
+               end if;
+            when Tag_Structure =>
+               --  The components follow their record; types may stand between them.
+               C := Shapes.Ceiling (Of_Type + 1);
+               while Shape_Maps.Has_Element (C) and then Shapes (C).Parent >= Of_Type loop
+                  if Shapes (C).Tag = Tag_Member and then Is_Part (Shapes (C)) then
+                     if To_String (Shapes (C).Name) = "_stack" then
+                        if Shapes.Contains (Shapes (C).Of_Type) and then Shapes (Shapes (C).Of_Type).Tag = Tag_Array then
+                           Number := Elements (Shapes (C).Of_Type);
+                           if Number > 0 then
+                              --  The place of the component is that of the task type. The record of a task with
+                              --  discriminants is a subtype and has the place of the variable.
+                              Stacks.Append (Task_Stack'(To_Unbounded_String (Path), Shapes (C).File,
+                                                         Shapes (C).Line, Count, Number,
+                                                         Address + Shapes (C).Address));
+                           end if;
+                        end if;
+                     elsif To_String (Shapes (C).Name) = "_parent" then            --  what a tagged type inherits
+                        Look (Shapes (C).Of_Type, Path, Address + Shapes (C).Address, Count, Level + 1);
+                     elsif Length (Shapes (C).Name) > 0 and then Element (Shapes (C).Name, 1) /= '_' then
+                        Look (Shapes (C).Of_Type, Path & "." & To_String (Shapes (C).Name),
+                              Address + Shapes (C).Address, Count, Level + 1);
+                     end if;
+                  end if;
+                  Shape_Maps.Next (C);
+               end loop;
+            when others => null;
+         end case;
+      end Look;
 
       package Indices is new Ada.Containers.Ordered_Maps (Natural, Positive);
       Index : Indices.Map;
@@ -331,6 +462,11 @@ package body Debug_Lines with SPARK_Mode => Off is
             end if;
          end if;
       end loop;
+      for C in Shapes.Iterate loop
+         if Shapes (C).Tag = Tag_Variable and then Shapes (C).Placed and then Shapes (C).Address > 0 then
+            Look (Shapes (C).Of_Type, To_String (Shapes (C).Name), Shapes (C).Address, 1);
+         end if;
+      end loop;
    exception
       when Damaged =>                                       --  a form this does not know: do without
          Unload;
@@ -340,6 +476,7 @@ package body Debug_Lines with SPARK_Mode => Off is
    begin
       Entities.Clear;
       Copies.Clear;
+      Stacks.Clear;
    end Unload;
 
 end Debug_Lines;
