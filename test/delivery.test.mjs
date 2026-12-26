@@ -63,11 +63,13 @@ test('a folder with any name reaches the shell and the artifacts', async () => {
   }
 })
 test('the script starts in a folder whose name begins with "-", however it is called', async () => {
-  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-')), p = { ...project('blink', ['pico']), folder: '-x' }, { text } = await D.ciFile(p, 'github')
-  try {
-    fs.mkdirSync(path.join(top, '-x')); fs.writeFileSync(path.join(top, '-x/ada-machine.sh'), (await files(p))['ada-machine.sh'].replace(/^commit=/m, 'pwd; exit\n$&'))
-    for (const run of [/^ *- run: (sh .*) pico$/m.exec(text)[1], 'sh -- -x/ada-machine.sh']) { const r = spawnSync('sh', ['-c', run], { cwd: top, encoding: 'utf8' }); assert.deepEqual([r.stdout, r.stderr], [`${fs.realpathSync(top)}/-x\n`, ''], run) }
-  } finally { fs.rmSync(top, { recursive: true }) }
+  for (const folder of ['-x', '-']) {
+    const top = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-')), p = { ...project('blink', ['pico']), folder }, { text } = await D.ciFile(p, 'github')
+    try {
+      fs.mkdirSync(path.join(top, folder)); fs.writeFileSync(path.join(top, folder, 'ada-machine.sh'), (await files(p))['ada-machine.sh'].replace(/^commit=/m, 'pwd; exit\n$&'))
+      for (const run of [/^ *- run: (sh .*) pico$/m.exec(text)[1], `sh -- ${folder}/ada-machine.sh`]) { const r = spawnSync('sh', ['-c', run], { cwd: top, encoding: 'utf8', env: { ...process.env, OLDPWD: '/' } }); assert.deepEqual([r.stdout, r.stderr], [`${fs.realpathSync(top)}/${folder}\n`, ''], run) }
+    } finally { fs.rmSync(top, { recursive: true }) }
+  }
 })
 test('the folder is found in a CI file of an earlier version, which put it between quotes', async () => {
   for (const folder of ["it's", 'my project']) { const ci = { [GH]: `      - run: sh '${folder}/ada-machine.sh' pico\n` }, p = { ...project('blink', ['pico']), ci }; assert.deepEqual((await D.derive({ ...p, folder })).other, {}); assert.deepEqual((await D.derive({ ...p, folder: 'b' })).other, { [GH]: folder }) }

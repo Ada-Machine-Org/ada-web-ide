@@ -52,7 +52,7 @@ package body Scripts is
       Line (T, "#   sh ada-machine.sh prove      run GNATprove for every target; reports are in boards/<target>/obj/gnatprove");
       Line (T, "#   sh ada-machine.sh crates     only fetch the crates of Ada Machine");
       Line (T, "set -eu");
-      Line (T, "cd -- ""$(dirname -- ""$0"")""");
+      Line (T, "cd -- ""$(dirname -- ""$0"")/""");              --  "cd -" would lead elsewhere
       Line (T);
       Line (T, "# No Alire index has these crates in a form that can be built, so they come from their repository, in a fixed version.");
       Line (T, "commit=" & Commit);
