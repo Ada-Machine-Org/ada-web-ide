@@ -30,7 +30,7 @@ package body Storage.Addresses is
    function Repository (Text : String) return JSON.Value is
       Plain : constant String := Up_To (Up_To (Trimmed (Text), '?'), '#');
       Web   : constant String := After (After (After (Plain, "https://"), "http://"), "ssh://");
-      Ssh   : constant Boolean := Starts (Web, "git@");
+      Ssh   : constant Boolean := Starts (Lower (Web), "git@");
       Path  : String := After (After (Web, "git@"), "www.");
       Parts : String_Vectors.Vector;
       Last  : Natural;                                      --  of the parts that name the repository
@@ -50,9 +50,9 @@ package body Storage.Addresses is
          end if;
       end loop;
       if Web = Plain and then not Ssh and then Natural (Parts.Length) = 2
-        and then Lower (Parts (1)) not in "github.com" | "gitlab.com"
+        and then (for all C of Parts (1) => C /= '.')
       then
-         Parts.Prepend ("github.com");                      --  owner/name; after a scheme or git@ comes a host
+         Parts.Prepend ("github.com");                      --  owner/name; a host has a point, or a scheme or git@ before it
       end if;
       if Parts.Is_Empty or else Lower (Parts (1)) not in "github.com" | "gitlab.com" then
          return Failed ("Enter the address of a repository on github.com or gitlab.com. Other hosts are not supported.");
