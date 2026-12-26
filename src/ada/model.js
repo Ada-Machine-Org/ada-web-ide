@@ -163,6 +163,11 @@ export function signature(s) {
     default: return `${s.kind} ${s.name}`
   }
 }
+/**
+ * The whole declaration, laid out for `width` columns like in an editor of that width; see ada/language/excerpts.ads.
+ * tokens: for each token of the text the one of the symbol's unit it stands for, or -1.
+ */
+export function declaration(s, width) { const { value, ints } = ask('declaration', s.unit.src, [s.unit.symbols.indexOf(s), Math.floor(width)]); return { text: value, tokens: [...ints] } }
 /** Where a position is, in symbols: "Climate.Measure". Positions in lines change with every reflow. */
 export function whereIs(u, pos) {
   if (!u?.name) return u?.doc || ''
