@@ -1,5 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with JSON.Files;
 
 package body Locks is
 
@@ -18,7 +19,7 @@ package body Locks is
    begin
       Append (T, Head & ASCII.LF & " ""crates"": [" & ASCII.LF);
       for I in 1 .. Releases.Length loop
-         Append (T, JSON.Image (Releases.Item (I)) & (if I < Releases.Length then "," else "") & ASCII.LF);
+         Append (T, JSON.Files.Image (Releases.Item (I)) & (if I < Releases.Length then "," else "") & ASCII.LF);
       end loop;
       Append (T, "]}" & ASCII.LF);
       return To_String (T);
@@ -121,7 +122,7 @@ package body Locks is
       Fine : constant JSON.Value := JSON.New_Array;
       File : JSON.Value;
    begin
-      File := JSON.Parse (Text);
+      File := JSON.Files.Parse (Text);
       if File.Kind in JSON.Object_Kind and then File.Get ("crates").Kind in JSON.Array_Kind then
          for I in 1 .. File.Get ("crates").Length loop
             if Is_Fine (File.Get ("crates").Item (I))

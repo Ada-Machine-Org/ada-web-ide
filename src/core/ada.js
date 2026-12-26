@@ -2,6 +2,8 @@
 // Calls Ada modules compiled to WebAssembly (ada/, built by tools/build-ada.sh into wasm/). Works in the page, in workers and in Node.
 // const project = await load('project'); project.call('solve', { … }) -> value; project.exchange('image', { … }, bytes) -> { value, data }
 
+import { decode, encode } from './cbor.js'
+
 const enc = new TextEncoder(), dec = new TextDecoder(), loaded = new Map(), NOSYS = 52
 
 async function binary(name) {
@@ -25,11 +27,11 @@ class Module {
     this.name = name; this.x = x; x._initialize?.(); x.adainit()
   }
   exchange(name, args = null, data = new Uint8Array(0)) {
-    const x = this.x, n = enc.encode(name), a = enc.encode(JSON.stringify(args)), at = x.room(n.length + a.length + data.length), into = new Uint8Array(x.memory.buffer, at)
+    const x = this.x, n = enc.encode(name), a = encode(args), at = x.room(n.length + a.length + data.length), into = new Uint8Array(x.memory.buffer, at)
     into.set(n); into.set(a, n.length); into.set(data, n.length + a.length)
-    const failed = x.call(n.length, a.length, data.length), text = dec.decode(new Uint8Array(x.memory.buffer, x.text_at(), x.text_length()))
-    if (failed) { const [, kind, message] = text.match(/^([^:]*): ([^]*)$/); throw Object.assign(new Error(message || kind), { name: kind, module: this.name, call: name }) }
-    return { value: JSON.parse(text), data: new Uint8Array(x.memory.buffer, x.data_at(), x.data_length()).slice() }
+    const failed = x.call(n.length, a.length, data.length), value = decode(new Uint8Array(x.memory.buffer, x.value_at(), x.value_length()))
+    if (failed) { const [, kind, message] = value.match(/^([^:]*): ([^]*)$/); throw Object.assign(new Error(message || kind), { name: kind, module: this.name, call: name }) }
+    return { value, data: new Uint8Array(x.memory.buffer, x.data_at(), x.data_length()).slice() }
   }
   call(name, args) { return this.exchange(name, args).value }
 }

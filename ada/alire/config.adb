@@ -1,6 +1,7 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Latin_1; use Ada.Characters.Latin_1;
 with Ada.Strings.Unbounded;  use Ada.Strings.Unbounded;
+with JSON.Files;
 with Texts;                  use Texts;
 
 package body Config is
@@ -18,11 +19,11 @@ package body Config is
       elsif abs V.Num >= 9.0e15 then raise Error with "one of its settings has a number too large to be kept exactly"
       else Trim (Long_Long_Integer'Image (Long_Long_Integer (V.Num))));
 
-   --  A number as a real literal of Ada that reads back to the same value. JSON.Image gives the digits, as many as that
+   --  A number as a real literal of Ada that reads back to the same value. JSON.Files.Image gives the digits, as many as that
    --  takes; here they get a point and lose what says nothing: zeros at the end, and exponents of numbers that are
    --  easily read without one.
    function Real (V : JSON.Value) return String is
-      S         : constant String := (if V.Kind = JSON.Number_Kind then JSON.Image (V) else raise Error
+      S         : constant String := (if V.Kind = JSON.Number_Kind then JSON.Files.Image (V) else raise Error
         with "expected a number");
       Sign      : constant String := (if Starts (S, "-") then "-" else "");
       Digit     : Unbounded_String;                             --  without the point
@@ -91,7 +92,7 @@ package body Config is
               & (if Form = As_Ada then Value else Quoted (Value)) & ";");
       end Choice;
 
-      Profiles : constant JSON.Value := JSON.Parse ("[""release"", ""validation"", ""development""]");
+      Profiles : constant JSON.Value := JSON.New_Array;
 
       --  What another crate set for this name; null if none did
       function Given (Name : String) return JSON.Value is
@@ -110,6 +111,9 @@ package body Config is
       Text ("Alire_Host_OS", System.Str ("os"));
       Text ("Alire_Host_Arch", Replace (System.Str ("host-arch"), "-", "_"));
       Text ("Alire_Host_Distro", System.Str ("distribution"));
+      Profiles.Append (JSON."+" ("release"));
+      Profiles.Append (JSON."+" ("validation"));
+      Profiles.Append (JSON."+" ("development"));
       Choice ("Build_Profile", "release", Profiles);
       for I in 1 .. V.Length loop
          declare

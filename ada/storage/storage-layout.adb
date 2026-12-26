@@ -382,7 +382,7 @@ package body Storage.Layout is
         (Board_Of (Doc) /= "" and then Args.Get ("settings").Get ("targets").Length > 1
          and then not Starts (Relative (Paths (Doc), Root), "boards/"));
 
-      function Settings_Differ return Boolean is (JSON.Image (Args.Get ("settings")) /= JSON.Image (Args.Get ("before")));
+      function Settings_Differ return Boolean is (not Args.Get ("settings").Same (Args.Get ("before")));
 
       --  { path : text } or { path : { text, always } }; a path that starts with "/" counts from the top of the
       --  repository.

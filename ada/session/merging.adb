@@ -4,6 +4,7 @@ with Ada.Exceptions;
 with Ada.Strings.Hash;
 with Ada.Unchecked_Deallocation;
 with Differences;
+with JSON.Wire;
 
 package body Merging is
 
@@ -122,7 +123,7 @@ package body Merging is
       end if;
       if S.Has ("lock") then                                --  the page looks at these releases before it uses one
          Need (S.Get ("lock").Kind = JSON.Array_Kind and then S.Get ("lock").Length <= 200
-               and then JSON.Image (S.Get ("lock"))'Length <= 400_000, "impossible settings");
+               and then JSON.Wire.Size (S.Get ("lock")) <= 400_000, "impossible settings");
       end if;
       Need (S.Str ("name")'Length in 1 .. 200
             and then S.Str ("name") (1) in 'A' .. 'Z' | 'a' .. 'z' | Character'Val (128) .. Character'Val (255)
@@ -1139,7 +1140,7 @@ package body Merging is
       for I in 1 .. Gone.Length loop
          Ops.Append (Op ('X', Known (R, Gone.Item (I).Int).Id));
       end loop;
-      if Args.Has ("settings") and then JSON.Image (Args.Get ("settings")) /= JSON.Image (R.Settings) then
+      if Args.Has ("settings") and then not Args.Get ("settings").Same (R.Settings) then
          declare
             O : constant JSON.Value := JSON.New_Array;
          begin
@@ -1287,7 +1288,7 @@ package body Merging is
                      O : constant JSON.Value := JSON.New_Array;
                      S : constant JSON.Value := Other_Crates (R.Settings, E.Old, E.Now);
                   begin
-                     if JSON.Image (S) /= JSON.Image (R.Settings) then
+                     if not S.Same (R.Settings) then
                         O.Append (JSON."+" ("P"));
                         O.Append (S);
                         Ops.Append (O);

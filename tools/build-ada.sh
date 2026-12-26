@@ -21,7 +21,7 @@ one() {
   local objs; objs=$(sed -n 's/^ *-- *\.\{0,1\}\/*\(.*\.o\)$/\1/p' "b__$m.adb" | xargs -n1 basename | sort -u)
   [ -n "$objs" ] || objs=$(ls ./*.o | grep -v b__)
   "$SDK/bin/clang" --target=wasm32-wasip1 "--sysroot=$SDK/share/wasi-sysroot" -mexec-model=reactor -o "$m.wasm" "b__$m.o" $objs "$RTS/adalib/libgnat.a" -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks -lwasi-emulated-mman \
-    -Wl,--gc-sections,--strip-debug,--stack-first,-z,stack-size=1048576 $(for e in room call text_at text_length data_at data_length adainit; do echo "-Wl,--export=$e"; done)
+    -Wl,--gc-sections,--strip-debug,--stack-first,-z,stack-size=1048576 $(for e in room call value_at value_length data_at data_length adainit; do echo "-Wl,--export=$e"; done)
   "$OPT" -Oz --all-features --disable-gc --disable-custom-descriptors "$m.wasm" -o "$ROOT/wasm/$m.wasm"
   echo "$m.wasm: $(($(stat -c %s "$ROOT/wasm/$m.wasm") / 1024)) KB, $(($(gzip -9c "$ROOT/wasm/$m.wasm" | wc -c) / 1024)) KB compressed"
 }

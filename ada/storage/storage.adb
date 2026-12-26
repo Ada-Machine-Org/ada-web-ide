@@ -112,12 +112,12 @@ package body Storage is
             R : constant JSON.Value := JSON.New_Object;
          begin
             for I in 1 .. O.Length loop
-               if JSON.Image (T.Get (O.Name (I))) = JSON.Image (B.Get (O.Name (I))) then
+               if T.Get (O.Name (I)).Same (B.Get (O.Name (I))) then
                   R.Set (O.Name (I), O.Item (I));
                end if;
             end loop;
             for I in 1 .. T.Length loop
-               if JSON.Image (T.Item (I)) /= JSON.Image (B.Get (T.Name (I))) then
+               if not T.Item (I).Same (B.Get (T.Name (I))) then
                   R.Set (T.Name (I), T.Item (I));
                end if;
             end loop;

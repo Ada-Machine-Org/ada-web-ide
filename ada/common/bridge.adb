@@ -1,15 +1,21 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Exceptions;
 with Ada.Unchecked_Deallocation;
+with CBOR;
+with JSON.Wire;
 with System.Storage_Elements;
 
 package body Bridge is
 
    procedure Free is new Ada.Unchecked_Deallocation (Bytes, Bytes_Access);
 
-   --  What the last Room, Call and Answer have left for JavaScript. Each is freed when its successor is made, so
-   --  between two calls the memory of one call stays in use.
-   Input, Text, Data_Out : Bytes_Access;
+   --  What the last Room and Answer have left for JavaScript. Each is freed when its successor is made, so between two
+   --  calls the memory of one call stays in use.
+   Input, Data_Out : Bytes_Access;
+
+   --  The answer. Its memory is used again by the next one, unless it is large.
+   Result : CBOR.Buffer;
+   Kept   : constant := 65_536;
 
    function Address (B : Bytes_Access) return Integer is
      (if B = null or else B'Length = 0 then 0 else Integer (System.Storage_Elements.To_Integer (B (B'First)'Address)));
@@ -46,23 +52,36 @@ package body Bridge is
    end Room;
 
    function Call (Name, Args, Data : Integer) return Integer is
+
+      --  Args bytes of Input as a String that begins at 1, without copying them
+      function Arguments return JSON.Value is
+         Text : constant String (1 .. Args) with Import, Address => Input (Name + 1)'Address;
+      begin
+         return JSON.Wire.Read (Text);
+      end Arguments;
+
    begin
-      Free (Text);
+      CBOR.Clear (Result, Kept);
       Free (Data_Out);
-      Text := new Bytes'(To_Bytes (JSON.Image (Handler
-        (To_String (Input (1 .. Name)),
-         (if Args = 0 then JSON.Null_Value else JSON.Parse (To_String (Input (Name + 1 .. Name + Args)))),
-         Input (Name + Args + 1 .. Name + Args + Data)))));
+      if Name < 0 or else Args < 1 or else Data < 0 or else Long_Long_Integer (Name) + Long_Long_Integer (Args)
+        + Long_Long_Integer (Data) > (if Input = null then 0 else Input'Length)
+      then
+         raise Constraint_Error with "a call that does not fit its room";
+      end if;
+      JSON.Wire.Write
+        (Result,
+         Handler (To_String (Input (1 .. Name)), Arguments, Input (Name + Args + 1 .. Name + Args + Data)));
       return 0;
    exception
       when E : others =>
-         Free (Text);
-         Text := new Bytes'(To_Bytes (Ada.Exceptions.Exception_Name (E) & ": " & Ada.Exceptions.Exception_Message (E)));
+         CBOR.Clear (Result, Kept);
+         CBOR.Put (Result, Ada.Exceptions.Exception_Name (E) & ": " & Ada.Exceptions.Exception_Message (E));
          return 1;
    end Call;
 
-   function Text_At return Integer is (Address (Text));
-   function Text_Length return Integer is (if Text = null then 0 else Text'Length);
+   function Value_At return Integer is
+     (if Result.Length = 0 then 0 else Integer (System.Storage_Elements.To_Integer (Result.Data (1)'Address)));
+   function Value_Length return Integer is (Result.Length);
    function Data_At return Integer is (Address (Data_Out));
    function Data_Length return Integer is (if Data_Out = null then 0 else Data_Out'Length);
 

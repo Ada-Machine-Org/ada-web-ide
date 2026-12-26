@@ -287,7 +287,9 @@ package body Projects is
          elsif From.Get ("attributes").Has (Full) then
             return From.Get ("attributes").Get (Full);
          elsif Full = "source_dirs" then
-            return JSON.Parse ("["".""]");
+            return R : constant JSON.Value := JSON.New_Array do
+               R.Append (JSON."+" ("."));
+            end return;
          elsif Full in "object_dir" | "exec_dir" | "library_dir" | "target" then
             return JSON.Null_Value;
          else

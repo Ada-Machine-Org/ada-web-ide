@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Calls lal.wasm like src/core/ada.js calls the IDE's Ada modules. Works in Node and in a worker.
 // The one difference: this module asks for environment variables when it starts, and src/core/ada.js would have to answer "none".
+import { decode, encode } from '../../src/core/cbor.js'
+
 const enc = new TextEncoder(), dec = new TextDecoder(), NOSYS = 52
 
 export class Lal {
@@ -18,11 +20,11 @@ export class Lal {
   }
   get memory() { return this.x.memory.buffer.byteLength / 2 ** 20 }
   call(name, args = null, data = new Uint8Array(0)) {
-    const x = this.x, n = enc.encode(name), a = enc.encode(JSON.stringify(args)), at = x.room(n.length + a.length + data.length), into = new Uint8Array(x.memory.buffer, at)
+    const x = this.x, n = enc.encode(name), a = encode(args), at = x.room(n.length + a.length + data.length), into = new Uint8Array(x.memory.buffer, at)
     into.set(n); into.set(a, n.length); into.set(data, n.length + a.length)
-    const failed = x.call(n.length, a.length, data.length), text = dec.decode(new Uint8Array(x.memory.buffer, x.text_at(), x.text_length()))
-    if (failed) throw new Error(`${name}: ${text}`)
-    return JSON.parse(text)
+    const failed = x.call(n.length, a.length, data.length), value = decode(new Uint8Array(x.memory.buffer, x.value_at(), x.value_length()))
+    if (failed) throw new Error(`${name}: ${value}`)
+    return value
   }
   /** files: { name: text }, everything the program can see */
   open(files) { const l = Object.entries(files).map(([f, t]) => [f, enc.encode(t)]), all = new Uint8Array(l.reduce((s, [, b]) => s + b.length, 0)); let at = 0; for (const [, b] of l) { all.set(b, at); at += b.length } this.call('open', { files: l.flatMap(([f, b]) => [f, b.length]) }, all) }

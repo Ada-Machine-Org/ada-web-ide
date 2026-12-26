@@ -1,6 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
-with JSON;
+with JSON.Files;
 
 package body Storage.Manifests is
 
@@ -115,7 +115,7 @@ package body Storage.Manifests is
    function Targets (Text : String) return String_Vectors.Vector is
       V : constant String := Named (Text, "targets");
    begin
-      return (if V = "" then String_Vectors.Empty_Vector else To_Vector (JSON.Parse (V)));
+      return (if V = "" then String_Vectors.Empty_Vector else To_Vector (JSON.Files.Parse (V)));
    exception
       when JSON.Format_Error => return String_Vectors.Empty_Vector;
    end Targets;
@@ -164,7 +164,7 @@ package body Storage.Manifests is
       Have            : constant String_Sets.Set := To_Set (Dependencies (Text));
       Missing         : String_Vectors.Vector;              --  the lines to add
       Pins            : String_Vectors.Vector;
-      Target_Line     : constant String := "# targets = " & JSON.Image (To_JSON (Targets));
+      Target_Line     : constant String := "# targets = " & JSON.Files.Image (To_JSON (Targets));
       Runtime_Line    : constant String := "# runtime = """ & Runtime & """";
       Target_Done     : Boolean := False;
       Runtime_Done    : Boolean := False;

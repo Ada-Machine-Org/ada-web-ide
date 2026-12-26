@@ -86,7 +86,7 @@ data/          package specs from ada-machine, sample projects, facts about the 
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 60 KB compressed with the runtime for a small one, 256 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a JSON value and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
@@ -114,23 +114,35 @@ Compiler and analysis then run in workers, so that the source view never waits.
 Range and overflow checks cost size and time in the code that runs on every keystroke. They are switched off only where GNATprove shows that none of them can fail.
 
 - **Proved** in `ada/language/`: `Growing` (lists), `Unicode_Text` with `Unicode_Tables`, `Numerals` and `Tokens` (the lexer). For any text up to 128 MB, including broken Ada and invalid UTF-8, they have no run-time error: no index or value out of range, no overflow, no division by zero, no use of a null pointer or of a variable without a value. 993 checks, all proved. `Growing` is generic and is proved in its three instances within the lexer. Its checks are off for the element types of other units too, which are not proved; only its preconditions are checked there.
+- **Proved** in `ada/common/`: `CBOR`, which reads and writes the items of what passes between the page and the modules. No data up to 256 MB, however malformed, leads to a run-time error in it. 194 checks, all proved.
 - **At the border:** callers that are not proved could break a precondition. So preconditions of these units are still checked at run time, with `pragma Assertion_Policy (Pre => Check)`.
 - **Not proved:** that heap and stack suffice; that the results are right, for which there are the tests against the former JavaScript; the parser, the formatter, name resolution and all other modules, which keep their run-time checks; the compiler and GNAT's runtime, whose contracts are trusted.
 - **Rule:** `pragma Suppress` stands only in the body of a unit that is SPARK as a whole and proved. No `pragma Assume`, no `pragma Annotate (GNATprove, ...)`, no part of such a unit outside SPARK, and no use of a unit of ours that is not marked, because GNATprove would believe its contracts. `tools/prove-ada.sh` refuses anything else, and also checks that GNATprove really analysed each unit and assumed nothing about missing bodies. `npm test` checks the rules for the sources; the workflow runs the whole script, and the site is published only if it succeeds.
 - **Effect:** `wasm/language.wasm` 469 KB instead of 481 KB (166 instead of 173 KB compressed), the lexer 1.4 ms instead of 1.6 ms for 2,974 lines in Chromium. The proof takes about 6 minutes with three jobs.
 
-Step (1) is the units above. The next steps, in this order: (2) parser and formatter; (3) code that reads untrusted data: the loader for the ESP32-C3, the board protocols, and the values that JavaScript passes, which change from JSON to CBOR first; (4) name resolution, last or in part.
+Step (1) is the units above. The next steps, in this order: (2) parser and formatter; (3) code that reads untrusted data: the loader for the ESP32-C3, and the board protocols; the reader for what JavaScript passes is done; (4) name resolution, last or in part.
 
-**CBOR instead of JSON between JavaScript and Ada.** CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) is a binary form of the same values. A prototype gave identical values with these results:
+**CBOR instead of JSON between JavaScript and Ada.** Done. Arguments and answers pass in a binary form of the same values, a part of CBOR ([RFC 8949](https://www.rfc-editor.org/rfc/rfc8949)) in which each value has exactly one form. `ada/common/cbor.ads` describes it, `src/core/cbor.js` is the page's half. The type of the values in Ada (`JSON.Value`) is as before.
 
-| | JSON | CBOR |
+- **Accepted:** null, false, true, integers up to 2^53 - 1 in the shortest form, all other finite numbers as 64-bit doubles, UTF-8 texts, arrays and maps with their length before them. The names of a map keep their order, where the RFC's deterministic form would sort them. At most 200 levels and 256 MB.
+- **Refused with an error:** everything else, above all lengths left open, tags, byte strings, longer forms than needed, NaN and infinity, invalid UTF-8, a name that comes twice, and data that is cut off or goes on after the value.
+- **What the page sends:** as with JSON, NaN and infinity become null and half a surrogate pair becomes U+FFFD. A function or BigInt is an error.
+- **Not proved:** `JSON.Wire`, which makes values of the items. The values count their references, which SPARK does not allow, so it keeps its run-time checks.
+- **JSON text** is read and written by `JSON.Files`, for locks, manifests and settings. `delivery` and `storage` contain all of it, `alire` only the writer, and the other modules nothing.
+- **Compared:** during `npm test` each of 362,031 calls went to the old and the new modules. All answers and errors were the same, except for the line numbers in 11 messages about failed range checks.
+
+| Measured in Node, best of five runs | JSON | CBOR |
 |---|---|---|
-| Round trip of a small call, language core | 4.5 µs | 4.0 µs |
-| Round trip, shared session | 73 µs | 56 µs |
-| Round trip, storage | 188 µs | 93 µs |
-| Ada lines to prove | about 240 | about 150 |
+| Small call (name of a branch) | 3.1 µs | 2.1 µs |
+| Shared session: a copy opened and closed | 1.08 ms | 0.70 ms |
+| Shared session: state of a copy | 0.80 ms | 0.63 ms |
+| Storage: plan of a commit, 49 KB | 0.35 ms | 0.13 ms |
+| Storage: reading a project | 0.08 ms | 0.07 ms |
+| Analysis after a keystroke, largest sample | 1.7 ms | 1.8 ms |
+| `language`, `costs`, `devices`, `esp`, `session`, compressed | 848 KB | 813 KB |
+| `alire`, `delivery`, `storage`, compressed | 542 KB | 553 KB |
 
-Each module gets about 9 KB smaller (compressed), because reading and writing of decimal numbers drops out. JavaScript has no CBOR of its own, so the page needs about 35 lines for it. Files that people or other programs read stay JSON.
+The analysis after a keystroke is the same within the spread of the measurement: its large answers were bytes before. The page's own half, without Ada, takes up to twice as long as `JSON.parse` and `JSON.stringify` for lists of many small objects (81 instead of 35 µs for the costs of a program); the whole call is still faster. The modules that also need JSON text are 3 to 5 KB larger. The computer was busy with other work during the measurement, so differences of a tenth say nothing.
 
 ### Parser
 

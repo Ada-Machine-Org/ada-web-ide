@@ -4,14 +4,15 @@ with Ada.Containers.Indefinite_Vectors;
 with Ada.Containers.Vectors;
 with Ada.Finalization;
 
---  JSON values (RFC 8259): the language between the page and the Ada modules. Bridge parses the arguments of a call
---  and writes its answer with this package; the handlers of all modules read and build their values with it.
+--  The values of JSON: what the page and the Ada modules exchange. The handlers of all modules read their arguments
+--  and build their answers with this package. JSON.Wire is the form in which Bridge passes them, CBOR; JSON.Files
+--  reads and writes JSON text.
 --
---  Text is UTF-8 in ordinary Strings; whether it is valid UTF-8 is not checked.
+--  Text is UTF-8 in ordinary Strings. That of arguments is valid; what a module makes itself is not checked.
 --
 --  Values are references with a count: copying one is cheap, and both names mean the same value. So Append and Set
 --  take V as "in" and still change it, for everyone who holds it. An array or object must not be put into itself,
---  directly or through others: Image would not end, and its memory would never be given back.
+--  directly or through others: writing it would fail, and its memory would never be given back.
 --  The counts are not protected against use by several tasks.
 package JSON with SPARK_Mode => Off is
 
@@ -20,26 +21,18 @@ package JSON with SPARK_Mode => Off is
    type Value is tagged private;                --  null by default
    type Number is new Long_Float;
 
-   Format_Error : exception;                    --  text that is not JSON, or a value of another kind than asked for
+   Format_Error : exception;                    --  data that is malformed, or a value of another kind than asked for
 
-   --  The value that Text describes, with nothing but blank space around it.
-   --  If an object has a name twice, the last value counts. Half a surrogate pair (\ud800) becomes U+FFFD,
-   --  whatever follows it.
-   --  Numbers are read a little more freely than the RFC allows, for example "01" and "1.".
-   --  Format_Error: Text is not JSON, a number is too large, or values are nested too deeply (Max_Depth in the body).
-   --  The message ends with the place, in bytes from 0 on.
-   function Parse (Text : String) return Value;
-
-   --  V as JSON on one line, without blanks. Integers below 9.0E15 are written in full, other numbers with an exponent
-   --  and 15 to 17 significant digits, as many as it takes to read the same number back.
-   function Image (V : Value) return String;
+   --  Values may be nested this deep when they are read or sent: an array in an array is one level deep. Reading and
+   --  writing call themselves for each level, and tools/build-ada.sh gives a module a stack of 1 MB.
+   Max_Depth : constant := 200;
 
    function Null_Value return Value;
    function "+" (S : String) return Value;
    function "+" (B : Boolean) return Value;
    function "+" (I : Integer) return Value;
 
-   --  N must be finite: JSON has no infinity and no NaN, and Image does not check.
+   --  N must be finite: JSON has no infinity and no NaN. JSON.Wire refuses them, JSON.Files does not check.
    function To_Value (N : Number) return Value;
 
    --  An empty one, not shared with any other value
@@ -48,6 +41,9 @@ package JSON with SPARK_Mode => Off is
 
    function Kind (V : Value) return Kinds;
    function Is_Null (V : Value) return Boolean is (V.Kind = Null_Kind);
+
+   --  Both have the same content. Members of objects must also have the same order.
+   function Same (V, Other : Value) return Boolean;
 
    --  The content of a value. Format_Error if it is of another kind; null is another kind too.
 

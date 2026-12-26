@@ -53,8 +53,8 @@ package Storage.Layout is
    --                      { path : { text, always } }. Their paths count from root, those with a leading "/" from the
    --                      top of the repository. was is {} or null for a project that is not stored yet.
    --     stored           { path : text }: those derived files that are there; {} for a project that is not stored yet
-   --     settings, before { targets, runtime, crates } now and before. They are compared as JSON texts, so the members
-   --                      and elements have to come in the same order.
+   --     settings, before { targets, runtime, crates } now and before. They are compared with JSON.Same, so the
+   --                      members and elements have to come in the same order.
    --     needs, needed    the dependencies that the shared manifest has to have now, and before
    --     same             { path : text }: what some of the files hold that were in the way of an earlier attempt.
    --                      One that holds what would be written is not in the way.

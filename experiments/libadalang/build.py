@@ -92,7 +92,7 @@ for p in c: must(clang + ['-O2', *(['-DNAMES'] if NAMES else []), f'-I{s}/gmp/mi
 b = f'{BUILD}/bind_{MAIN}'; os.makedirs(b, exist_ok=True)
 must(['llvm-gnatbind', *(['-n'] if MAIN == 'lal' else []), '--RTS=' + RTS, f'-aO{BUILD}', f'-aI{SRC}', f'{BUILD}/{MAIN}.ali', '-o', f'b__{MAIN}.adb'], b)
 must(gnat + ['-gnatA', '-gnatws', f'b__{MAIN}.adb', '-o', f'b__{MAIN}.o'], b)
-reactor = ['-mexec-model=reactor', *(f'-Wl,--export={e}' for e in ('room', 'call', 'text_at', 'text_length', 'data_at', 'data_length', 'adainit'))] if MAIN == 'lal' else []
+reactor = ['-mexec-model=reactor', *(f'-Wl,--export={e}' for e in ('room', 'call', 'value_at', 'value_length', 'data_at', 'data_length', 'adainit'))] if MAIN == 'lal' else []
 print(must(clang + reactor + ['-o', f'{BUILD}/{MAIN}.wasm', f'{b}/b__{MAIN}.o', *(f'{f[:-4]}.o' for f in sorted(done)), *(f'c_{os.path.basename(p)[:-2]}.o' for p in c), RTS + '/adalib/libgnat.a',
       '-lwasi-emulated-signal', '-lwasi-emulated-getpid', '-lwasi-emulated-process-clocks', '-lwasi-emulated-mman', *(['-Wl,--wrap=__gnat_debug_raise_exception'] if NAMES else []), '-Wl,--gc-sections,--strip-debug,--stack-first,-z,stack-size=8388608,--max-memory=4294967296'])[0], end='')
 if NAMES: sys.exit(f'{BUILD}/{MAIN}.wasm')
