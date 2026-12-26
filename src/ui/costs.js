@@ -3,11 +3,12 @@
 import { h, plural } from './dom.js'
 import { target } from '../platform/targets.js'
 import { keys, measure, path } from '../platform/costs.js'
+import { Image } from '../platform/disassembly.js'
 import { popover, toast } from './overlays.js'
 
 const num = n => n.toLocaleString('en'), bytes = n => `${num(n)} ${n === 1 ? 'byte' : 'bytes'}`
 /** Something was edited, or built without success, since the figures were made. */
-const old = (app, tid) => app.stale || app.costs.get(tid)?.old
+export const old = (app, tid) => app.stale || app.costs.get(tid)?.old
 
 /** A new build has begun. Figures stay until there are newer ones, unless this target's build is simulated. */
 export function begin(app, real) { for (const [id, c] of app.costs) if (real(id)) c.old = true; else app.costs.delete(id) }
@@ -15,7 +16,7 @@ export function begin(app, real) { for (const [id, c] of app.costs) if (real(id)
 export async function note(app, tid, r, prog, an, alive) {
   try {
     const free = r.stack ?? target(tid).ram - r.ram, m = await measure(r.elf, an.worlds.get(tid), prog, free); if (!alive()) return
-    app.costs.set(tid, { ...m, main: prog.main, free, tasks: r.tasks })
+    const image = await Image.open(r, prog); if (alive()) app.costs.set(tid, { ...m, main: prog.main, free, tasks: r.tasks, image })
   } catch (e) { console.warn('costs', e); if (alive()) app.costs.delete(tid) }        // the program itself is fine
 }
 
@@ -48,18 +49,18 @@ const absent = s => s.generic ? 'no instance of it in the program' : 'not in the
 
 /** For the name at token k of the shown source: one line for each selected target with a real build, or null. */
 export function lines(app, k) {
-  const out = []; let stale = false
+  const out = []; let stale = false, code = null
   for (const tid of app.project.targets) {
     const c = app.costs.get(tid), w = app.analysis().worlds.get(tid); if (!w || !c) continue
     let s = app.refsIn(w, app.doc)?.get(k); if (!s || s.opaque) continue
     const all = keys(w); s = w.canonical(s); if (!all.has(s)) { s = w.follow(s); s = s && !s.opaque && w.canonical(s) }
     const d = s && c.of.get(all.get(s)); if (!d) continue
-    const t = target(tid).short; stale ||= old(app, tid)
+    const t = target(tid).short; stale ||= old(app, tid); if (d.own.length || d.into.length) code = all.get(s)
     if (!d.own.length) out.push([t, d.inlined ? into(d) : absent(s)])
     else d.own.slice(0, 4).forEach((x, i, l) => out.push([d.own.length > 1 ? `${t}, ${x.title}` : t, figures(c, x) + (i === l.length - 1 ? (d.own.length > l.length ? `; ${plural(d.own.length - l.length, 'more instance')} in Costs` : '') + (d.inlined ? `; also ${into(d)}` : '') : '')]))
     if (d.own.length && !s.generic) stacks(c, d).slice(0, 4).forEach(x => out.push([`${t}, task`, x]))
   }
-  return out.length ? h('div.costs', { class: stale ? 'old' : '' }, out.map(([t, x]) => h('p', h('b', t + ': '), x)), stale && h('p.fine', 'Out of date: the source or the settings have changed. Press Check for new figures.')) : null
+  return out.length ? h('div.costs', { class: stale ? 'old' : '' }, out.map(([t, x]) => h('p', h('b', t + ': '), x)), stale && h('p.fine', 'Out of date: the source or the settings have changed. Press Check for new figures.'), code && h('p', h('button.link', { onclick: () => app.disassemble(code) }, 'Show disassembly'))) : null
 }
 
 /** What the mouse shows, for the keyboard. */

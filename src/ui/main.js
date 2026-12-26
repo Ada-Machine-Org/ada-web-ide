@@ -261,7 +261,7 @@ const ligatures = () => { const off = document.documentElement.classList.toggle(
 const C = (group, title, key, run, more = []) => ({ group, title, key, run, more })
 const commands = [
   C('Run', 'Check', 'Mod+R', () => make(false)), C('Run', 'Upload', 'Mod+U', () => make(true)), C('Run', 'Serial monitor', 'Mod+Shift+M', () => panel.show('monitor')),
-  C('Run', 'Costs', null, () => panel.show('costs')), C('Run', 'Choose targets', null, targetsPop), C('Run', 'Choose runtime', null, runtimeMenu), C('Run', 'Describe the runtime', null, describeRuntime),
+  C('Run', 'Costs', null, () => panel.show('costs')), C('Run', 'Show disassembly', 'Alt+4', () => app.disassemble()), C('Run', 'Choose targets', null, targetsPop), C('Run', 'Choose runtime', null, runtimeMenu), C('Run', 'Describe the runtime', null, describeRuntime),
   C('Go to', 'Symbol', 'Mod+P', () => palette('', sources)), C('Go to', 'Symbol in this package', 'Mod+Shift+O', act.outline), C('Go to', 'Declaration, then body', 'F12', () => app.definition()), C('Go to', 'Spec or body', 'Mod+F12', () => app.otherPart(), ['Alt+O']),
   C('Go to', 'References', 'Shift+F12', () => app.references()), C('Go to', 'About this name', 'Mod+I', () => costs.here(app, anchor())), C('Go to', 'Next subprogram', 'Alt+ArrowDown', () => app.step(1)), C('Go to', 'Previous subprogram', 'Alt+ArrowUp', () => app.step(-1)),
   C('Go to', 'Back', isMac ? 'Mod+[' : 'Alt+ArrowLeft', () => app.go(-1)), C('Go to', 'Forward', isMac ? 'Mod+]' : 'Alt+ArrowRight', () => app.go(1)), C('Go to', 'Next problem', 'F8', () => nextProblem(1)), C('Go to', 'Previous problem', 'Shift+F8', () => nextProblem(-1)),
@@ -327,20 +327,20 @@ on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => 
 on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: app.session ? 'People in this session' : 'Share session…', run: share }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, { label: 'Offline and storage', run: storage }, 'line', { label: 'What is real here', run: about }]))
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
 
-const tree = new Tree($('tree'), app, act), panel = new Panel(app, act)
+const tree = new Tree($('tree'), app, act), panel = new Panel(app, act); app.disassemble = key => panel.asm.show(key)
 const boards = act.boards = new Boards(app, { rows: l => panel.push(...l.map(r => ({ ...r, time: since() }))), draw: () => { if (panel.tab === 'monitor' || panel.tab === 'build') panel.render() } })
 const draw = () => { tree.render(); header(app); editorHead(app, act); status(app); crates($('crates'), app, act); if (panel.tab !== 'monitor') panel.render() }
 let frame = 0, choosing = null
 setHome(el => { const r = el?.dataset?.key && [...$('tree').querySelectorAll('[role=treeitem]')].find(x => x.dataset.key === el.dataset.key); r ? r.focus() : app.editor.view.focus() })
 for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => { if (e === 'pagehide' || document.hidden) app.flush() })
 app.on(what => {
-  if (what === 'load') { app.away = false; runNo++; boards.reset(); panel.log = []; panel.only = null; closeAll(); return }      // a running build or upload belongs to the old project
+  if (what === 'load') { app.away = false; runNo++; boards.reset(); panel.log = []; panel.only = null; panel.asm.reset(); closeAll(); return }      // a running build or upload belongs to the old project
   if (what === 'project' && app.project) restoreCrates(app)
   if (!app.project || !app.doc) return
   if (what === 'refs') return panel.show('refs')
   if (what === 'apart') { if (!choosing?.open) choosing = D.apart(app, () => S.connect(app)); return }
   if (what === 'width' || what === 'saved') return status(app)
-  if (what === 'cursor') { editorHead(app, act); return tree.render() }
+  if (what === 'cursor') { editorHead(app, act); panel.asm.follow(); return tree.render() }
   if (what === 'doc' && innerWidth <= 820) side(false, false)
   cancelAnimationFrame(frame); frame = requestAnimationFrame(draw)
 })

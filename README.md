@@ -36,6 +36,7 @@ The first Check or Upload loads the compiler, about 16 MB for one board. Drafts 
 4. In `Main`, change `Healthy : Boolean;` to `Healthy : Boolean := 3;` and press Check. The compiler's message appears at its place.
 5. Undo it, press Check and save the UF2 file for the Pico.
 6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes on each target. The command Costs lists them all. For a program with tasks on the Pico it also compares what each task needs with its stack.
+   "Show disassembly" there, or Alt+4, shows the machine instructions under their source lines, for each target.
 7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
 8. Press Store and choose an empty folder, or open a public repository with Open from Git.
 9. Press + next to Crates, search for `cobs` and add it. Its sources come from GitHub. Write `with COBS;` and press Check.
@@ -94,6 +95,8 @@ GNATprove shows that the lexer (`Tokens`, with `Unicode_Text` and `Unicode_Table
 [experiments/browser-compiler](experiments/browser-compiler/README.md): how the compiler in `compiler/` is built and checked.
 [experiments/serial](experiments/serial/README.md): upload to the Uno with its real bootloaders, and the monitor, in emulators.
 [experiments/libadalang](experiments/libadalang/README.md): Libadalang as WebAssembly, measured for name resolution and refactoring; not used by the page yet.
+`node test/disasm/check.mjs` compares the disassembly with `llvm-objdump` 18.1, for all codes and for every instruction of the images and libraries. After a change of its lists, `node test/disasm/check.mjs write` renews what the unit test expects.
+
 `WORK=... node test/costs/check.mjs` compares the costs with objdump and with the stack measured in the emulators. It needs the folder made by `experiments/native-compiler/setup.sh`, after `experiments/browser-compiler/check.mjs`. `node test/costs/build.mjs FOLDER` builds more programs for it: for the ESP32-C3, which need Espressif's QEMU, and with tasks.
 
 ## Privacy

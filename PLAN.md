@@ -28,7 +28,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico, the Uno and the ESP32-C3, and compares tasks on the Pico with their stacks; compared with emulators, not with a board |
 | Code in the mouse-over looks as in the editor | Same colours, ligatures and layout as the source view, laid out for the width of the pop-up ([details](#code-in-the-mouse-over)) | Works, also in suggestions, previews of refactorings, references, symbol search and merge conflicts |
-| Disassembly view | The machine instructions of a subprogram, next to its source, for each target ([plan](#disassembly-view)) | Planned |
+| Disassembly view | The machine instructions of a subprogram, under its source lines, for each target ([details](#disassembly-view)) | Works for the Pico, the Uno and the ESP32-C3; the same text as `llvm-objdump` |
 | Works without a network | An installable web app that keeps itself and the compiler in the browser; updates only when the person agrees ([details](#offline-web-app)) | Works in Chromium |
 | Shared sessions (stretch goal) | A link opens the host's project in another browser, over WebRTC ([details](#shared-sessions-stretch-goal)) | **Works within one network**, with a link and a reply code; tried only with several browser windows on one computer. Different networks need a relay |
 
@@ -87,7 +87,7 @@ data/          package specs from ada-machine, sample projects, facts about the 
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 256 KB for `costs` and 321 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error. A module can contain units of another one, which its file `uses` lists: `ada/build/` has the lexer of `ada/language/`.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 65 KB compressed with the runtime for a small one, 430 KB for `costs` and 321 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error. A module can contain units of another one, which its file `uses` lists: `ada/build/` has the lexer of `ada/language/`.
 
 **Decided on 2026-12-25: in the product, the business logic is written in Ada and compiled to WebAssembly. Only the interface may be TypeScript.**
 
@@ -312,23 +312,28 @@ The runtime menu shows one line per runtime. That is enough to choose if you kno
 
 ## Disassembly view
 
-Shows what the compiler made of a subprogram. Planned, not started.
+Shows what the compiler made of a subprogram. **Works for the Pico, the Uno and the ESP32-C3**, tested in Chromium.
 
-- **Where:** a tab in the panel below the source, for the subprogram at the cursor. "Show disassembly" opens it from the command palette, by a shortcut, and from the costs in the mouse-over. With several targets selected there is one view for each, chosen as in the costs.
-- **What it shows:** address, bytes and instruction, grouped under the source line they come from. Calls, jumps and addresses of data carry the names used in the program, and a click follows them. Registers of the chip carry their names from Ada Machine's register packages, where the address is known.
-- **Moves with the source:** the cursor in the source marks its instructions, and a click on an instruction marks its line. Code of an inlined subprogram names where it comes from. An optimized line can have instructions in several places, and all of them are marked.
-- **From the last build:** the view reads the image that would be uploaded, so it shows exactly what runs on the board. After an edit it says that it is out of date, as the costs do. The start code and the runtime can be shown too, without source if there is none.
-- **How:** the `costs` module already reads the image, its symbols and its line numbers, and recognizes the instructions that change the stack or the flow. It gets a full decoder in Ada for the three instruction sets: Thumb of the Cortex-M0+, AVR and RV32IMC. The compiler needs no larger download, and the view works offline.
-- **Also useful:** clock cycles per instruction where the manuals give a fixed number; copying the listing as text; comparing it with the build before, to see what a change did.
+- **Where:** a tab in the panel below the source, for the subprogram at the cursor. "Show disassembly" opens it from the command palette, with Alt+4, and from the costs in the mouse-over. With several targets selected there is one view for each, chosen as in the costs. If a subprogram exists only inlined, the view shows one that holds it and says so.
+- **What it shows:** address, bytes and instruction, grouped under the source line they come from. Calls, jumps, constants behind the code and variables of the project carry their names, and a click follows them; Back returns. Registers of the chip carry their names from Ada Machine's register packages in the pack of the board, for example `UART0.UARTCR`, where the address is known: the values of registers are followed from one instruction to the next. In a subprogram with a table of jumps they are not followed, so fewer names appear there.
+- **Moves with the source:** the cursor in the source marks its instructions, and a click or Enter on an instruction marks its line. Code of an inlined subprogram names the way it came. If a line has instructions in several places, all are marked, and a button goes from one to the next. This works by words, not by line numbers, because the editor's layout differs from the one that is compiled. When a package has other words than at the build, nothing is marked in it.
+- **From the last build:** the view reads the linked ELF file from which the image is made. After an edit it says that it is out of date, as the costs do. Start code, runtime and crates can be chosen from a list.
+- **How:** the Ada module `costs` has a full decoder for Thumb as on the Cortex-M0+, AVR as on the ATmega328P, and RV32IMC (`ada/costs/decoder.ads`), and puts the instructions under their lines (`listings.ads`). It has grown from about 270 to 430 KB compressed. The compiler needs no larger download, and the view works offline.
+- **Clock cycles:** for the Uno, from the AVR Instruction Set Manual (Microchip DS40002198B, tables 5-2 to 5-6, column AVRe). Branches, skips, `spm` and `sleep` have none, because they do not take one fixed number. Loads and stores are for internal memory. The Pico and the ESP32-C3 have none: both read code through a cache, and no table of the ESP32-C3's core was found to cite.
+- **Copying** gives the listing as text, with source lines and names.
+- **Large subprograms:** lines are put on the page in parts. Decoding is one step: about 0.35 s of processor time for 30,000 instructions, and less than 0.1 s for the largest subprogram of the samples. The page does not react during that step.
+- **Missing source lines:** crates and runtime libraries are compiled without line information, so their own subprograms have none; where they are inlined into the project, the lines are there. Adding them would mean building the packs again with `-g`. The images are the same as before.
 - **Not included:** stepping through the program or reading registers on the board. That needs a debugger, which is not planned.
-- **Tests:** every instruction of all example images is decoded and compared with `llvm-objdump`, as is every possible 16-bit code. Codes that are not instructions are shown as data and never stop the view.
+- **Tests:** `test/disasm/check.mjs` compares with `llvm-objdump` 18.1.3 (`-d -z`, for Thumb `--triple=thumbv6m-none-eabi --mcpu=cortex-m0plus`, for AVR `--mcpu=atmega328p`, for RISC-V `--mattr=+m,+c`): every 16-bit code, a systematic and a seeded random choice of 32-bit codes, and every instruction of the sample images, of further test programs and of ELF files with the whole runtime libraries. `test/disasm.test.mjs` needs no `llvm-objdump`: it compares with sums of its output in `test/disasm/expected.json`, and checks listings of real builds.
+- **Differences from `llvm-objdump`:** white space; names in `<>` and remarks behind `@`, which the view gives in its own way; data between code, which is shown as `.word` and `.short` in other portions; and on AVR a code that is no instruction takes two bytes here, not four. Code at odd addresses, which cannot run, is not decoded; it occurs only in the test file with the Uno's whole library.
+- **Open:** comparing with the build before, to see what a change did.
 
 ## Offline web app
 
 The page is a web app that can be installed and works without a network. A service worker answers requests from a copy in the browser. **Works, tested in Chromium only**, under the address of a project site (`/ada-web-ide/`); the service worker's rules also for a site at the root. Not tried: the published site itself, Firefox, Safari, installing by hand, uploading with the network off.
 
 - **Installing:** a manifest with name, icons and colours. Chrome and Edge can then open the IDE in its own window. The icons are scaled up from the logo of 192 pixels, so the large ones are a little soft.
-- **Kept after the first visit:** the page, the Ada modules, the fonts and the crate list, 6.2 MB.
+- **Kept after the first visit:** the page, the Ada modules, the fonts and the crate list, 7.1 MB.
 - **Kept after first use, or with "Make available offline":** the compiler, 14.1 MB, and the library of each board and runtime, 0.4 to 2.1 MB. The dialog "Offline and storage" shows the size first. The button also asks the browser for lasting storage; the dialog says whether it agreed.
 - **Works offline:** editing, analysis, refactoring, building, folders on disk, and crates that were already fetched. Uploading and the monitor need nothing from the network either.
 - **Needs a network, and says so:** Git hosts, new crates, shared sessions, and a compiler that is not kept yet. Changes to a project from a Git host stay in the browser until they can be committed. "Offline" appears at the bottom.
@@ -369,7 +374,7 @@ The page is a web app that can be installed and works without a network. A servi
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([details](#offline-web-app)). **Done in Chromium, except for an upload with the network off and a try on the published site** |
 | 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([more](#descriptions-of-the-runtimes)). **Done for the runtimes the IDE contains** |
 | 11. Code in the mouse-over | A declaration in the pop-up has the same colours, fonts and layout as in an editor of that width ([details](#code-in-the-mouse-over)). **Done** |
-| 12. Disassembly view | For each subprogram of the last build, its instructions with addresses, names and source lines, the same as `llvm-objdump` decodes ([plan](#disassembly-view)) |
+| 12. Disassembly view | For each subprogram of the last build, its instructions with addresses, names and source lines, the same as `llvm-objdump` decodes ([details](#disassembly-view)). **Done for all three boards.** Open: comparing with the build before |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
 
 ## Licences

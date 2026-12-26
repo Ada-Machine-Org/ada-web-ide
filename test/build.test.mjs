@@ -54,7 +54,7 @@ function same(a, b, what, warm) {
   if (warm) for (const x of [a, b]) { x.calls.sort(); x.steps = x.steps.map(s => s[0]).sort() }
   assert.deepEqual(a.steps, b.steps, what); assert.deepEqual(a.calls.map(c => c.slice(0, 3000)), b.calls.map(c => c.slice(0, 3000)), what); assert.ok(a.calls.every((c, i) => c === b.calls[i]), what)
   for (const f of ['image', 'file', 'elf']) { assert.equal(!!a.r[f], !!b.r[f], what); if (a.r[f]) assert.ok(bytes(a.r[f]).equals(bytes(b.r[f])), `${what}: ${f}`) }
-  const rest = ({ image, file, elf, ...x }) => plain(x); assert.deepEqual(rest(a.r), rest(b.r), what)
+  const rest = ({ image, file, elf, registers, ...x }) => plain(x); assert.deepEqual(rest(a.r), rest(b.r), what)
 }
 async function compare(what, name, prog, units = [new Map(), new Map()]) {
   const k = await kit(name), warm = units[0].size > 0, a = await outcome(old.build, k, name, prog, units[0]), b = await outcome(now.build, k, name, prog, units[1]); same(b, a, what, warm); assert.deepEqual([...units[1].keys()].sort(), [...units[0].keys()].sort(), what); return b.r

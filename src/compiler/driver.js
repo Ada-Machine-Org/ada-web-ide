@@ -51,7 +51,10 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   if (end.misfit) throw new Misfit(end.misfit.text, end.misfit.title)
   if (end.failed) throw failed.get(end.failed)
   if (end.wrong) throw new Error(end.wrong)
-  const { image: length, ...result } = end.made, elf = made['/main.elf'], done = { ...result, elf, times, memory }
+  // For the disassembly: the text of any file the compiler read, and the chip's register packages.
+  const source = path => { const s = sources[path] ?? library.get(path); return s == null ? null : typeof s === 'string' ? s : new TextDecoder().decode(s) }
+  const registers = [...library.map.keys(), ...Object.keys(sources)].filter(f => /^\/(lib|crates)\/[^/]*_pac-[^/]*\.ads$/.test(f)).map(source)
+  const { image: length, ...result } = end.made, elf = made['/main.elf'], done = { ...result, elf, source, registers, times, memory }
   if (length === undefined) { const image = (await load('esp')).exchange('image', null, elf).data; return { ...done, image, file: image, flash: image.length } }
   return { ...done, image: bytes.slice(0, length), file: bytes.slice(length) }
 }
