@@ -8,10 +8,11 @@
 --  writing Count. What stands behind Count has no meaning, but is always a value of Element.
 --  Append may move the elements: whoever holds a renaming or an address of one must not use it afterwards.
 --
---  SPARK: a generic is proved in its instances. Those within Tokens are proved, so the body has no run-time error
---  there and keeps its postconditions. The body runs without checks in all instances, also those of units that are
---  not proved. For them only the preconditions are checked, at run time. Whoever writes Count or Data has to leave
---  a list that is valid (Is_Valid). Not covered: that there is memory enough; Append raises Storage_Error if not.
+--  SPARK: a generic is proved in its instances. Those within Tokens, Syntax, Paragraphs and Text_Edits are proved, so
+--  the body has no run-time error there and keeps its postconditions. The body runs without checks in all instances,
+--  also those of units that are not proved. For them only the preconditions are checked, at run time. Whoever writes
+--  Count or Data has to leave a list that is valid (Is_Valid). Not covered: that there is memory enough; Append raises
+--  Storage_Error if not.
 generic
    type Element is private;
 package Growing with SPARK_Mode is

@@ -110,12 +110,36 @@ package Syntax with SPARK_Mode is
 
    Max_Indent : constant := 3;  --  of a part
 
+   --  Nothing, or within Tokens tokens
+   function Is_Within (Tokens : Natural; R : Token_Range) return Boolean is
+     (R.First in -1 .. Tokens - 1 and then R.Last in -1 .. Tokens)
+   with Ghost;
+
    --  What Is_Linked says about part X, in a tree of Tokens tokens, Items items and Parts parts
    function Is_Part (Tokens, Items, Parts : Natural; X : Part) return Boolean is
      (X.Next < Parts
         and then X.First < Items
         and then X.Indent <= Max_Indent
+        and then Is_Within (Tokens, X.End_Name)
         and then (X.Is_List or else (X.Line.First in 0 .. Tokens - 1 and then X.Line.Last in 1 .. Tokens)))
+   with Ghost;
+
+   --  The same about item X
+   function Is_Item (Tokens, Items, Parts : Natural; X : Item) return Boolean is
+     (X.A in 0 .. Tokens - 1
+        and then X.B in 0 .. Tokens
+        and then X.Start in -1 .. Tokens - 1
+        and then X.Label in -1 .. Tokens - 1
+        and then X.What in -1 .. Tokens - 1
+        and then X.Generic_At in -1 .. Tokens - 1
+        and then X.Is_At in -1 .. Tokens - 1
+        and then X.Begin_At in -1 .. Tokens - 1
+        and then X.End_At in -1 .. Tokens - 1
+        and then Is_Within (Tokens, X.Name)
+        and then Is_Within (Tokens, X.Head)
+        and then X.Parts < Parts
+        and then X.Last_Part < Parts
+        and then X.Next < Items)
    with Ghost;
 
    --  No index in a tree leads out of its list. This holds for all items, also for those that nothing refers to.
@@ -124,12 +148,7 @@ package Syntax with SPARK_Mode is
         and then Part_Lists.Is_Valid (Parts)
         and then First < Items.Count
         and then Parts.Count > 0
-        and then (for all I in 1 .. Items.Count - 1 =>
-                    Items.Data (I).A in 0 .. Tokens - 1
-                      and then Items.Data (I).Start in -1 .. Tokens - 1
-                      and then Items.Data (I).Parts < Parts.Count
-                      and then Items.Data (I).Last_Part < Parts.Count
-                      and then Items.Data (I).Next < Items.Count)
+        and then (for all I in 1 .. Items.Count - 1 => Is_Item (Tokens, Items.Count, Parts.Count, Items.Data (I)))
         and then (for all I in 1 .. Parts.Count - 1 => Is_Part (Tokens, Items.Count, Parts.Count, Parts.Data (I))))
    with Ghost;
 
@@ -164,6 +183,8 @@ package Syntax with SPARK_Mode is
 
    --  Also frees Source. T is empty then.
    procedure Free (T : in out Tree)
-   with Always_Terminates, Post => Is_Valid (T);
+   with
+     Always_Terminates,
+     Post => Is_Valid (T) and then T.Items.Count = 0 and then T.Parts.Count = 0 and then T.First = 0;
 
 end Syntax;

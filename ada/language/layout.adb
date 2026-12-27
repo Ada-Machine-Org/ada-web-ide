@@ -622,8 +622,8 @@ package body Layout is
             end case;
          end if;
          Assigned := First (A, M, Marks, Assigns);
-         Colon_At := First (A, Or_Else (Assigned, M), Marks, Colons);
          Renamed := First (A, M, Keyword_Marks, [K_Renames => True, others => False]);
+         Colon_At := First (A, Or_Else (Assigned, Or_Else (Renamed, M)), Marks, Colons);
          if Assigned /= None then
             return
               Grouped
@@ -683,7 +683,8 @@ package body Layout is
          if E = A then
             return Tail;
          end if;
-         if (W in K_With | K_Use or else (W in K_Limited | K_Private and then Is_Kw (A + 1, K_With)))
+         if (W in K_With | K_Use
+               or else (W in K_Limited | K_Private and then A + 1 < E and then Is_Kw (A + 1, K_With)))
               and then not Is_Subprogram
          then
             K := A;
@@ -691,7 +692,7 @@ package body Layout is
                M    : constant Natural := Mark;
                Head : Node := Nothing;
             begin
-               while Is_Kw (K) loop
+               while K < E and then Is_Kw (K) loop
                   Head := (if K > A then List ([Head, Blank, Atom (K)]) else Atom (K));
                   K := K + 1;
                end loop;
@@ -968,6 +969,12 @@ package body Layout is
       Done    : Text_Edits.Place;  --  so far the text is laid out
       Any     : Boolean := False;
 
+      --  Not every line that the parser takes is one that the document describes completely, such as one with a stray
+      --  token in a case expression. Edits would then delete a token or write it twice. So all are given up unless
+      --  each token and comment is printed once and in the order of the text.
+      Tokens_Done, Comments_Done : Natural := 0;
+      In_Order                   : Boolean := True;
+
       procedure New_Line (Indent : Natural; Is_Blank : Boolean := False) is
       begin
          Waiting := (Breaks => (if Is_Blank then 2 else 1), Blanks => Indent, Dashes => False);
@@ -986,6 +993,10 @@ package body Layout is
       --  The piece of text From .. To - 1, with the gap ahead of it. The text itself changes only if it is a keyword.
       procedure Emit (From, To, At_Unit, Length : Natural; Is_Keyword : Boolean := False; Word : Words := No_Word) is
       begin
+         if From < Done.Byte then
+            In_Order := False;
+            return;
+         end if;
          if not Any then
             Waiting.Breaks := 0;
          end if;
@@ -1045,6 +1056,7 @@ package body Layout is
          Limit     : Natural;
          Start     : Natural;  --  Line_Column behind the comments
       begin
+         Comments_Done := Comments_Done + (L.Last - L.First);
          Paragraphs.Read (S, L, Prose);
          if Own then
             if not Is_Fresh then
@@ -1140,6 +1152,7 @@ package body Layout is
                   if Must_Break then
                      New_Line (F.Indent);
                   end if;
+                  Tokens_Done := Tokens_Done + 1;
                   declare
                      X : Tokens.Token renames S.List.Data (D.A);
                   begin
@@ -1204,6 +1217,10 @@ package body Layout is
       --  One line feed ends the text, unless it is empty.
       Waiting := (Breaks => Boolean'Pos (Any), others => <>);
       Text_Edits.Replace_White_Space (S.Text.all, Done, (S.Text'Length, S.Units), Waiting, Keep, Result);
+      if not In_Order or else Tokens_Done /= S.List.Count or else Comments_Done /= S.Comments.Count then
+         Edit_Lists.Clear (Result.List);
+         Character_Lists.Clear (Result.Inserted);
+      end if;
    end Print;
 
    procedure Format (T : in out Syntax.Tree; Width : Integer; Keep : Integer; Result : in out Edits) is

@@ -222,7 +222,7 @@ package body Syntax with SPARK_Mode is
       procedure New_Item (Kind : Item_Kinds; A : Natural; B : Natural := 0; I : out Positive)
       with
         Always_Terminates,
-        Pre  => Is_Sound and then A < Size and then Items.Count < Item_Lists.Max_Count,
+        Pre  => Is_Sound and then A < Size and then B <= Size and then Items.Count < Item_Lists.Max_Count,
         Post => Is_Sound and then I = Items.Count - 1 and then Items.Count = Items.Count'Old + 1
       is
       begin
@@ -849,6 +849,7 @@ package body Syntax with SPARK_Mode is
         Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
       is
          Begin_At : Natural;
+         End_At   : Natural;
       begin
          New_Item (Kind, A, I => I);
          Add_Line (I, A, Is_At + 1);
@@ -860,11 +861,12 @@ package body Syntax with SPARK_Mode is
          Begin_At := P;
          Keyword_Line (I);
          Handled (I, Statements);
+         End_At := P;
          Closing (I, No_Word, Name, A);
          Items.Data (I).B := P;
          Items.Data (I).Is_At := Is_At;
          Items.Data (I).Begin_At := Begin_At;
-         Items.Data (I).End_At := Parts.Data (Items.Data (I).Last_Part).Line.First;
+         Items.Data (I).End_At := End_At;
       end Read_Body;
 
       --  P can be behind the end of the text, after `not`.
@@ -1671,6 +1673,7 @@ package body Syntax with SPARK_Mode is
       Tokens.Free (T.Source);
       Item_Lists.Free (T.Items);
       Part_Lists.Free (T.Parts);
+      T.First := 0;
    end Free;
 
 end Syntax;

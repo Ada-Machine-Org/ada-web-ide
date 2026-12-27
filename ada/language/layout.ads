@@ -31,6 +31,8 @@ package Layout is
    --  Lays the text out for Width columns. White space around the position Keep, in UTF-16 units, is left alone; -1 is
    --  none.
    --  Replaces what Result held; no edits if the text is laid out already. T stays as it is.
+   --  No edits either if they would lose a token or a comment or write one twice, which some texts lead to that the
+   --  parser takes although they are not Ada.
    --  Width counts UTF-16 units; less than 24 is taken for 24. Tokens are never broken, so lines can be longer.
    --  Keep is the cursor of somebody who is typing: the white space between two tokens or words that holds it stays if
    --  there is a line break in it. White space within a line is laid out all the same, and so is the one that ends at

@@ -26,6 +26,8 @@ const sorted = o => Array.isArray(o) ? o.map(sorted) : o && typeof o === 'object
 // Where the Ada version is right and the JavaScript one was not. Such texts have tests of their own below, and are not compared:
 // a line feed as a character literal, a number of 80 or more characters, an underscore in an exponent.
 const CORRECTED = /'\n'|\d[\w.#]{79}|[eE][+-]?\d+_\d/
+/** Do edits keep each token? They have to be in the order of the text, and replace only white space, dashes of comments and the case of a word. */
+const keepsTokens = (src, edits) => !edits || edits.every((e, i) => { const was = src.slice(e.from, e.to); return e.from <= e.to && (!i || edits[i - 1].to <= e.from) && (/^(?:\s|--)*$/.test(was) || was.toLowerCase() === e.insert) })
 /** These separators were illegal characters. The reference gets blanks in their place, outside of strings and comments. */
 function spaced(src) {
   if (!/[\v\x85\xa0]/.test(src)) return src
@@ -39,7 +41,11 @@ function compare(name, text, widths, keep = -1) {
   const { tailBlank, ...lexed } = OldSyntax.lex(src); same(Syntax.lex(src), lexed, `lex ${name}`, src)
   same(sorted(Syntax.parse(src)), sorted(OldSyntax.parse(src)), `parse ${name}`, src)
   const d = declarations(OldModel.declare(src, {}), Model.declare(src, {})); if (d) assert.fail(`declarations of ${name}\n${JSON.stringify(src.slice(0, 2000))}\n${d}`)
-  for (const w of widths) same(Format.formatEdits(src, w, keep), OldFormat.formatEdits(src, w, keep), `format ${name} for ${w}, keeping ${keep}`, src)
+  for (const w of widths) {
+    const edits = Format.formatEdits(src, w, keep), old = OldFormat.formatEdits(src, w, keep), what = `format ${name} for ${w}, keeping ${keep}`
+    assert.ok(keepsTokens(src, edits), `${what}: a token lost or doubled\n${JSON.stringify(src.slice(0, 2000))}`)
+    if (keepsTokens(src, old)) same(edits, old, what, src)  // the reference loses or doubles some
+  }
 }
 
 test('samples: same tokens, tree and layout at every width', () => {
@@ -86,6 +92,21 @@ test('every kind of nesting up to the limit and beyond, complete and cut off at 
     if (n * (/^generic/.test(open) ? 2 : 1) > 200) assert.match(e, /nested too deeply/, what); else if (k) assert.ok(!/nested too deeply/.test(e), what); else assert.notEqual(e, '', what)
   }
   for (const end of ['select A; then', 'select A; then abort', 'not', 'not overriding', 'generic', 'private', 'for X use record', 'type T is record case', 'declare package P is when', 'end', 'end if', 'A : loop']) compare(`the text ends after ${end}`, end, [79])
+})
+test('layout writes each token once, also where the parser takes what is not legal', () => {
+  // A with clause in a private part, and a colon behind `renames`, as they turn up while somebody types
+  for (const [src, laid] of [
+    ['package P is private with A; X : T; end P;', 'package P is\nprivate\n   with A;\n   X : T;\nend P;\n'],
+    ['protected P is private limited with A; end P;', 'protected P is\nprivate\n   limited with A;\nend P;\n'],
+    ['package P is private --  note\nwith A; end P;', 'package P is\nprivate  --  note\n   with A;\nend P;\n'],
+    ['null renames: X;', 'null renames : X;\n'],
+    ['private with A; package P is end P;', 'private with A;\npackage P is\nend P;\n'],
+  ]) { assert.equal(Format.format(src), laid); assert.equal(Format.format(laid), laid) }
+})
+test('layout leaves a text alone if it would lose a token', () => {
+  // Somebody is about to type the first `when`; the old version deleted what stands there instead.
+  for (const src of ['X := (case Y is 1 => 2, when others => 3);', 'X := (case Y is : when 1 => 2);']) assert.deepEqual(Format.formatEdits(src), [])
+  assert.equal(Format.format('X:=(case Y is when 1=>2,when others=>3);'), 'X := (case Y is when 1 => 2, when others => 3);\n')
 })
 test('an accept statement belongs to the entry with the same parameters', () => {
   const linked = (entries, code, name) => {                 // tokens of the spec that count as the same symbol as the first `name` of the accept statement
