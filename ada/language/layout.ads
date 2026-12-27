@@ -1,7 +1,7 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
-with Growing;
 with Syntax;
+with Text_Edits;
 
 --  The formatter. It never changes what the program says: it only decides the white space between tokens, the case of
 --  keywords and where a paragraph of a comment wraps. The call format of Language uses it, for src/ada/format.js.
@@ -10,29 +10,20 @@ with Syntax;
 --
 --  First the syntax tree becomes a document (package Documents), which says where lines may break and what belongs
 --  together. Then the document is printed for the width, and what differs from the text becomes an edit.
+--
+--  All that reads the bytes of the text or writes edits is in Paragraphs and Text_Edits, which are proved. This package
+--  and Documents are not, and keep their run-time checks.
 package Layout is
 
    --  Text is stored in this layout, whatever the width of the view. src/ada/format.js has the same constant and
    --  passes the width with each call; no Ada unit reads this one.
    Canonical_Width : constant := 79;
 
-   --  Replaces the bytes From .. To - 1 by the Length characters of Inserted that start at Text.
-   --  All count from 0, and From_Unit and To_Unit are From and To in UTF-16 units. From = To if something is only
-   --  inserted.
-   type Edit is record
-      From, To           : Natural;
-      From_Unit, To_Unit : Natural;
-      Text, Length       : Natural;
-   end record;
-   package Edit_Lists is new Growing (Edit);
-   package Character_Lists is new Growing (Character);
-
-   --  The edits are in the order of the text and do not overlap; all positions are those of the text as it was. What is
-   --  inserted is ASCII: line feeds, blanks, dashes and keywords.
-   type Edits is limited record
-      List     : Edit_Lists.List;
-      Inserted : Character_Lists.List;
-   end record;
+   --  The result, with names that are shorter for those who use it
+   package Edit_Lists renames Text_Edits.Edit_Lists;
+   package Character_Lists renames Text_Edits.Character_Lists;
+   subtype Edit is Text_Edits.Edit;
+   subtype Edits is Text_Edits.Edits;
 
    --  No syntax error. T must come from Syntax.Parse; after Tokens.Read alone there are no problems of the parser yet.
    function Can_Format (T : Syntax.Tree) return Boolean is (T.Source.Problems.Count = 0);

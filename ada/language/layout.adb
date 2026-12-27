@@ -1,9 +1,10 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Documents;
 use Documents;
+with Growing;
+with Paragraphs;
 with Tokens;
 use Tokens;
-with Unicode_Text;
 
 package body Layout is
 
@@ -933,20 +934,6 @@ package body Layout is
    --  From the document to edits --
    --------------------------------
 
-   --  A word of a comment
-   type Word is record
-      From, To, At_Unit, Length : Natural;
-      Is_Mark                   : Boolean;
-   end record;
-   package Word_Lists is new Growing (Word);
-
-   type Paragraph is record
-      First, Last : Natural;  --  words First .. Last - 1; none if it keeps its text
-      Comment     : Natural;
-      Blank       : Boolean;
-   end record;
-   package Paragraph_Lists is new Growing (Paragraph);
-
    --  Printing does not call itself but keeps what is still to be laid out on a stack, the next one on top. So it can
    --  look at what will follow; see Rest.
    type Frame is record
@@ -958,25 +945,8 @@ package body Layout is
    package Frame_Lists is new Growing (Frame);
 
    --  Only used during Print; they are here so that their memory is used again.
-   Frames        : Frame_Lists.List;
-   Comment_Words : Word_Lists.List;
-   Paragraphs    : Paragraph_Lists.List;
-
-   --  A word that starts an item of a list, so it may never begin a line by accident: - * + and U+2022, and one or two
-   --  letters or digits with a point or parenthesis behind them, as in 1. or (a)
-   function Is_List_Mark (W : String) return Boolean is
-      A : constant Integer := W'First + Boolean'Pos (W (W'First) = '(');
-   begin
-      return
-        W = "-"
-          or else W = "*"
-          or else W = "+"
-          or else W = Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A2#)
-          or else  --  •
-          (W'Last - A in 1 .. 2
-             and then W (W'Last) in '.' | ')'
-             and then (for all I in A .. W'Last - 1 => W (I) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_'));
-   end Is_List_Mark;
+   Frames : Frame_Lists.List;
+   Prose  : Paragraphs.Prose;  --  the comments that are printed just now
 
    --  Goes through the document once and writes the edits. White space is not written when a node asks for it, but kept
    --  until the next piece of text: a later line break replaces what was waiting, so no line ends in blanks. Then the
@@ -994,63 +964,13 @@ package body Layout is
       Must_Break  : Boolean := False;  --  after a comment
       Is_Fresh    : Boolean := True;  --  nothing on the line yet
 
-      --  White space that waits for the next piece of text: line breaks, blanks, and
-      --  perhaps the start of a comment line
-      Breaks, Blanks : Natural := 0;
-      Dashes         : Boolean := False;
-
-      Done, Done_Unit : Natural := 0;  --  so far the text is laid out
-      Any             : Boolean := False;
-
-      procedure Insert (C : Character) is
-      begin
-         Character_Lists.Append (Result.Inserted, C);
-      end Insert;
-
-      --  An edit whose text has just been inserted, from Text on
-      procedure Edit_To (From, To, From_Unit, To_Unit, Text : Natural) is
-      begin
-         Edit_Lists.Append (Result.List, (From, To, From_Unit, To_Unit, Text, Result.Inserted.Count - Text));
-      end Edit_To;
-
-      --  Replaces the white space from Done to To, and the dashes of a comment line in it, by what waits; not if it is
-      --  the same, or if it holds Keep and a line break
-      procedure Gap (To, To_Unit : Natural) is
-         Length : constant Natural := Breaks + Blanks + (if Dashes then 4 else 0);
-         Start  : constant Natural := Result.Inserted.Count;
-
-         function Is_Same return Boolean is
-           (To - Done = Length
-              and then (for all I in 1 .. Breaks => S.Text (Done + I) = ASCII.LF)
-              and then (for all I in Breaks + 1 .. Breaks + Blanks => S.Text (Done + I) = ' ')
-              and then (not Dashes or else S.Text (To - 3 .. To) = "--  "));
-      begin
-         if Is_Same
-              or else (Keep >= Done_Unit
-                         and then Keep < To_Unit
-                         and then (for some I in Done + 1 .. To => S.Text (I) = ASCII.LF))
-         then
-            return;
-         end if;
-         for I in 1 .. Breaks loop
-            Insert (ASCII.LF);
-         end loop;
-         for I in 1 .. Blanks loop
-            Insert (' ');
-         end loop;
-         if Dashes then
-            for C of String'("--  ") loop
-               Insert (C);
-            end loop;
-         end if;
-         Edit_To (Done, To, Done_Unit, To_Unit, Start);
-      end Gap;
+      Waiting : Text_Edits.White_Space;  --  for the next piece of text
+      Done    : Text_Edits.Place;  --  so far the text is laid out
+      Any     : Boolean := False;
 
       procedure New_Line (Indent : Natural; Is_Blank : Boolean := False) is
       begin
-         Breaks := (if Is_Blank then 2 else 1);
-         Blanks := Indent;
-         Dashes := False;
+         Waiting := (Breaks => (if Is_Blank then 2 else 1), Blanks => Indent, Dashes => False);
          Column := Indent;
          Line_Column := Indent;
          Must_Break := False;
@@ -1059,7 +979,7 @@ package body Layout is
 
       procedure Skip (N : Natural) is
       begin
-         Blanks := Blanks + N;
+         Waiting.Blanks := Waiting.Blanks + N;
          Column := Column + N;
       end Skip;
 
@@ -1067,25 +987,15 @@ package body Layout is
       procedure Emit (From, To, At_Unit, Length : Natural; Is_Keyword : Boolean := False; Word : Words := No_Word) is
       begin
          if not Any then
-            Breaks := 0;
+            Waiting.Breaks := 0;
          end if;
-         Gap (From, At_Unit);
-         if Is_Keyword and then S.Text (From + 1 .. To) /= Image (Word) then
-            declare
-               Start : constant Natural := Result.Inserted.Count;
-            begin
-               for C of Image (Word) loop
-                  Insert (C);
-               end loop;
-               Edit_To (From, To, At_Unit, At_Unit + Length, Start);
-            end;
+         Text_Edits.Replace_White_Space (S.Text.all, Done, (From, At_Unit), Waiting, Keep, Result);
+         Done := (To, At_Unit + Length);
+         if Is_Keyword then
+            Text_Edits.Replace_Keyword (S.Text.all, (From, At_Unit), Done, Word, Result);
          end if;
-         Done := To;
-         Done_Unit := At_Unit + Length;
          Any := True;
-         Breaks := 0;
-         Blanks := 0;
-         Dashes := False;
+         Waiting := (others => <>);
          Column := Column + Length;
          Is_Fresh := False;
       end Emit;
@@ -1126,52 +1036,6 @@ package body Layout is
          end loop;
       end Push_Parts;
 
-      --  Splits comments L into Paragraphs and Comment_Words, and joins lines of prose. A paragraph ends ahead of an
-      --  empty line, a verbatim comment, and a line that begins with the mark of a list.
-      procedure Read_Paragraphs (L : Slice) is
-      begin
-         Word_Lists.Clear (Comment_Words);
-         Paragraph_Lists.Clear (Paragraphs);
-         for I in L.First .. L.Last - 1 loop
-            declare
-               C                 : Comment renames S.Comments.Data (I);
-               From              : constant Natural := Comment_Words.Count;
-               K                 : Natural := C.From + 3;  --  behind the dashes, in S.Text
-               U                 : Natural := C.At_Unit + 2;
-               Start, Start_Unit : Natural;
-            begin
-               if not C.Verbatim then
-                  while K <= C.To loop
-                     if Unicode_Text.Space_At (S.Text.all, K) > 0 then
-                        K := K + Unicode_Text.Space_At (S.Text.all, K);
-                        U := U + 1;  --  white space has one unit
-                     else
-                        Start := K;
-                        Start_Unit := U;
-                        while K <= C.To and then Unicode_Text.Space_At (S.Text.all, K) = 0 loop
-                           U := U + Unicode_Text.Units (S.Text (K));
-                           K := K + 1;
-                        end loop;
-                        Word_Lists.Append
-                          (Comment_Words,
-                           (Start - 1, K - 1, Start_Unit, U - Start_Unit, Is_List_Mark (S.Text (Start .. K - 1))));
-                     end if;
-                  end loop;
-               end if;
-               if not C.Verbatim
-                    and then Paragraphs.Count > 0
-                    and then not C.Blank
-                    and then Paragraphs.Data (Paragraphs.Count - 1).Last > Paragraphs.Data (Paragraphs.Count - 1).First
-                    and then not Comment_Words.Data (From).Is_Mark
-               then
-                  Paragraphs.Data (Paragraphs.Count - 1).Last := Comment_Words.Count;
-               else
-                  Paragraph_Lists.Append (Paragraphs, (From, Comment_Words.Count, I, C.Blank));
-               end if;
-            end;
-         end loop;
-      end Read_Paragraphs;
-
       --  With Own on lines of their own, indented by Base. Otherwise behind the code if there is one paragraph that
       --  fits there, else on the next line, Hang columns to the right of where this one starts. Tokens takes comments
       --  that hang this way as trailing ones again.
@@ -1181,27 +1045,25 @@ package body Layout is
          Limit     : Natural;
          Start     : Natural;  --  Line_Column behind the comments
       begin
-         Read_Paragraphs (L);
+         Paragraphs.Read (S, L, Prose);
          if Own then
             if not Is_Fresh then
                New_Line (Base);
             end if;
          else
             declare
-               P      : Paragraph renames Paragraphs.Data (0);
+               P      : Paragraphs.Paragraph renames Prose.List.Data (0);
                Length : Natural := 3;
             begin
                if P.First = P.Last then
                   Length := S.Comments.Data (P.Comment).Length;
                else
                   for I in P.First .. P.Last - 1 loop
-                     Length := Length + 1 + Comment_Words.Data (I).Length;
+                     Length := Length + 1 + Prose.Words.Data (I).Length;
                   end loop;
                end if;
-               if Paragraphs.Count = 1 and then not Is_Fresh and then Column + 2 + Length <= Width then
-                  Breaks := 0;
-                  Blanks := 2;
-                  Dashes := False;
+               if Prose.List.Count = 1 and then not Is_Fresh and then Column + 2 + Length <= Width then
+                  Waiting := (Blanks => 2, others => <>);
                   Column := Column + 2;
                   Indent := Column;
                   Is_Inline := True;
@@ -1215,9 +1077,9 @@ package body Layout is
          end if;
          Limit := (if Is_Inline then Endless else Natural'Min (Width, Natural'Max (Comment_Max, Indent + 30)));
          Start := (if Own then Indent else Line_Column);
-         for I in 0 .. Paragraphs.Count - 1 loop
+         for I in 0 .. Prose.List.Count - 1 loop
             declare
-               P : Paragraph renames Paragraphs.Data (I);
+               P : Paragraphs.Paragraph renames Prose.List.Data (I);
                C : Comment renames S.Comments.Data (P.Comment);
             begin
                if I > 0 then
@@ -1230,20 +1092,18 @@ package body Layout is
                   Skip (2);
                   for J in P.First .. P.Last - 1 loop
                      declare
-                        W    : Word renames Comment_Words.Data (J);
+                        W    : Paragraphs.Word renames Prose.Words.Data (J);
                         Need : Natural := W.Length;  --  with the marks behind it, which have to stay on its line
                      begin
                         if J > P.First then
                            --  A mark of a list must not start a line, or it would
                            --  become one on the next pass.
                            for Q in J + 1 .. P.Last - 1 loop
-                              exit when not Comment_Words.Data (Q).Is_Mark;
-                              Need := Need + 1 + Comment_Words.Data (Q).Length;
+                              exit when not Prose.Words.Data (Q).Is_Mark;
+                              Need := Need + 1 + Prose.Words.Data (Q).Length;
                            end loop;
                            if not W.Is_Mark and then Column + 1 + Need > Limit then
-                              Breaks := 1;
-                              Blanks := Indent;
-                              Dashes := True;
+                              Waiting := (Breaks => 1, Blanks => Indent, Dashes => True);
                               Column := Indent + 4;
                            else
                               Skip (1);
@@ -1341,10 +1201,9 @@ package body Layout is
             end case;
          end;
       end loop;
-      Breaks := Boolean'Pos (Any);  --  one line feed ends the text, unless it is empty
-      Blanks := 0;
-      Dashes := False;
-      Gap (S.Text'Length, S.Units);
+      --  One line feed ends the text, unless it is empty.
+      Waiting := (Breaks => Boolean'Pos (Any), others => <>);
+      Text_Edits.Replace_White_Space (S.Text.all, Done, (S.Text'Length, S.Units), Waiting, Keep, Result);
    end Print;
 
    procedure Format (T : in out Syntax.Tree; Width : Integer; Keep : Integer; Result : in out Edits) is
