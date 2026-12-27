@@ -10,7 +10,6 @@ with Maps;
 with Model;
 use Model;
 with Syntax;
-with Tokens;
 
 package body Plans is
 
@@ -78,8 +77,7 @@ package body Plans is
       Result : Unbounded_String;
       At_It  : Natural := 0;
    begin
-      Tokens.Read (Shape.Source, Text);
-      Syntax.Parse (Shape);
+      Syntax.Parse (Shape, Text);
       if not Layout.Can_Format (Shape) then
          return Text;
       end if;

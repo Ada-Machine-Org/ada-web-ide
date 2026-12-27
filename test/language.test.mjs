@@ -10,6 +10,7 @@ import * as OldFormat from './reference/format.js'
 import * as OldModel from './reference/model.js'
 import { declarations } from './reference/differences.mjs'
 import * as Syntax from '../src/ada/syntax.js'
+import { ask } from '../src/ada/syntax.js'
 import * as Format from '../src/ada/format.js'
 import * as Model from '../src/ada/model.js'
 import { compareWorlds } from './reference/worlds.mjs'
@@ -74,6 +75,17 @@ test('text nested too deeply is an error, and the module goes on', () => {
   const deep = n => `procedure P is begin X := ${'('.repeat(n)}1${')'.repeat(n)}; ${'if A then '.repeat(n)}null;${' end if;'.repeat(n)} end P;`
   compare('nested 150 times', deep(150), [79]); for (const n of [250, 50000]) { assert.match(Syntax.parse(deep(n)).errors[0].msg, /nested too deeply/); assert.equal(Format.formatEdits(deep(n)), null) }
   assert.equal(Format.format('X:=1;'), 'X := 1;\n')
+})
+test('every kind of nesting up to the limit and beyond, complete and cut off at each end', () => {
+  const kinds = [['if A then ', ' end if;'], ['begin ', ' end;'], ['declare begin ', ' end;'], ['loop ', ' end loop;'], ['case X is when 1 => ', ' end case;'], ['select accept E; or when A => ', ' end select;'], ['accept E do ', ' end E;'], ['return X : T do ', ' end return;'], ['procedure P is begin ', ' end P;'], ['task body T is begin ', ' end T;'], ['generic package P is ', ' end P;'], ['private ', ''], ['separate (A) ', ''], ['generic ', ''], ['select ', ''], ['when ', '']]
+  for (const [open, close] of kinds) for (const n of [1, 2, 9]) for (const k of new Set([n, n - 1, 0])) compare(`${k} of ${n} times ${open}`, `${open.repeat(n)}null;${close.repeat(k)}`, [79])
+  for (const n of [1, 2, 9]) for (const k of new Set([n, n - 1, 0])) compare(`${k} of ${n} variants`, `type T is record ${'case A is when 1 => X : Y; '.repeat(n)}${'end case; '.repeat(k)}end record;`, [79])
+  const errors = src => { const { value } = ask('parse', src); assert.equal(ask('format', src, [79, -1]).value === null, value.length > 0); return value.map(e => e[2]).join() }
+  for (const [open, close] of kinds.filter(k => k[1])) for (const n of [99, 199, 250]) for (const k of [n, 0]) {
+    const e = errors(`${open.repeat(n)}null;${close.repeat(k)}`), what = `${k} of ${n} times ${open}`
+    if (n * (/^generic/.test(open) ? 2 : 1) > 200) assert.match(e, /nested too deeply/, what); else if (k) assert.ok(!/nested too deeply/.test(e), what); else assert.notEqual(e, '', what)
+  }
+  for (const end of ['select A; then', 'select A; then abort', 'not', 'not overriding', 'generic', 'private', 'for X use record', 'type T is record case', 'declare package P is when', 'end', 'end if', 'A : loop']) compare(`the text ends after ${end}`, end, [79])
 })
 test('an accept statement belongs to the entry with the same parameters', () => {
   const linked = (entries, code, name) => {                 // tokens of the spec that count as the same symbol as the first `name` of the accept statement

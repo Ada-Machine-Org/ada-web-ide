@@ -16,13 +16,19 @@ package body Language is
 
    Current : Syntax.Tree;  --  of the text of this call; kept only so that its lists need not be allocated anew
 
-   --  Lexes the text of the call into Current. Text is laid over the bytes, which saves a copy; Tokens.Read makes its
-   --  own.
+   --  Lexes the text of the call into Current; Parse also makes its tree. Text is laid over the bytes, which saves a
+   --  copy; Tokens.Read makes its own.
    procedure Read (Data : Bytes) is
       Text : String (1 .. Data'Length) with Import, Address => Data'Address;
    begin
       Tokens.Read (Current.Source, (if Data'Length = 0 then "" else Text));
    end Read;
+
+   procedure Parse (Data : Bytes) is
+      Text : String (1 .. Data'Length) with Import, Address => Data'Address;
+   begin
+      Syntax.Parse (Current, (if Data'Length = 0 then "" else Text));
+   end Parse;
 
    Edits    : Layout.Edits;
    Declared : Model.Declarations_Of_Unit;
@@ -31,7 +37,6 @@ package body Language is
    --  Layout inserts only ASCII, so Length in bytes is also the length in the JavaScript string.
    function Format (Args : JSON.Value) return JSON.Value is
    begin
-      Syntax.Parse (Current);
       if not Layout.Can_Format (Current) then
          return JSON.Null_Value;
       end if;
@@ -58,7 +63,6 @@ package body Language is
    function Declaration (Args : JSON.Value) return JSON.Value is
       Symbol : constant Integer := Args.Item (1).Int;
    begin
-      Syntax.Parse (Current);
       Model.Declare_All (Current, Declared);
       if Symbol not in 0 .. Declared.Symbols.Count - 1 then
          raise Constraint_Error with "no symbol" & Symbol'Image;
@@ -113,20 +117,18 @@ package body Language is
          Read (Data);
          Output.Put (Current.Source);
       elsif Name = "parse" then
-         Read (Data);
-         Syntax.Parse (Current);
+         Parse (Data);
          Output.Put (Current);
       elsif Name = "declare" then  --  as parse, and what the text declares
-         Read (Data);
-         Syntax.Parse (Current);
+         Parse (Data);
          Output.Put (Current);
          Model.Declare_All (Current, Declared);
          Output.Put (Declared);
       elsif Name = "format" then
-         Read (Data);
+         Parse (Data);
          return Format (Args);
       elsif Name = "declaration" then
-         Read (Data);
+         Parse (Data);
          return Declaration (Args);
       else
          raise Constraint_Error with "no call " & Name;

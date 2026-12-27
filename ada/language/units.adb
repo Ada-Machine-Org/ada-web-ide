@@ -78,8 +78,7 @@ package body Units is
                                                    Has_Origin => Has_Origin,
                                                    others     => <>)
       do
-         Tokens.Read (U.Tree.Source, Text);
-         Syntax.Parse (U.Tree);
+         Syntax.Parse (U.Tree, Text);
          Declare_All (U.Tree, U.D);
          Prepare (U);
          All_Units.Data (Slot) := U;

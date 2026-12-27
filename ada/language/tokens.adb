@@ -237,7 +237,10 @@ package body Tokens with SPARK_Mode is
      Always_Terminates,
      Pre  => Is_Read (S) and then Is_Slice (L, S.Comments.Count),
      Post =>
-       Is_Read (S) and then S.List.Count = S.List.Count'Old and then S.Comments.Count = S.Comments.Count'Old
+       Is_Read (S)
+         and then S.List.Count = S.List.Count'Old
+         and then S.Comments.Count = S.Comments.Count'Old
+         and then S.Problems.Count = S.Problems.Count'Old
    is
       function Image (I : Natural) return String is
         (S.Text (S.Comments.Data (I).From + 1 .. S.Comments.Data (I).To))
@@ -290,19 +293,10 @@ package body Tokens with SPARK_Mode is
 
    procedure Report
      (Problems : in out Problem_Lists.List; From, To : Natural; Message : String; After, By_Parser : Boolean := False)
-   with
-     Always_Terminates,
-     Pre  => Problem_Lists.Is_Valid (Problems) and then Problems.Count < Problem_Lists.Max_Count,
-     Post => Problem_Lists.Is_Valid (Problems) and then Problems.Count = Problems.Count'Old + 1
    is
    begin
       Problem_Lists.Append
         (Problems, (From, To, After, By_Parser, Ada.Strings.Unbounded.To_Unbounded_String (Message)));
-   end Report;
-
-   procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False) is
-   begin
-      Report (S.Problems, From, To, Message, After, By_Parser);
    end Report;
 
    --  Sets Match of all tokens, Too_Deep and Unpaired.
@@ -310,7 +304,11 @@ package body Tokens with SPARK_Mode is
    --  it, plus 1, or 0 if there is none: a number not greater than its own index. Closing it puts the closing one
    --  there, whose index is greater. So the last loop can tell which ones were never closed.
    procedure Match_Parentheses (S : in out Source)
-   with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
+   with
+     Always_Terminates,
+     Pre  => Is_Read (S),
+     Post =>
+       Is_Read (S) and then S.Problems.Count = S.Problems.Count'Old
    is
 
       --  Of open parentheses of one kind, within Match: each names the one around it
@@ -328,6 +326,7 @@ package body Tokens with SPARK_Mode is
         Post =>
           Is_Read (S)
             and then S.List.Count = S.List.Count'Old
+            and then S.Problems.Count = S.Problems.Count'Old
             and then (for all I in 0 .. S.List.Count - 1 =>
                         S.List.Data (I).Match = (if I = K then To else Token_Lists.Model (S.List)'Old (I).Match))
       is
@@ -360,7 +359,7 @@ package body Tokens with SPARK_Mode is
       --  together. The search ends where more than Max_Depth are open. That is a problem of its own, so Unpaired stays
       --  -1 then.
       procedure Find_Unpaired
-      with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S)
+      with Always_Terminates, Pre => Is_Read (S), Post => Is_Read (S) and then S.Problems.Count = S.Problems.Count'Old
       is
          Opened : array (1 .. Max_Depth) of Natural := [others => 0];
          Top    : Natural := 0;
@@ -395,6 +394,7 @@ package body Tokens with SPARK_Mode is
    begin
       for K in 0 .. S.List.Count - 1 loop
          pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
+         pragma Loop_Invariant (S.Problems.Count = S.Problems.Count'Loop_Entry);
          pragma Loop_Invariant (for all I in 0 .. K - 1 => S.List.Data (I).Match <= K);
          pragma Loop_Invariant (Round.Top in -1 .. K - 1 and then Round.Depth in -K .. K and then Round.Too_Deep < K);
          pragma Loop_Invariant
@@ -413,6 +413,7 @@ package body Tokens with SPARK_Mode is
       --  One that was never closed names none behind it.
       for K in 0 .. S.List.Count - 1 loop
          pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
+         pragma Loop_Invariant (S.Problems.Count = S.Problems.Count'Loop_Entry);
          if S.List.Data (K).Word in Open_Paren | Open_Bracket and then S.List.Data (K).Match <= K then
             Set_Match (K, S.List.Count - 1);
          end if;
@@ -838,6 +839,7 @@ package body Tokens with SPARK_Mode is
       for K in 0 .. S.List.Count - 1 loop
          pragma Loop_Invariant (Is_Read (S) and then S.List.Count = S.List.Count'Loop_Entry);
          pragma Loop_Invariant (S.Comments.Count = S.Comments.Count'Loop_Entry);
+         pragma Loop_Invariant (S.Problems.Count = S.Problems.Count'Loop_Entry);
          declare
             Before : constant Slice := S.List.Data (K).Lead;
          begin
@@ -865,7 +867,11 @@ package body Tokens with SPARK_Mode is
    end record;
 
    function Together (S : Source; A, B : Natural) return Bytes
-   with Pre => A < B and then Is_Row (S, A, B), Post => Together'Result.Count <= Together'Result.Size
+   with
+     Pre  => A < B and then Is_Row (S, A, B),
+     Post =>
+       Together'Result.Count <= Together'Result.Size
+       and then Together'Result.Size = S.List.Data (B - 1).To - S.List.Data (A).From
    is
       First : constant Natural := S.List.Data (A).From;
    begin

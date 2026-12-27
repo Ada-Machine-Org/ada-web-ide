@@ -1,13 +1,16 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
-with Tokens;
-use Tokens;
 with Unicode_Text;
 
-package body Syntax is
+package body Syntax with SPARK_Mode is
 
-   Syntax_Error : exception;  --  never leaves Parse: Read_Items handles it
+   pragma Suppress (All_Checks);  --  proved to be free of errors
+   pragma Unevaluated_Use_Of_Old (Allow);
+
+   use type Problem_Lists.Elements_Access;
+
+   Syntax_Error : exception;  --  never leaves Read_Tree: Read_Items handles it
 
    No_Words       : constant Word_Set := [others => False];
    At_End         : constant Word_Set := [K_End => True, others => False];
@@ -38,17 +41,46 @@ package body Syntax is
 
    function Only (W : Words) return Word_Set is ([for X in Words => X = W]);
 
-   --  Recursive descent, with P as the place. Each function that reads an item is called with P at its first token and
-   --  leaves P behind its last one. A is where the item begins, which is ahead of P if there is a label or a word such
-   --  as `overriding` in front.
-   procedure Parse (T : in out Tree) is
-      S     : Source renames T.Source;
-      P     : Integer := 0;  --  the token to read next
+   subtype Closing_Words is Words range No_Word .. K_Xor;  --  a keyword or none
+
+   --  What each token may cost: so many items, parts and problems at most
+   Cost : constant := 6;
+
+   --  Recursive descent, with P as the place. Each procedure that reads an item is called with P at its first token
+   --  and leaves P behind its last one. A is where the item begins, which is ahead of P if there is a label or a word
+   --  such as `overriding` in front. I is the item that was read.
+   --
+   --  What the proof needs besides indexes that exist: that no list gets longer than Growing allows. A token costs at
+   --  most Cost items and as many parts, and P goes on by one with each. It goes back only after a syntax error at the
+   --  end of the text, to the last token, because that one may belong to the list around the item that failed. Lost
+   --  counts how often. It happens at most once on each level of nesting, since nothing is left to be read then.
+   procedure Read_Tree
+     (S        : Source;
+      Items    : in out Item_Lists.List;
+      Parts    : in out Part_Lists.List;
+      Problems : in out Problem_Lists.List;
+      First    : out Natural)
+   with
+     Always_Terminates,
+     Pre  =>
+       Is_Read (S)
+         and then Item_Lists.Is_Valid (Items)
+         and then Part_Lists.Is_Valid (Parts)
+         and then Problem_Lists.Is_Valid (Problems)
+         and then Problems.Count <= Max_Length,
+     Post =>
+       Is_Linked (S.List.Count, Items, Parts, First)
+         and then Problem_Lists.Is_Valid (Problems)
+         and then Problems.Count <= Problem_Lists.Max_Count
+   is
+      P     : Natural := 0;  --  the token to read next
       Depth : Natural := 0;  --  of the calls of Read_Item and of variant parts, at most Max_Depth
 
       Failed_At      : Integer := 0;  --  of the latest Syntax_Error
       Failed_Because : Unbounded_String;
       Failed_Missing : Boolean := False;
+
+      Lost : Natural := 0 with Ghost;
 
       --  A list that is being built
       type Chain is record
@@ -56,22 +88,129 @@ package body Syntax is
       end record;
 
       --  Short names: how many tokens there are; word, kind and text of token K; is the next one the keyword W?
-      function Size return Integer is (S.List.Count) with Inline;
+      function Size return Natural is (S.List.Count) with Inline;
       function V (K : Integer) return Words is (Word_At (S, K)) with Inline;
       function K_Of (K : Integer) return Kinds is (Kind_At (S, K)) with Inline;
       function Here (W : Keywords) return Boolean is (Is_Keyword (S, P, W)) with Inline;
-      function Img (K : Integer) return String is (if K in 0 .. Size - 1 then Image (S, K) else "");
+      function Img (K : Integer) return String is (if K in 0 .. Size - 1 then Image (S, K) else "")
+      with Pre => Is_Read (S), Post => Img'Result'Length <= Max_Length;
+
+      --  Tokens A .. B - 1 as one name
+      function Name_Of (R : Token_Range) return String is (Joined (S, R.First, R.Last))
+      with
+        Pre  => Is_Read (S) and then R.First >= 0 and then R.Last <= Size,
+        Post => Name_Of'Result'First = 1 and then Name_Of'Result'Length <= Max_Length;
+
+      -------------------------------------
+      --  For the contracts below only --
+      -------------------------------------
+
+      type State is record
+         P, Items, Parts, Problems, Lost, Depth : Natural;
+      end record
+      with Ghost;
+      function Now return State is (P, Items.Count, Parts.Count, Problems.Count, Lost, Depth)
+      with Ghost;
+
+      --  Holds everywhere
+      function Is_Sound return Boolean is
+        (Is_Read (S)
+           and then Is_Linked (Size, Items, Parts, 0)
+           and then Problem_Lists.Is_Valid (Problems)
+           and then Lost <= Max_Depth + 1)
+      with Ghost;
+
+      --  Is there room in the lists for all that is still to come?
+      function Has_Room return Boolean is
+        (P <= Size + 1
+           and then Items.Count <= 1 + Cost * (P + Lost)
+           and then Parts.Count <= 1 + Cost * (P + Lost)
+           and then Problems.Count <= Max_Length + Cost * (P + Lost)
+           and then (Lost = 0 or else P >= Size - 1))
+      with Ghost, Pre => Size <= Max_Length and then Lost <= Max_Depth + 1;
+
+      function Is_Ready return Boolean is (Is_Sound and then Has_Room and then Depth <= Max_Depth) with Ghost;
+
+      --  What was added since X, up to token Upto; Extra on top
+      function Is_Paid (X : State; Upto, Extra : Integer) return Boolean is
+        (Lost >= X.Lost
+           and then Items.Count in X.Items .. X.Items + Cost * (Upto - X.P + (Lost - X.Lost)) + Extra
+           and then Parts.Count in X.Parts .. X.Parts + Cost * (Upto - X.P + (Lost - X.Lost)) + Extra
+           and then Problems.Count in X.Problems .. X.Problems + Cost * (Upto - X.P + (Lost - X.Lost)) + Extra
+           and then Lost <= Integer'Max (X.Lost, Max_Depth + 1 - X.Depth)
+           and then (if X.P >= Size - 1 then Lost = X.Lost))
+      with
+        Ghost,
+        Pre =>
+          Upto in 0 .. Max_Length + 2
+            and then X.P <= Max_Length + 2
+            and then Extra in -Cost .. Cost
+            and then Lost <= Max_Depth + 1
+            and then X.Lost <= Max_Depth + 1
+            and then X.Depth <= Max_Depth
+            and then X.Items <= Item_Lists.Max_Count
+            and then X.Parts <= Part_Lists.Max_Count
+            and then X.Problems <= Problem_Lists.Max_Count;
+
+      --  After a procedure that began in state X
+      function Is_Done (X : State; Extra : Integer := 0) return Boolean is
+        (Is_Sound
+           and then Depth = X.Depth
+           and then P in X.P .. Size
+           and then (Lost = 0 or else P >= Size - 1)
+           and then Is_Paid (X, P, Extra))
+      with
+        Ghost,
+        Pre =>
+          Extra in -Cost .. Cost
+            and then X.P <= Max_Length + 2
+            and then X.Lost <= Max_Depth + 1
+            and then X.Depth <= Max_Depth
+            and then X.Items <= Item_Lists.Max_Count
+            and then X.Parts <= Part_Lists.Max_Count
+            and then X.Problems <= Problem_Lists.Max_Count;
+
+      --  After a syntax error in it. Is_Item: it had to read a whole item, which has one token at least.
+      function Has_Failed (X : State; Is_Item : Boolean := True) return Boolean is
+        (Is_Sound
+           and then Failed_At in Integer'Min (X.P, Size - 1) .. Size - 1
+           and then (Lost = 0 or else Failed_At = Size - 1)
+           and then Is_Paid
+             (X,
+              Integer'Max (X.P + Boolean'Pos (Is_Item), (if Failed_At = Size - 1 then Size else Failed_At)),
+              (if Is_Item then -2 else 1)))
+      with
+        Ghost,
+        Pre =>
+          X.P <= Max_Length + 1
+            and then X.Lost <= Max_Depth + 1
+            and then X.Depth <= Max_Depth
+            and then X.Items <= Item_Lists.Max_Count
+            and then X.Parts <= Part_Lists.Max_Count
+            and then X.Problems <= Problem_Lists.Max_Count;
 
       --  A syntax error at token K, or at the last one if K is behind it. A message that begins with "missing" is
       --  about the place behind that token.
-      procedure Fail (Message : String; K : Integer) with No_Return is
+      procedure Fail (Message : String; K : Integer)
+      with
+        Always_Terminates,
+        Pre               => Message'Length <= 3 * Max_Length,
+        Post              => False,
+        Exceptional_Cases => (Syntax_Error => Failed_At = Integer'Min (K, Size - 1))
+      is
       begin
          Failed_At := Integer'Min (K, Size - 1);
          Failed_Because := To_Unbounded_String (Message);
          Failed_Missing := Message'Length >= 7 and then Message (Message'First .. Message'First + 6) = "missing";
          raise Syntax_Error;
       end Fail;
-      procedure Fail (Message : String) with No_Return is
+      procedure Fail (Message : String)
+      with
+        Always_Terminates,
+        Pre               => Message'Length <= 3 * Max_Length,
+        Post              => False,
+        Exceptional_Cases => (Syntax_Error => Failed_At = Integer'Min (P, Size - 1))
+      is
       begin
          Fail (Message, P);
       end Fail;
@@ -80,49 +219,101 @@ package body Syntax is
       --  Building items, parts --
       ----------------------------
 
-      function New_Item (Kind : Item_Kinds; A : Integer; B : Integer := 0) return Positive is
+      procedure New_Item (Kind : Item_Kinds; A : Natural; B : Natural := 0; I : out Positive)
+      with
+        Always_Terminates,
+        Pre  => Is_Sound and then A < Size and then Items.Count < Item_Lists.Max_Count,
+        Post => Is_Sound and then I = Items.Count - 1 and then Items.Count = Items.Count'Old + 1
+      is
       begin
-         Item_Lists.Append (T.Items, (Kind => Kind, A => A, B => B, others => <>));
-         return T.Items.Count - 1;
+         I := Items.Count;
+         Item_Lists.Append (Items, (Kind => Kind, A => A, B => B, others => <>));
       end New_Item;
 
-      procedure Add_Part (I : Positive; Value : Part) is
-         Id : constant Natural := T.Parts.Count;
+      procedure Add_Part (I : Positive; Value : Part)
+      with
+        Always_Terminates,
+        Pre  =>
+          Is_Sound
+            and then I < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count
+            and then Value.Next = 0
+            and then Is_Part (Size, Items.Count, 1, Value),
+        Post => Is_Sound and then Items.Count = Items.Count'Old and then Parts.Count = Parts.Count'Old + 1
+      is
+         Id : constant Natural := Parts.Count;
       begin
-         Part_Lists.Append (T.Parts, Value);
-         if T.Items.Data (I).Last_Part = 0 then
-            T.Items.Data (I).Parts := Id;
+         Part_Lists.Append (Parts, Value);
+         if Items.Data (I).Last_Part = 0 then
+            Items.Data (I).Parts := Id;
          else
-            T.Parts.Data (T.Items.Data (I).Last_Part).Next := Id;
+            Parts.Data (Items.Data (I).Last_Part).Next := Id;
          end if;
-         T.Items.Data (I).Last_Part := Id;
+         Items.Data (I).Last_Part := Id;
       end Add_Part;
 
-      procedure Add_Line (I : Positive; A, B : Integer; Indent : Natural := 0; Is_Arm : Boolean := False) is
+      procedure Add_Line (I : Positive; A, B : Natural; Indent : Natural := 0; Is_Arm : Boolean := False)
+      with
+        Always_Terminates,
+        Pre  =>
+          Is_Sound
+            and then I < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count
+            and then A < Size
+            and then B in 1 .. Size
+            and then Indent <= Max_Indent,
+        Post => Is_Sound and then Items.Count = Items.Count'Old and then Parts.Count = Parts.Count'Old + 1
+      is
       begin
          Add_Part (I, (Line => (A, B), Indent => Indent, Is_Arm => Is_Arm, others => <>));
       end Add_Line;
 
-      procedure Add_List (I : Positive; First : Natural; Indent : Natural; Role : Roles := No_Role) is
+      procedure Add_List (I : Positive; First : Natural; Indent : Natural; Role : Roles := No_Role)
+      with
+        Always_Terminates,
+        Pre  =>
+          Is_Sound
+            and then I < Items.Count
+            and then First < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count
+            and then Indent <= Max_Indent,
+        Post => Is_Sound and then Items.Count = Items.Count'Old and then Parts.Count = Parts.Count'Old + 1
+      is
       begin
          Add_Part (I, (Is_List => True, First => First, Indent => Indent, Role => Role, others => <>));
       end Add_List;
 
       --  A part ahead of the others, of which there must be some
-      procedure Put_First (I : Positive; Value : Part) is
-         Id : constant Natural := T.Parts.Count;
+      procedure Put_First (I : Positive; Value : Part)
+      with
+        Always_Terminates,
+        Pre  =>
+          Is_Sound
+            and then I < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count
+            and then Value.Next = 0
+            and then Is_Part (Size, Items.Count, 1, Value),
+        Post => Is_Sound and then Items.Count = Items.Count'Old and then Parts.Count = Parts.Count'Old + 1
+      is
+         Id : constant Natural := Parts.Count;
       begin
-         Part_Lists.Append (T.Parts, Value);
-         T.Parts.Data (Id).Next := T.Items.Data (I).Parts;
-         T.Items.Data (I).Parts := Id;
+         Part_Lists.Append (Parts, Value);
+         Parts.Data (Id).Next := Items.Data (I).Parts;
+         Items.Data (I).Parts := Id;
       end Put_First;
 
-      procedure Link (C : in out Chain; I : Positive) is
+      procedure Link (C : in out Chain; I : Positive)
+      with
+        Always_Terminates,
+        Pre  => Is_Sound and then I < Items.Count and then C.First < Items.Count and then C.Last < Items.Count,
+        Post =>
+          Is_Sound and then Items.Count = Items.Count'Old and then C.First < Items.Count and then C.Last < Items.Count
+      is
       begin
          if C.Last = 0 then
             C.First := I;
          else
-            T.Items.Data (C.Last).Next := I;
+            Items.Data (C.Last).Next := I;
          end if;
          C.Last := I;
       end Link;
@@ -138,10 +329,23 @@ package body Syntax is
       --  also fails at a keyword of Barrier, with the place behind the token before it. Such keywords are allowed
       --  inside parentheses if they can belong to an expression there, and behind words they can follow within a line,
       --  as in `access procedure` or `use type`.
-      function Scan (K : Integer; Plain, Kw : Word_Set; What : String; Not_After : Words := No_Word) return Integer is
+      procedure Scan
+        (K         : Natural;
+         Plain, Kw : Word_Set;
+         What      : String;
+         Not_After : Words := No_Word;
+         Found     : out Natural)
+      with
+        Always_Terminates,
+        Pre               => Is_Read (S) and then What'Length <= 100,
+        Post              => Found in K .. Size - 1,
+        Exceptional_Cases => (Syntax_Error => Failed_At in Integer'Min (K, Size - 1) .. Size - 1)
+      is
          D : Integer := 0;
       begin
+         Found := K;
          for I in K .. Size - 1 loop
+            pragma Loop_Invariant (D in 0 .. I - K);
             declare
                X : Token renames S.List.Data (I);
             begin
@@ -151,7 +355,8 @@ package body Syntax is
                                            and then X.Kind = Keyword
                                            and then (Not_After = No_Word or else V (I - 1) /= Not_After)))
                then
-                  return I;
+                  Found := I;
+                  return;
                end if;
                case X.Word is
                   when No_Word =>
@@ -185,24 +390,80 @@ package body Syntax is
       Semicolons : constant Word_Set := Only (Semicolon);
       Arrows     : constant Word_Set := Only (Arrow);
 
-      function Semi (K : Integer) return Integer is (Scan (K, Semicolons, No_Words, """;"""));
-
-      function Simple (Kind : Item_Kinds; A, Last : Integer) return Positive is
-         I : constant Positive := New_Item (Kind, A, Last + 1);
+      procedure Semi (K : Natural; Found : out Natural)
+      with
+        Always_Terminates,
+        Pre               => Is_Read (S),
+        Post              => Found in K .. Size - 1,
+        Exceptional_Cases => (Syntax_Error => Failed_At in Integer'Min (K, Size - 1) .. Size - 1)
+      is
       begin
+         Scan (K, Semicolons, No_Words, """;""", Found => Found);
+      end Semi;
+
+      --  An item that is one line, up to token Last
+      procedure Simple (Kind : Item_Kinds; A, Last : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Pre  =>
+          Is_Sound
+            and then A < Size
+            and then Last < Size
+            and then P <= Last
+            and then Items.Count < Item_Lists.Max_Count
+            and then Parts.Count < Part_Lists.Max_Count,
+        Post =>
+          Is_Sound
+            and then P = Last + 1
+            and then I < Items.Count
+            and then Items.Count = Items.Count'Old + 1
+            and then Parts.Count = Parts.Count'Old + 1
+      is
+      begin
+         New_Item (Kind, A, Last + 1, I);
          P := Last + 1;
          Add_Line (I, A, P);
-         return I;
       end Simple;
-      function Simple (Kind : Item_Kinds; A : Integer) return Positive is (Simple (Kind, A, Semi (A + 1)));
 
-      function Same_Name (A, B : String) return Boolean is (Unicode_Text.Lower (A) = Unicode_Text.Lower (B));
+      --  The same up to the next semicolon from token From on
+      procedure Simple_From (Kind : Item_Kinds; A, From : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Pre               => Is_Ready and then P < Size and then A <= P and then From >= P,
+        Post              => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Last : Natural;
+      begin
+         Semi (From, Last);
+         Simple (Kind, A, Last, I);
+      end Simple_From;
+
+      function Same_Name (A, B : String) return Boolean is (Unicode_Text.Lower (A) = Unicode_Text.Lower (B))
+      with Pre => A'Length <= Max_Length and then B'Length <= Max_Length;
 
       --  `end [name] ;` or `end if;`, the last part of item I.
       --  Word is what has to follow `end`, or No_Word. Name is what may follow; if it is given, another name is an
       --  error, and if it is "", any name is accepted. Opener is the token that is closed, for the message.
-      procedure Closing (I : Positive; Word : Words; Name : String; Opener : Integer) is
-         A        : constant Integer := P;
+      procedure Closing (I : Positive; Word : Closing_Words; Name : String; Opener : Integer)
+      with
+        Always_Terminates,
+        Pre               =>
+          Is_Sound
+            and then P in 1 .. Size
+            and then I < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count
+            and then Name'Length <= Max_Length,
+        Post              =>
+          Is_Sound
+            and then P in P'Old + 1 .. Size
+            and then Items.Count = Items.Count'Old
+            and then Parts.Count = Parts.Count'Old + 1,
+        Exceptional_Cases =>
+          (Syntax_Error =>
+             Is_Sound and then Failed_At in Integer'Min (P'Old, Size - 1) .. Size - 1 and then Now = (Now'Old with delta P => P))
+      is
+         A        : constant Natural := P;
          End_Name : Token_Range;
       begin
          if not Here (K_End) then
@@ -225,15 +486,17 @@ package body Syntax is
          if P < Size and then V (P) /= Semicolon then
             End_Name.First := P;
             while P < Size and then V (P) /= Semicolon and then not (K_Of (P) = Keyword and then V (P) /= K_Record) loop
+               pragma Loop_Invariant (P in End_Name.First .. Size - 1);
+               pragma Loop_Variant (Increases => P);
                P := P + 1;
             end loop;
             End_Name.Last := P;
-            if Name /= "" and then not Same_Name (Joined (S, End_Name.First, P), Name) then
+            if Name /= "" and then not Same_Name (Name_Of (End_Name), Name) then
                Fail ("""end " & Name & ";"" expected", End_Name.First);
             end if;
          end if;
          if Word = K_Record and then Here (K_With) then
-            P := Semi (P);
+            Semi (P, P);
          end if;
          if V (P) /= Semicolon then
             Fail ("missing "";""", Integer'Max (P - 1, A));
@@ -243,197 +506,354 @@ package body Syntax is
       end Closing;
 
       --  Any item, chosen by its first token
-      function Read_Item return Positive;
+      procedure Read_Item (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 1),
+        Pre                => Is_Ready and then P < Size,
+        Post               =>
+          Is_Done (Now'Old)
+            and then P > P'Old
+            and then I < Items.Count
+            and then Lost <= Integer'Max (Lost'Old, Max_Depth - Depth'Old),
+        Exceptional_Cases  =>
+          (Syntax_Error => Has_Failed (Now'Old) and then Lost <= Integer'Max (Lost'Old, Max_Depth - Depth'Old));
 
-      --  Items up to a keyword of Stops at the beginning of one, or the end of the text; the first of them, or 0.
-      --  Whoever calls it looks at which keyword stands there.
+      --  Items up to a keyword of Stops at the beginning of one, or the end of the text; First is the first of them,
+      --  or 0. Whoever calls it looks at which keyword stands there.
       --
       --  This is also where parsing goes on after a syntax error. The item that failed becomes one of kind Error, which
       --  reaches behind the next semicolon after the failure, or up to a keyword of Stops ahead of that. It always has
       --  at least one token, so the loop ends. The innermost list handles the error, so what is around it is still
-      --  read. Items made for the part that failed stay in T.Items, but nothing refers to them.
-      function Read_Items (Stops : Word_Set) return Natural is
-         List : Chain;
+      --  read. Items made for the part that failed stay in Items, but nothing refers to them.
+      procedure Read_Items (Stops : Word_Set; First : out Natural)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 2),
+        Pre                => Is_Ready and then P <= Size,
+        Post               => Is_Done (Now'Old) and then First < Items.Count
+      is
+         List  : Chain;
+         I     : Positive;
+         Start : constant State := Now with Ghost;
       begin
          while P < Size loop
+            pragma Loop_Invariant (Is_Done (Start));
+            pragma Loop_Invariant (List.First < Items.Count and then List.Last < Items.Count);
+            pragma Loop_Variant (Increases => P);
             exit when K_Of (P) = Keyword and then Stops (V (P));
             declare
-               At_Token : constant Integer := P;
+               At_Token : constant Natural := P;
                Outside  : constant Natural := Depth;
             begin
-               Link (List, Read_Item);
+               Read_Item (I);
+               Link (List, I);
             exception
                when Syntax_Error =>
                   Depth := Outside;
                   declare
-                     X : Token renames S.List.Data (if Failed_At in 0 .. Size - 1 then Failed_At else Size - 1);
-                     I : Positive;
+                     From : constant Natural := S.List.Data (Failed_At).At_Unit;
                   begin
                      Report
-                       (S,
-                        X.At_Unit,
-                        X.At_Unit + X.Length,
+                       (Problems,
+                        From,
+                        From + S.List.Data (Failed_At).Length,
                         To_String (Failed_Because),
                         After => Failed_Missing,
                         By_Parser => True);
-
-                     --  Resynchronise after the next semicolon that follows the
-                     --  failure.
-                     P := Integer'Max (Failed_At, At_Token);
-                     while P < Size
-                             and then V (P) /= Semicolon
-                             and then not (P > At_Token and then K_Of (P) = Keyword and then Stops (V (P)))
-                     loop
-                        P := P + 1;
-                     end loop;
-                     if V (P) = Semicolon then
-                        P := P + 1;
-                     end if;
-                     if P = At_Token then
-                        P := P + 1;
-                     end if;
-                     I := New_Item (Error, At_Token, P);
-                     Add_Line (I, At_Token, P);
-                     Link (List, I);
                   end;
+
+                  --  Resynchronise after the next semicolon that follows the failure.
+                  P := Integer'Max (Failed_At, At_Token);
+                  while P < Size
+                          and then V (P) /= Semicolon
+                          and then not (P > At_Token and then K_Of (P) = Keyword and then Stops (V (P)))
+                  loop
+                     pragma Loop_Invariant (P in Integer'Max (Failed_At, At_Token) .. Size - 1);
+                     pragma Loop_Variant (Increases => P);
+                     P := P + 1;
+                  end loop;
+                  if V (P) = Semicolon then
+                     P := P + 1;
+                  end if;
+                  if P = At_Token then
+                     P := P + 1;
+                  end if;
+                  Lost := Lost + (if P = Size - 1 and then Failed_At = P then 1 else 0);
+                  New_Item (Error, At_Token, P, I);
+                  Add_Line (I, At_Token, P);
+                  Link (List, I);
             end;
          end loop;
-         return List.First;
+         First := List.First;
       end Read_Items;
 
+      --  The same as a part of item I
+      procedure Add_Items (I : Positive; Stops : Word_Set; Indent : Natural; Role : Roles := No_Role)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 3),
+        Pre                => Is_Ready and then P <= Size and then I < Items.Count and then Indent <= Max_Indent,
+        Post               => Is_Done (Now'Old, Extra => 1)
+      is
+         First : Natural;
+      begin
+         Read_Items (Stops, First);
+         Add_List (I, First, Indent, Role);
+      end Add_Items;
+
       --  A keyword on a line of its own, such as begin or else
-      procedure Keyword_Line (I : Positive) is
+      procedure Keyword_Line (I : Positive)
+      with
+        Always_Terminates,
+        Pre  => Is_Sound and then P < Size and then I < Items.Count and then Parts.Count < Part_Lists.Max_Count,
+        Post =>
+          Is_Sound
+            and then P = P'Old + 1
+            and then Items.Count = Items.Count'Old
+            and then Parts.Count = Parts.Count'Old + 1
+      is
       begin
          Add_Line (I, P, P + 1);
          P := P + 1;
       end Keyword_Line;
 
-      --  `when ... =>`
-      procedure Arms (I : Positive; Indent : Natural) is
-         A : Integer;
+      --  A line of item I from token A on, up to one of Plain or the keyword Kw, which What names
+      procedure Line_To
+        (I         : Positive;
+         A         : Natural;
+         Plain, Kw : Word_Set;
+         What      : String;
+         Not_After : Words := No_Word;
+         Indent    : Natural := 0;
+         Is_Arm    : Boolean := False)
+      with
+        Always_Terminates,
+        Pre               =>
+          Is_Sound
+            and then P <= Size
+            and then A < Size
+            and then I < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count
+            and then What'Length <= 100
+            and then Indent <= Max_Indent,
+        Post              =>
+          Is_Sound
+            and then P in P'Old + 1 .. Size
+            and then Items.Count = Items.Count'Old
+            and then Parts.Count = Parts.Count'Old + 1,
+        Exceptional_Cases =>
+          (Syntax_Error =>
+             Is_Sound and then Failed_At in Integer'Min (P'Old, Size - 1) .. Size - 1 and then Now = Now'Old)
+      is
+         K : Natural;
+      begin
+         Scan (P, Plain, Kw, What, Not_After, K);
+         P := K + 1;
+         Add_Line (I, A, P, Indent, Is_Arm);
+      end Line_To;
+
+      --  `when ... =>` at P
+      procedure Arm_Line (I : Positive; Indent : Natural; Is_Arm : Boolean := True)
+      with
+        Always_Terminates,
+        Pre               =>
+          Is_Sound
+            and then P < Size
+            and then I < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count
+            and then Indent <= Max_Indent,
+        Post              =>
+          Is_Sound
+            and then P in P'Old + 2 .. Size
+            and then Items.Count = Items.Count'Old
+            and then Parts.Count = Parts.Count'Old + 1,
+        Exceptional_Cases =>
+          (Syntax_Error =>
+             Is_Sound and then Failed_At in P'Old .. Size - 1 and then Now = (Now'Old with delta P => P'Old + 1))
+      is
+         A : constant Natural := P;
+      begin
+         P := P + 1;
+         Line_To (I, A, Arrows, No_Words, """=>""", Indent => Indent, Is_Arm => Is_Arm);
+      end Arm_Line;
+
+      --  Lines `when ... =>`, each with its statements
+      procedure Arms (I : Positive; Indent : Natural)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 4),
+        Pre                => Is_Ready and then P <= Size and then I < Items.Count and then Indent < Max_Indent,
+        Post               => Is_Done (Now'Old),
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old, Is_Item => False))
+      is
+         Start : constant State := Now with Ghost;
       begin
          if not Here (K_When) and then not Here (K_End) then
             Fail ("""when"" expected");
          end if;
          while Here (K_When) loop
-            A := P;
-            P := Scan (P + 1, Arrows, No_Words, """=>""") + 1;
-            Add_Line (I, A, P, Indent, Is_Arm => True);
-            Add_List (I, Read_Items (Statement_End), Indent + 1);
+            pragma Loop_Invariant (Is_Done (Start));
+            pragma Loop_Variant (Increases => P);
+            Arm_Line (I, Indent);
+            Add_Items (I, Statement_End, Indent + 1);
          end loop;
       end Arms;
 
       --  Statements with an optional exception part
-      procedure Handled (I : Positive; Role : Roles) is
+      procedure Handled (I : Positive; Role : Roles)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 5),
+        Pre                => Is_Ready and then P <= Size and then I < Items.Count,
+        Post               => Is_Done (Now'Old, Extra => 1),
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old, Is_Item => False))
+      is
       begin
-         Add_List (I, Read_Items (Statement_End), 1, Role);
+         Add_Items (I, Statement_End, 1, Role);
          if Here (K_Exception) then
             Keyword_Line (I);
             Arms (I, 1);
          end if;
       end Handled;
 
-      --  A.B.C -> the token behind it
-      function Qualified (From : Integer) return Integer is
-         K : Integer := From;
+      --  A.B.C from token From on; Last is the token behind it
+      procedure Qualified (From : Natural; Last : out Natural)
+      with
+        Always_Terminates,
+        Pre               => Is_Read (S) and then From <= Size + 2,
+        Post              => Last in From + 1 .. Size,
+        Exceptional_Cases => (Syntax_Error => Failed_At = Integer'Min (From, Size - 1))
+      is
       begin
-         if K_Of (K) not in Identifier | Text then
-            Fail ("identifier expected", K);
+         if K_Of (From) not in Identifier | Text then
+            Fail ("identifier expected", From);
          end if;
-         K := K + 1;
-         while V (K) = Dot and then K_Of (K + 1) in Identifier | Text loop
-            K := K + 2;
+         Last := From + 1;
+         while V (Last) = Dot and then K_Of (Last + 1) in Identifier | Text loop
+            pragma Loop_Invariant (Last in From + 1 .. Size - 1);
+            pragma Loop_Variant (Increases => Last);
+            Last := Last + 2;
          end loop;
-         return K;
       end Qualified;
 
       --  The components of record I up to `end`, or up to `when` in a variant, whose own variant parts are nested.
-      procedure Components (I : Positive; Indent : Natural) is
-         Run : Natural;
+      procedure Components (I : Positive; Indent : Natural)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 4),
+        Pre                => Is_Ready and then P <= Size and then I < Items.Count and then Indent <= Max_Indent,
+        Post               => Is_Done (Now'Old, Extra => 1),
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old, Is_Item => False))
+      is
+         Start : constant State := Now with Ghost;
+         Run   : Natural;
+         A     : Natural;
+         X     : Positive;
       begin
          loop
-            Run := Read_Items ([K_End | K_Case | K_When => True, others => False]);
+            pragma Loop_Invariant (Is_Done (Start));
+            pragma Loop_Variant (Increases => P);
+            Read_Items ([K_End | K_Case | K_When => True, others => False], Run);
             if Run /= 0 then
                Add_List (I, Run, Indent);
             end if;
             exit when not Here (K_Case);
+            A := P;
+            New_Item (Variant, A, I => X);
+            if Depth = Max_Depth then
+               Fail ("nested too deeply");
+            end if;
+            Depth := Depth + 1;
+            P := P + 1;
+            Line_To (X, A, Only (K_Is), No_Words, """is""");
             declare
-               A : constant Integer := P;
-               X : constant Positive := New_Item (Variant, A);
-               W : Integer;
+               Head : constant State := Now with Ghost;
             begin
-               Depth := Depth + 1;
-               if Depth > Max_Depth then
-                  Fail ("nested too deeply");
-               end if;
-               P := Scan (P + 1, Only (K_Is), No_Words, """is""") + 1;
-               Add_Line (X, A, P);
                while Here (K_When) loop
-                  W := P;
-                  P := Scan (P + 1, Arrows, No_Words, """=>""") + 1;
-                  Add_Line (X, W, P, 1, Is_Arm => True);
+                  pragma Loop_Invariant (Is_Done (Head));
+                  pragma Loop_Variant (Increases => P);
+                  Arm_Line (X, 1);
                   Components (X, 2);
                end loop;
-               Closing (X, K_Case, "", A);
-               T.Items.Data (X).B := P;
-               Add_List (I, X, Indent);
-               Depth := Depth - 1;
             end;
+            Closing (X, K_Case, "", A);
+            Items.Data (X).B := P;
+            Add_List (I, X, Indent);
+            Depth := Depth - 1;
          end loop;
       end Components;
 
       Is_Or_Renames : constant Word_Set := [K_Is | K_Renames => True, others => False];
 
-      function Read_Package (A : Integer) return Positive is
+      procedure Read_Package (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                => Is_Ready and then P < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
          Is_Body : Boolean;
          Name    : Token_Range;
-         K       : Integer;
-         I       : Positive;
+         K, Last : Natural;
       begin
          P := P + 1;
          Is_Body := Here (K_Body);
          if Is_Body then
             P := P + 1;
          end if;
-         Name := (P, Qualified (P));
-         K := Scan (Name.Last, Semicolons, Is_Or_Renames, """is""");
+         Qualified (P, Last);
+         Name := (P, Last);
+         Scan (Last, Semicolons, Is_Or_Renames, """is""", Found => K);
          if V (K) = K_Renames or else (V (K) = K_Is and then V (K + 1) in K_New | K_Separate) then
-            I :=
-              Simple
-                ((if V (K) = K_Renames then Renaming elsif V (K + 1) = K_New then Instance else Stub), A, Semi (K + 1));
-            T.Items.Data (I).Name := Name;
-            T.Items.Data (I).What := A;
-            return I;
+            Semi (K + 1, Last);
+            Simple
+              ((if V (K) = K_Renames then Renaming elsif V (K + 1) = K_New then Instance else Stub), A, Last, I);
+            Items.Data (I).Name := Name;
+            Items.Data (I).What := A;
+            return;
          end if;
          if V (K) = Semicolon then
             Fail ("missing ""is""", K);
          end if;
-         I := New_Item ((if Is_Body then Package_Body else Package_Spec), A);
-         T.Items.Data (I).Name := Name;
+         New_Item ((if Is_Body then Package_Body else Package_Spec), A, I => I);
+         Items.Data (I).Name := Name;
          Add_Line (I, A, K + 1);
          P := K + 1;
-         Add_List (I, Read_Items (if Is_Body then Begin_Or_End else Private_Or_End), 1, Declarations);
+         Add_Items (I, (if Is_Body then Begin_Or_End else Private_Or_End), 1, Declarations);
          if not Is_Body and then Here (K_Private) then
             Keyword_Line (I);
-            Add_List (I, Read_Items (At_End), 1, Private_Part);
+            Add_Items (I, At_End, 1, Private_Part);
          end if;
          if Is_Body and then Here (K_Begin) then
             Keyword_Line (I);
             Handled (I, Statements);
          end if;
-         Closing (I, No_Word, Joined (S, Name.First, Name.Last), A);
-         T.Items.Data (I).B := P;
-         return I;
+         Closing (I, No_Word, Name_Of (Name), A);
+         Items.Data (I).B := P;
       end Read_Package;
 
       --  A body with declarations and statements; Is_At is the word is, Name what may follow its end.
-      function Read_Body (A, Is_At : Integer; Kind : Item_Kinds; Name : String) return Positive is
-         I        : constant Positive := New_Item (Kind, A);
-         Begin_At : Integer;
+      procedure Read_Body (A, Is_At : Natural; Kind : Item_Kinds; Name : String; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                =>
+          Is_Ready
+            and then P < Size
+            and then A <= P
+            and then Is_At in P .. Size - 1
+            and then Name'Length <= Max_Length,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Begin_At : Natural;
       begin
+         New_Item (Kind, A, I => I);
          Add_Line (I, A, Is_At + 1);
          P := Is_At + 1;
-         Add_List (I, Read_Items (Begin_Or_End), 1, Declarations);
+         Add_Items (I, Begin_Or_End, 1, Declarations);
          if not Here (K_Begin) then
             Fail ("missing ""begin"" for """ & Name & """", Integer'Min (P, Size - 1));
          end if;
@@ -441,56 +861,64 @@ package body Syntax is
          Keyword_Line (I);
          Handled (I, Statements);
          Closing (I, No_Word, Name, A);
-         declare
-            X : Item renames T.Items.Data (I);
-         begin
-            X.B := P;
-            X.Is_At := Is_At;
-            X.Begin_At := Begin_At;
-            X.End_At := T.Parts.Data (X.Last_Part).Line.First;
-         end;
-         return I;
+         Items.Data (I).B := P;
+         Items.Data (I).Is_At := Is_At;
+         Items.Data (I).Begin_At := Begin_At;
+         Items.Data (I).End_At := Parts.Data (Items.Data (I).Last_Part).Line.First;
       end Read_Body;
 
-      function Read_Subprogram (A : Integer) return Positive is
-         What : constant Integer := P;
-         Name : Token_Range;
-         K    : Integer;
-         I    : Positive;
+      --  P can be behind the end of the text, after `not`.
+      procedure Read_Subprogram (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then A < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         What    : constant Natural := P;
+         Name    : Token_Range;
+         K, Last : Natural;
       begin
          P := P + 1;
-         Name := (P, Qualified (P));
-         K := Scan (Name.Last, Semicolons, Is_Or_Renames, """;"" or ""is""");
+         Qualified (P, Last);
+         Name := (P, Last);
+         Scan (Last, Semicolons, Is_Or_Renames, """;"" or ""is""", Found => K);
          if V (K) = Semicolon then
-            I := Simple (Subprogram, A, K);
+            Simple (Subprogram, A, K, I);
          elsif V (K) = K_Renames then
-            I := Simple (Subprogram, A, Semi (K + 1));
-            T.Items.Data (I).Is_Renaming := True;
+            Simple_From (Subprogram, A, K + 1, I);
+            Items.Data (I).Is_Renaming := True;
          elsif V (K + 1) in Open_Paren | K_New | K_Abstract | K_Separate | Box
                  or else (V (K + 1) = K_Null and then V (K + 2) in Semicolon | K_With)
          then
-            I :=
-              Simple
-                ((case V (K + 1) is when K_New => Instance, when K_Separate => Stub, when others => Subprogram),
-                 A,
-                 Semi (K + 1));
-            T.Items.Data (I).Is_Complete := V (K + 1) in Open_Paren | K_Null;
+            Simple_From
+              ((case V (K + 1) is when K_New => Instance, when K_Separate => Stub, when others => Subprogram),
+               A,
+               K + 1,
+               I);
+            Items.Data (I).Is_Complete := V (K + 1) in Open_Paren | K_Null;
          else
-            I := Read_Body (A, K, Subprogram_Body, Joined (S, Name.First, Name.Last));
+            Read_Body (A, K, Subprogram_Body, Name_Of (Name), I);
          end if;
-         T.Items.Data (I).Name := Name;
-         T.Items.Data (I).What := What;
-         return I;
+         Items.Data (I).Name := Name;
+         Items.Data (I).What := What;
       end Read_Subprogram;
 
       --  Task and protected
-      function Read_Concurrent (A : Integer) return Positive is
-         What             : constant Integer := P;
+      procedure Read_Concurrent (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         What             : constant Natural := P;
          Is_Task          : constant Boolean := Here (K_Task);
          Is_Body, Is_Type : Boolean;
          Name             : Token_Range;
-         K                : Integer;
-         I                : Positive;
+         K, Last          : Natural;
       begin
          P := P + 1;
          Is_Body := Here (K_Body);
@@ -498,154 +926,277 @@ package body Syntax is
          if Is_Body or else Is_Type then
             P := P + 1;
          end if;
-         Name := (P, Qualified (P));
-         K := Scan (Name.Last, Semicolons, Only (K_Is), """;"" or ""is""");
+         Qualified (P, Last);
+         Name := (P, Last);
+         Scan (Last, Semicolons, Only (K_Is), """;"" or ""is""", Found => K);
          if V (K) = Semicolon then
-            I := Simple ((if Is_Task then Task_Unit else Protected_Unit), A, K);
+            Simple ((if Is_Task then Task_Unit else Protected_Unit), A, K, I);
          elsif V (K + 1) = K_Separate then
-            I := Simple (Stub, A, Semi (K + 1));
+            Simple_From (Stub, A, K + 1, I);
          elsif Is_Body and then Is_Task then
-            I := Read_Body (A, K, Task_Body, Joined (S, Name.First, Name.Last));
+            Read_Body (A, K, Task_Body, Name_Of (Name), I);
          else
-            I := New_Item ((if Is_Body then Protected_Body elsif Is_Task then Task_Unit else Protected_Unit), A);
+            New_Item
+              ((if Is_Body then Protected_Body elsif Is_Task then Task_Unit else Protected_Unit), A, I => I);
             Add_Line (I, A, K + 1);
             P := K + 1;
-            Add_List (I, Read_Items (Private_Or_End), 1, Declarations);
+            Add_Items (I, Private_Or_End, 1, Declarations);
             if Here (K_Private) then
                Keyword_Line (I);
-               Add_List (I, Read_Items (At_End), 1, Private_Part);
+               Add_Items (I, At_End, 1, Private_Part);
             end if;
-            Closing (I, No_Word, Joined (S, Name.First, Name.Last), A);
-            T.Items.Data (I).B := P;
+            Closing (I, No_Word, Name_Of (Name), A);
+            Items.Data (I).B := P;
          end if;
-         T.Items.Data (I).Name := Name;
-         T.Items.Data (I).What := What;
-         T.Items.Data (I).Is_Type := Is_Type;
-         T.Items.Data (I).Is_Concurrent := True;
-         return I;
+         Items.Data (I).Name := Name;
+         Items.Data (I).What := What;
+         Items.Data (I).Is_Type := Is_Type;
+         Items.Data (I).Is_Concurrent := True;
       end Read_Concurrent;
 
-      --  Statements that contain others. A is where the line starts: at the label, if
-      --  there is one.
-      function Read_Compound (A : Integer; Label : Integer := -1) return Positive is
-         Opener : constant Integer := P;
-         W      : constant Words := V (P);
-         Name   : constant String := (if Label < 0 then "" else Img (Label));
-         I      : Positive;
+      --  Statements that contain others. A is where the line starts: at the label, if there is one, and Name is this
+      --  label or "".
 
-         --  The line from From to Word, which ends the condition or the like. A `then` after `and` does not.
-         function Head (From : Integer; Word : Words) return Token_Range is
-         begin
-            P :=
-              Scan
-                (P,
-                 No_Words,
-                 Only (Word),
-                 """" & Image (Word) & """",
-                 Not_After => (if Word = K_Then then K_And else No_Word))
-                + 1;
-            Add_Line (I, From, P);
-            return (From, P);
-         end Head;
-
-         H : Token_Range;
-         K : Integer;
+      --  The line of item I from token A to Word, which ends the condition or the like. A `then` after `and` does not.
+      procedure Head (I : Positive; A : Natural; Word : Keywords)
+      with
+        Always_Terminates,
+        Pre               =>
+          Is_Sound
+            and then P <= Size
+            and then A < Size
+            and then I < Items.Count
+            and then Parts.Count < Part_Lists.Max_Count,
+        Post              =>
+          Is_Sound
+            and then P in P'Old + 1 .. Size
+            and then Items.Count = Items.Count'Old
+            and then Parts.Count = Parts.Count'Old + 1,
+        Exceptional_Cases =>
+          (Syntax_Error =>
+             Is_Sound and then Failed_At in Integer'Min (P'Old, Size - 1) .. Size - 1 and then Now = Now'Old)
+      is
       begin
-         I :=
-           New_Item
-             ((case W is
-                 when K_If => If_Stmt,
-                 when K_Case => Case_Stmt,
-                 when K_Loop => Loop_Stmt,
-                 when K_While => While_Stmt,
-                 when K_For => For_Stmt,
-                 when K_Declare | K_Begin => Block_Stmt,
-                 when K_Accept => Accept_Stmt,
-                 when others => Select_Stmt),
-              A);
-         case W is
+         Line_To
+           (I,
+            A,
+            No_Words,
+            Only (Word),
+            """" & Image (Word) & """",
+            Not_After => (if Word = K_Then then K_And else No_Word));
+      end Head;
+
+      procedure Read_If (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                => Is_Ready and then P < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Opener : constant Natural := P;
+         Start  : constant State := Now with Ghost;
+         K      : Natural;
+      begin
+         New_Item (If_Stmt, A, I => I);
+         P := P + 1;
+         Head (I, A, K_Then);
+         Add_Items (I, Statement_End, 1);
+         while Here (K_Elsif) loop
+            pragma Loop_Invariant (Is_Done (Start, Extra => -4) and then P > Start.P and then I < Items.Count);
+            pragma Loop_Variant (Increases => P);
+            K := P;
+            P := P + 1;
+            Head (I, K, K_Then);
+            Add_Items (I, Statement_End, 1);
+         end loop;
+         if Here (K_Else) then
+            Keyword_Line (I);
+            Add_Items (I, Statement_End, 1);
+         end if;
+         Closing (I, K_If, "", Opener);
+         Items.Data (I).B := P;
+      end Read_If;
+
+      procedure Read_Case (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                => Is_Ready and then P < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Opener : constant Natural := P;
+      begin
+         New_Item (Case_Stmt, A, I => I);
+         P := P + 1;
+         Head (I, A, K_Is);
+         Arms (I, 1);
+         Closing (I, K_Case, "", Opener);
+         Items.Data (I).B := P;
+      end Read_Case;
+
+      procedure Read_Loop (A : Natural; Name : String; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                => Is_Ready and then P < Size and then A <= P and then Name'Length <= Max_Length,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Opener : constant Natural := P;
+         Last   : Natural;
+      begin
+         New_Item
+           ((case V (P) is when K_Loop => Loop_Stmt, when K_While => While_Stmt, when others => For_Stmt), A, I => I);
+         Head (I, A, K_Loop);
+         Last := P;
+         Add_Items (I, Statement_End, 1);
+         Closing (I, K_Loop, Name, Opener);
+         Items.Data (I).Head := (A, Last);
+         Items.Data (I).B := P;
+      end Read_Loop;
+
+      procedure Read_Block (A : Natural; Name : String; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                => Is_Ready and then P < Size and then A <= P and then Name'Length <= Max_Length,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Opener : constant Natural := P;
+         From   : Natural := A;  --  the line of begin
+      begin
+         New_Item (Block_Stmt, A, I => I);
+         if Here (K_Declare) then
+            P := P + 1;
+            Add_Line (I, A, P);
+            Add_Items (I, Begin_Or_End, 1, Declarations);
+            if not Here (K_Begin) then
+               Fail ("missing ""begin""");
+            end if;
+            From := P;
+         end if;
+         Add_Line (I, From, P + 1);
+         P := P + 1;
+         Handled (I, Statements);
+         Closing (I, No_Word, Name, Opener);
+         Items.Data (I).B := P;
+      end Read_Block;
+
+      procedure Read_Accept (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                => Is_Ready and then P < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Opener : constant Natural := P;
+         K      : Natural;
+      begin
+         Scan (P + 1, Semicolons, Only (K_Do), """;""", Found => K);
+         if V (K) = Semicolon then
+            Simple (Accept_Stmt, A, K, I);
+            return;
+         end if;
+         New_Item (Accept_Stmt, A, I => I);
+         Add_Line (I, A, K + 1);
+         P := K + 1;
+         Handled (I, No_Role);
+         Closing (I, No_Word, Img (Opener + 1), Opener);
+         Items.Data (I).B := P;
+      end Read_Accept;
+
+      procedure Read_Select (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 6),
+        Pre                => Is_Ready and then P < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         Opener : constant Natural := P;
+         Start  : constant State := Now with Ghost;
+         K      : Natural;
+      begin
+         New_Item (Select_Stmt, A, I => I);
+         P := P + 1;
+         Add_Line (I, A, P);
+         loop
+            pragma Loop_Invariant (Is_Done (Start, Extra => -4) and then P > Start.P and then I < Items.Count);
+            pragma Loop_Variant (Increases => P);
+            if Here (K_When) then
+               Arm_Line (I, 1, Is_Arm => False);
+            end if;
+            Add_Items (I, Statement_End, 1);
+            if Here (K_Or) or else Here (K_Else) then
+               Keyword_Line (I);
+            elsif Here (K_Then) then
+               --  `then abort`; the text may end after `then`.
+               K := P;
+               P := Integer'Min (P + 2, Size);
+               Add_Line (I, K, P);
+            else
+               exit;
+            end if;
+         end loop;
+         Closing (I, K_Select, "", Opener);
+         Items.Data (I).B := P;
+      end Read_Select;
+
+      procedure Read_Compound (A : Natural; Name : String; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size and then A <= P and then Name'Length <= Max_Length,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+      begin
+         case V (P) is
             when K_If =>
-               P := P + 1;
-               H := Head (A, K_Then);
-               Add_List (I, Read_Items (Statement_End), 1);
-               while Here (K_Elsif) loop
-                  K := P;
-                  P := P + 1;
-                  H := Head (K, K_Then);
-                  Add_List (I, Read_Items (Statement_End), 1);
-               end loop;
-               if Here (K_Else) then
-                  Keyword_Line (I);
-                  Add_List (I, Read_Items (Statement_End), 1);
-               end if;
-               Closing (I, K_If, "", Opener);
+               Read_If (A, I);
             when K_Case =>
-               P := P + 1;
-               H := Head (A, K_Is);
-               Arms (I, 1);
-               Closing (I, K_Case, "", Opener);
+               Read_Case (A, I);
             when K_Loop | K_While | K_For =>
-               H := Head (A, K_Loop);
-               Add_List (I, Read_Items (Statement_End), 1);
-               Closing (I, K_Loop, Name, Opener);
-               T.Items.Data (I).Head := H;
+               Read_Loop (A, Name, I);
             when K_Declare | K_Begin =>
-               if W = K_Declare then
-                  P := P + 1;
-                  Add_Line (I, A, P);
-                  Add_List (I, Read_Items (Begin_Or_End), 1, Declarations);
-                  if not Here (K_Begin) then
-                     Fail ("missing ""begin""");
-                  end if;
-               end if;
-               Add_Line (I, (if W = K_Declare then P else A), P + 1);
-               P := P + 1;
-               Handled (I, Statements);
-               Closing (I, No_Word, Name, Opener);
+               Read_Block (A, Name, I);
             when K_Accept =>
-               K := Scan (P + 1, Semicolons, Only (K_Do), """;""");
-               if V (K) = Semicolon then
-                  return Simple (Accept_Stmt, A, K);
-               end if;
-               Add_Line (I, A, K + 1);
-               P := K + 1;
-               Handled (I, No_Role);
-               Closing (I, No_Word, Img (Opener + 1), Opener);
-            when others =>  --  select
-               P := P + 1;
-               Add_Line (I, A, P);
-               loop
-                  if Here (K_When) then
-                     K := P;
-                     P := Scan (P + 1, Arrows, No_Words, """=>""") + 1;
-                     Add_Line (I, K, P, 1);
-                  end if;
-                  Add_List (I, Read_Items (Statement_End), 1);
-                  if Here (K_Or) or else Here (K_Else) then
-                     Keyword_Line (I);
-                  elsif Here (K_Then) then
-                     Add_Line (I, P, P + 2);
-                     P := P + 2;
-                  else
-                     exit;
-                  end if;
-               end loop;
-               Closing (I, K_Select, "", Opener);
+               Read_Accept (A, I);
+            when others =>
+               Read_Select (A, I);
          end case;
-         T.Items.Data (I).B := P;
-         return I;
       end Read_Compound;
 
       --  The item is that of the unit. The word generic and the formals become its first two parts.
-      function Read_Generic (A : Integer) return Positive is
-         List : Chain;
-         I    : Positive;
+      procedure Read_Generic (A : Natural; I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size and then A <= P,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         List  : Chain;
+         Last  : Natural;
+         Start : constant State := Now with Ghost;
 
          --  Formals may contain procedure, package, function and type
-         function Formal_End return Integer is
+         procedure Find_End (Last : out Natural)
+         with
+           Always_Terminates,
+           Pre               => Is_Read (S) and then P < Size,
+           Post              => Last in P .. Size - 1,
+           Exceptional_Cases => (Syntax_Error => Failed_At = Size - 1)
+         is
             D : Integer := 0;
          begin
+            Last := P;
             for K in P .. Size - 1 loop
+               pragma Loop_Invariant (D in P - K .. K - P);
                case V (K) is
                   when Open_Paren =>
                      D := D + 1;
@@ -653,46 +1204,211 @@ package body Syntax is
                      D := D - 1;
                   when Semicolon =>
                      if D = 0 then
-                        return K;
+                        Last := K;
+                        return;
                      end if;
                   when others =>
                      null;
                end case;
             end loop;
             Fail ("missing "";""", Size - 1);
-         end Formal_End;
+         end Find_End;
       begin
          P := P + 1;
          while P < Size and then V (P) not in K_Package | K_Procedure | K_Function loop
-            if Here (K_With) or else Here (K_Type) then
-               Link (List, Simple (Formal, P, Formal_End));
-            elsif Here (K_Pragma) or else Here (K_Use) or else K_Of (P) = Identifier then
-               Link (List, Simple (Plain, P, Formal_End));
-            else
+            pragma Loop_Invariant (Is_Done (Start, Extra => -6) and then P > Start.P);
+            pragma Loop_Invariant (List.First < Items.Count and then List.Last < Items.Count);
+            pragma Loop_Variant (Increases => P);
+            if not (Here (K_With)
+                      or else Here (K_Type)
+                      or else Here (K_Pragma)
+                      or else Here (K_Use)
+                      or else K_Of (P) = Identifier)
+            then
                Fail ("generic formal expected");
             end if;
+            Find_End (Last);
+            Simple ((if Here (K_With) or else Here (K_Type) then Formal else Plain), P, Last, I);
+            Link (List, I);
          end loop;
          if P >= Size then
             Fail ("missing ""package"", ""procedure"" or ""function""", Size - 1);
          end if;
-         I := Read_Item;
-         T.Items.Data (I).Is_Generic := True;
-         T.Items.Data (I).Generic_At := A;
-         T.Items.Data (I).Start := A;
+         Read_Item (I);
+         Items.Data (I).Is_Generic := True;
+         Items.Data (I).Generic_At := A;
+         Items.Data (I).Start := A;
          Put_First (I, (Is_List => True, First => List.First, Role => Formals, Indent => 1, others => <>));
          Put_First (I, (Line => (A, A + 1), others => <>));
-         return I;
       end Read_Generic;
 
-      --  Without the check of the depth
-      function Read_One return Positive is
-         A : constant Integer := P;
-         K : Integer;
-         I : Positive;
+      --  `for`: a loop or a representation clause
+      procedure Read_For (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 8),
+        Pre                => Is_Ready and then P < Size,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         A : constant Natural := P;
+         K : Natural := P + 1;
       begin
+         while K < Size and then V (K) not in K_In | K_Of | K_Use | K_Loop | Semicolon loop
+            pragma Loop_Invariant (K in P + 1 .. Size - 1);
+            pragma Loop_Variant (Increases => K);
+            K := K + 1;
+         end loop;
+         if V (K) /= K_Use then
+            Read_Loop (A, "", I);
+         elsif V (K + 1) /= K_Record then
+            Simple_From (Rep, A, A + 1, I);
+         else
+            New_Item (Rep, A, I => I);
+            P := K + 2;
+            if Here (K_At) then
+               Semi (P, P);
+               P := P + 1;
+            end if;
+            Add_Line (I, A, P);
+            Add_Items (I, At_End, 1);
+            Closing (I, K_Record, "", A);
+            Items.Data (I).B := P;
+         end if;
+      end Read_For;
+
+      procedure Read_Entry (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         A : constant Natural := P;
+         K : Natural;
+      begin
+         Scan (P + 1, Semicolons, Only (K_Is), """;""", Found => K);
+         if V (K) = Semicolon then
+            Simple (Entry_Spec, A, K, I);
+         else
+            Read_Body (A, K, Entry_Body, Img (A + 1), I);
+         end if;
+      end Read_Entry;
+
+      procedure Read_Type (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         A : constant Natural := P;
+         K : Natural;
+      begin
+         Scan (P + 1, Semicolons, Only (K_Record), """;""", Not_After => K_Null, Found => K);
+         if V (K) = Semicolon then
+            Simple (Type_Decl, A, K, I);
+            return;
+         end if;
+         New_Item (Type_Decl, A, I => I);
+         Add_Line (I, A, K + 1);
+         P := K + 1;
+         Components (I, 1);
+         Closing (I, K_Record, "", A);
+         Items.Data (I).B := P;
+      end Read_Type;
+
+      procedure Read_Return (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         A : constant Natural := P;
+         K : Natural;
+      begin
+         Scan (P + 1, Semicolons, Only (K_Do), """;""", Found => K);
+         if V (K) = Semicolon then
+            Simple (Return_Stmt, A, K, I);
+            return;
+         end if;
+         New_Item (Return_Stmt, A, I => I);
+         Add_Line (I, A, K + 1);
+         P := K + 1;
+         Handled (I, No_Role);
+         Closing (I, K_Return, "", A);
+         Items.Data (I).B := P;
+      end Read_Return;
+
+      --  `separate (...)` ahead of a unit
+      procedure Read_Separate (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         A : constant Natural := P;
+         K : Natural;
+      begin
+         Scan (P + 1, No_Words, [Keywords => True, others => False], "unit", Found => K);
+         P := K;
+         Read_Item (I);
+         Items.Data (I).Start := A;
+         Put_First (I, (Line => (A, K), others => <>));
+      end Read_Separate;
+
+      --  `private` ahead of a with clause or a child unit
+      procedure Read_Private (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 7),
+        Pre                => Is_Ready and then P < Size,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         A : constant Natural := P;
+         First : Natural;
+      begin
+         if V (P + 1) not in K_Package | K_Procedure | K_Function | K_Generic then
+            Simple_From (With_Clause, A, A + 1, I);
+            return;
+         end if;
+         P := P + 1;
+         Read_Item (I);
+         Items.Data (I).A := A;
+         if Items.Data (I).Start >= 0 then
+            Items.Data (I).Start := A;
+         end if;
+         First := Items.Data (I).Parts;
+         if not Parts.Data (First).Is_List then
+            Parts.Data (First).Line.First := A;
+         end if;
+      end Read_Private;
+
+      --  Without the check of the depth
+      procedure Read_One (I : out Positive)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => Max_Depth + 1 - Depth, Decreases => 9),
+        Pre                => Is_Ready and then P < Size,
+        Post               => Is_Done (Now'Old) and then P > P'Old and then I < Items.Count,
+        Exceptional_Cases  => (Syntax_Error => Has_Failed (Now'Old))
+      is
+         A : constant Natural := P;
+         K : Natural;
+      begin
+         I := 1;  --  some paths only fail
          if K_Of (P) /= Keyword then
             if V (P) = Open_Label then
-               return Simple (Label, A, Scan (P + 1, Only (Close_Label), No_Words, """>>"""));
+               Scan (P + 1, Only (Close_Label), No_Words, """>>""", Found => K);
+               Simple (Label, A, K, I);
+               return;
             elsif K_Of (P) not in Identifier | Text and then V (P) /= Target_Name then
                Fail ("unexpected """ & Img (P) & """");
             elsif K_Of (P) = Identifier
@@ -701,125 +1417,65 @@ package body Syntax is
                     and then V (P + 2) in K_Loop | K_While | K_For | K_Declare | K_Begin
             then
                P := P + 2;
-               I := Read_Compound (A, A);
-               T.Items.Data (I).Label := A;
-               return I;
+               Read_Compound (A, Img (A), I);
+               Items.Data (I).Label := A;
+               return;
             end if;
 
             --  Object, number, exception and component declarations, or a statement.
-            return Simple (Plain, A, Semi (P));
+            Simple_From (Plain, A, P, I);
+            return;
          end if;
          case V (P) is
             when K_If | K_Case | K_Loop | K_While | K_Declare | K_Begin | K_Accept | K_Select =>
-               return Read_Compound (A);
+               Read_Compound (A, "", I);
             when K_For =>
-               K := P + 1;
-               while K < Size and then V (K) not in K_In | K_Of | K_Use | K_Loop | Semicolon loop
-                  K := K + 1;
-               end loop;
-               if V (K) /= K_Use then
-                  return Read_Compound (A);
-               elsif V (K + 1) /= K_Record then
-                  return Simple (Rep, A);
-               end if;
-               I := New_Item (Rep, A);
-               P := K + 2;
-               if Here (K_At) then
-                  P := Semi (P) + 1;
-               end if;
-               Add_Line (I, A, P);
-               Add_List (I, Read_Items (At_End), 1);
-               Closing (I, K_Record, "", A);
-               T.Items.Data (I).B := P;
-               return I;
+               Read_For (I);
             when K_Generic =>
-               return Read_Generic (A);
+               Read_Generic (A, I);
             when K_Package =>
-               return Read_Package (A);
+               Read_Package (A, I);
             when K_Overriding | K_Not =>
                P := P + (if V (P) = K_Not then 2 else 1);
-               return Read_Subprogram (A);
+               Read_Subprogram (A, I);
             when K_Procedure | K_Function =>
-               return Read_Subprogram (A);
+               Read_Subprogram (A, I);
             when K_Task | K_Protected =>
-               return Read_Concurrent (A);
+               Read_Concurrent (A, I);
             when K_Entry =>
-               K := Scan (P + 1, Semicolons, Only (K_Is), """;""");
-               return
-                 (if V (K) = Semicolon then Simple (Entry_Spec, A, K) else Read_Body (A, K, Entry_Body, Img (A + 1)));
+               Read_Entry (I);
             when K_Separate =>
-               K := Scan (P + 1, No_Words, [Keywords => True, others => False], "unit");
-               P := K;
-               I := Read_Item;
-               T.Items.Data (I).Start := A;
-               Put_First (I, (Line => (A, K), others => <>));
-               return I;
+               Read_Separate (I);
             when K_Type =>
-               K := Scan (P + 1, Semicolons, Only (K_Record), """;""", Not_After => K_Null);
-               if V (K) = Semicolon then
-                  return Simple (Type_Decl, A, K);
-               end if;
-               I := New_Item (Type_Decl, A);
-               Add_Line (I, A, K + 1);
-               P := K + 1;
-               Components (I, 1);
-               Closing (I, K_Record, "", A);
-               T.Items.Data (I).B := P;
-               return I;
+               Read_Type (I);
             when K_Return =>
-               K := Scan (P + 1, Semicolons, Only (K_Do), """;""");
-               if V (K) = Semicolon then
-                  return Simple (Return_Stmt, A, K);
-               end if;
-               I := New_Item (Return_Stmt, A);
-               Add_Line (I, A, K + 1);
-               P := K + 1;
-               Handled (I, No_Role);
-               Closing (I, K_Return, "", A);
-               T.Items.Data (I).B := P;
-               return I;
+               Read_Return (I);
             when K_Private =>
-               if V (P + 1) not in K_Package | K_Procedure | K_Function | K_Generic then
-                  return Simple (With_Clause, A);
-               end if;
-               P := P + 1;  --  a private child unit
-               I := Read_Item;
-               declare
-                  X : Item renames T.Items.Data (I);
-               begin
-                  X.A := A;
-                  if X.Start >= 0 then
-                     X.Start := A;
-                  end if;
-                  if not T.Parts.Data (X.Parts).Is_List then
-                     T.Parts.Data (X.Parts).Line.First := A;
-                  end if;
-               end;
-               return I;
+               Read_Private (I);
             when K_Use =>
-               return Simple (Use_Clause, A);
+               Simple_From (Use_Clause, A, A + 1, I);
             when K_With | K_Limited =>
-               return Simple (With_Clause, A);
+               Simple_From (With_Clause, A, A + 1, I);
             when K_Subtype =>
-               return Simple (Subtype_Decl, A);
+               Simple_From (Subtype_Decl, A, A + 1, I);
             when K_Pragma =>
-               return Simple (Pragma_Item, A);
+               Simple_From (Pragma_Item, A, A + 1, I);
             when K_Null =>
-               return Simple (Null_Stmt, A, Semi (P));
+               Simple_From (Null_Stmt, A, A, I);
             when K_Exit =>
-               return Simple (Exit_Stmt, A, Semi (P));
+               Simple_From (Exit_Stmt, A, A, I);
             when K_Goto =>
-               return Simple (Goto_Stmt, A, Semi (P));
+               Simple_From (Goto_Stmt, A, A, I);
             when K_Raise =>
-               return Simple (Raise_Stmt, A, Semi (P));
+               Simple_From (Raise_Stmt, A, A, I);
             when K_Delay =>
-               return Simple (Delay_Stmt, A, Semi (P));
+               Simple_From (Delay_Stmt, A, A, I);
             when K_Requeue =>
-               return Simple (Requeue_Stmt, A, Semi (P));
+               Simple_From (Requeue_Stmt, A, A, I);
             when K_Abort =>
-               return Simple (Abort_Stmt, A, Semi (P));
+               Simple_From (Abort_Stmt, A, A, I);
             when K_Terminate =>
-               return Simple (Terminate_Stmt, A, Semi (P));
+               Simple_From (Terminate_Stmt, A, A, I);
             when K_End =>
                Fail ("unexpected ""end""");
             when others =>
@@ -827,132 +1483,187 @@ package body Syntax is
          end case;
       end Read_One;
 
-      function Read_Item return Positive is
-         I : Positive;
+      procedure Read_Item (I : out Positive) is
       begin
-         Depth := Depth + 1;
-         if Depth > Max_Depth then
+         if Depth = Max_Depth then
             Fail ("nested too deeply");
          end if;
-         I := Read_One;
+         Depth := Depth + 1;
+         Read_One (I);
          Depth := Depth - 1;
-         return I;
       end Read_Item;
-
-      --  Two operands in a row: what is missing between them is a semicolon, or an operator.
-      --  Expressions are flat ranges of tokens, so Read_Items does not notice this.
-      procedure Find_Neighbours is
-         D : Integer := 0;
-      begin
-         for K in 1 .. Size - 1 loop
-            declare
-               X : Token renames S.List.Data (K - 1);
-               Y : Token renames S.List.Data (K);
-            begin
-               case X.Word is
-                  when Open_Paren =>
-                     D := D + 1;
-                  when Close_Paren =>
-                     D := D - 1;
-                  when Semicolon =>
-                     D := 0;
-                  when others =>
-                     null;
-               end case;
-               if (X.Kind in Identifier | Number | Text | Char
-                     or else X.Word = Close_Paren
-                     or else (X.Word = K_Null and then X.Kind = Keyword and then V (K - 2) /= K_Not))
-                    and then (Y.Kind in Identifier | Number | Text | Char
-                                or else (Y.Kind = Keyword
-                                           and then Y.Word in K_Null | K_Raise | K_Delay | K_Goto | K_Pragma))
-               then
-                  Report
-                    (S,
-                     X.At_Unit,
-                     X.At_Unit + X.Length,
-                     (if D > 0 then "missing operator or "",""" else "missing "";"""),
-                     After => True,
-                     By_Parser => True);
-               end if;
-            end;
-         end loop;
-      end Find_Neighbours;
-
-      --  By place; the order of those at one place stays
-      procedure Sort_Problems is
-         L    : Problem_Lists.List renames S.Problems;
-         Left : Problem_Lists.List;  --  not on the stack, since there can be a hundred thousand
-
-         --  A .. B - 1
-         procedure Sort (A, B : Integer) is
-            M : constant Integer := (A + B) / 2;
-         begin
-            if B - A < 2 then
-               return;
-            end if;
-            Sort (A, M);
-            Sort (M, B);
-            if L.Data (M - 1).From > L.Data (M).From then
-               declare
-                  I : Integer := A;
-                  J : Integer := M;
-               begin
-                  Problem_Lists.Clear (Left);
-                  for K in A .. M - 1 loop
-                     Problem_Lists.Append (Left, L.Data (K));
-                  end loop;
-                  for K in A .. B - 1 loop
-                     if J >= B or else (I < M and then Left.Data (I - A).From <= L.Data (J).From) then
-                        exit when I >= M;
-                        L.Data (K) := Left.Data (I - A);
-                        I := I + 1;
-                     else
-                        L.Data (K) := L.Data (J);
-                        J := J + 1;
-                     end if;
-                  end loop;
-               end;
-            end if;
-         end Sort;
-      begin
-         Sort (0, L.Count);
-         Problem_Lists.Free (Left);
-      end Sort_Problems;
-
    begin
-      Item_Lists.Clear (T.Items);
-      Part_Lists.Clear (T.Parts);
-      Item_Lists.Append (T.Items, (others => <>));
-      Part_Lists.Append (T.Parts, (others => <>));
-      T.First := (if Size > 0 then Read_Items (No_Words) else 0);
+      Item_Lists.Clear (Items);
+      Part_Lists.Clear (Parts);
+      Item_Lists.Append (Items, (others => <>));
+      Part_Lists.Append (Parts, (others => <>));
+      if Size > 0 then
+         Read_Items (No_Words, First);
+      else
+         First := 0;
+      end if;
+   end Read_Tree;
 
-      --  Each of the following checks is only made if no problem is known so far, not even one of the lexer.
-      if S.Too_Deep >= 0 and then S.Problems.Count = 0 then
+   --  Two operands in a row: what is missing between them is a semicolon, or an operator.
+   --  Expressions are flat ranges of tokens, so Read_Items does not notice this.
+   procedure Find_Neighbours (S : Source; Problems : in out Problem_Lists.List)
+   with
+     Always_Terminates,
+     Pre  => Is_Read (S) and then Problem_Lists.Is_Valid (Problems) and then Problems.Count = 0,
+     Post => Problem_Lists.Is_Valid (Problems) and then Problems.Count <= S.List.Count
+   is
+      D : Integer := 0;
+   begin
+      for K in 1 .. S.List.Count - 1 loop
+         pragma Loop_Invariant (Problem_Lists.Is_Valid (Problems) and then Problems.Count < K and then D in -K .. K);
          declare
-            X : Token renames S.List.Data (S.Too_Deep);
+            X : Token renames S.List.Data (K - 1);
+            Y : Token renames S.List.Data (K);
          begin
-            Report (S, X.At_Unit, X.At_Unit + X.Length, "nested too deeply", By_Parser => True);
+            case X.Word is
+               when Open_Paren =>
+                  D := D + 1;
+               when Close_Paren =>
+                  D := D - 1;
+               when Semicolon =>
+                  D := 0;
+               when others =>
+                  null;
+            end case;
+            if (X.Kind in Identifier | Number | Text | Char
+                  or else X.Word = Close_Paren
+                  or else (X.Word = K_Null and then X.Kind = Keyword and then Word_At (S, K - 2) /= K_Not))
+                 and then (Y.Kind in Identifier | Number | Text | Char
+                             or else (Y.Kind = Keyword and then Y.Word in K_Null | K_Raise | K_Delay | K_Goto | K_Pragma))
+            then
+               Report
+                 (Problems,
+                  X.At_Unit,
+                  X.At_Unit + X.Length,
+                  (if D > 0 then "missing operator or "",""" else "missing "";"""),
+                  After => True,
+                  By_Parser => True);
+            end if;
          end;
+      end loop;
+   end Find_Neighbours;
+
+   --  By place; the order of those at one place stays
+   procedure Sort (L : in out Problem_Lists.List)
+   with
+     Always_Terminates,
+     Pre  => Problem_Lists.Is_Valid (L) and then L.Count <= Problem_Lists.Max_Count,
+     Post => Problem_Lists.Is_Valid (L) and then L.Count = L.Count'Old
+   is
+      Left : Problem_Lists.List;  --  not on the stack, since there can be a hundred thousand
+
+      --  A .. B - 1
+      procedure Sort (A, B : Natural)
+      with
+        Always_Terminates,
+        Subprogram_Variant => (Decreases => B - A),
+        Pre                =>
+          Problem_Lists.Is_Valid (L)
+            and then Problem_Lists.Is_Valid (Left)
+            and then L.Count <= Problem_Lists.Max_Count
+            and then A <= B
+            and then B <= L.Count,
+        Post               =>
+          Problem_Lists.Is_Valid (L) and then Problem_Lists.Is_Valid (Left) and then L.Count = L.Count'Old
+      is
+         M    : constant Natural := (A + B) / 2;
+         I, J : Natural;
+      begin
+         if B - A < 2 then
+            return;
+         end if;
+         Sort (A, M);
+         Sort (M, B);
+         if L.Data (M - 1).From > L.Data (M).From then
+            Problem_Lists.Clear (Left);
+            for K in A .. M - 1 loop
+               pragma Loop_Invariant (Problem_Lists.Is_Valid (Left) and then Left.Count = K - A);
+               Problem_Lists.Append (Left, L.Data (K));
+            end loop;
+            I := A;
+            J := M;
+            for K in A .. B - 1 loop
+               pragma Loop_Invariant (Problem_Lists.Is_Valid (L) and then L.Count = L.Count'Loop_Entry);
+               pragma Loop_Invariant (I in A .. M and then J in M .. B);
+               if J >= B or else (I < M and then Left.Data (I - A).From <= L.Data (J).From) then
+                  exit when I >= M;
+                  L.Data (K) := Left.Data (I - A);
+                  I := I + 1;
+               else
+                  L.Data (K) := L.Data (J);
+                  J := J + 1;
+               end if;
+            end loop;
+         end if;
+      end Sort;
+   begin
+      Sort (0, L.Count);
+      Problem_Lists.Free (Left);
+   end Sort;
+
+   --  Hands the elements of From over to To, which must have no room of its own. From is empty then.
+   procedure Move (From, To : in out Problem_Lists.List)
+   with
+     Always_Terminates,
+     Pre  => Problem_Lists.Is_Valid (From) and then To.Data = null,
+     Post =>
+       Problem_Lists.Is_Valid (To)
+         and then To.Count = From.Count'Old
+         and then From.Data = null
+         and then From.Count = 0
+   is
+   begin
+      To.Data := From.Data;
+      To.Count := From.Count;
+      From.Data := null;
+      From.Count := 0;
+   end Move;
+
+   procedure Parse (T : in out Tree; Text : String) is
+      Problems : Problem_Lists.List;  --  those of T.Source, which must not change while Read_Tree reads it
+
+      --  An error at token K, unless there is another one: not even one of the lexer
+      procedure Report_At (K : Integer; Message : String)
+      with
+        Always_Terminates,
+        Pre  =>
+          Is_Read (T.Source)
+            and then K in 0 .. T.Source.List.Count - 1
+            and then Problem_Lists.Is_Valid (Problems)
+            and then Problems.Count = 0,
+        Post => Problem_Lists.Is_Valid (Problems) and then Problems.Count = 1
+      is
+         From : constant Natural := T.Source.List.Data (K).At_Unit;
+      begin
+         Report (Problems, From, From + T.Source.List.Data (K).Length, Message, By_Parser => True);
+      end Report_At;
+   begin
+      Read (T.Source, Text);
+      Move (T.Source.Problems, Problems);
+      Read_Tree (T.Source, T.Items, T.Parts, Problems, T.First);
+
+      --  Each of the following checks is only made if no problem is known so far.
+      if T.Source.Too_Deep >= 0 and then Problems.Count = 0 then
+         Report_At (T.Source.Too_Deep, "nested too deeply");
       end if;
-      if S.Problems.Count = 0 then
-         Find_Neighbours;
+      if Problems.Count = 0 then
+         Find_Neighbours (T.Source, Problems);
       end if;
-      if S.Unpaired >= 0 and then S.Problems.Count = 0 then
-         declare
-            X : Token renames S.List.Data (S.Unpaired);
-         begin
-            Report
-              (S,
-               X.At_Unit,
-               X.At_Unit + X.Length,
-               (case X.Word is
-                  when Open_Paren => "missing "")""",
-                  when Open_Bracket => "missing ""]""",
-                  when others => "unexpected """ & Img (S.Unpaired) & """"),
-               By_Parser => True);
-         end;
+      if T.Source.Unpaired >= 0 and then Problems.Count = 0 then
+         Report_At
+           (T.Source.Unpaired,
+            (case Word_At (T.Source, T.Source.Unpaired) is
+               when Open_Paren => "missing "")""",
+               when Open_Bracket => "missing ""]""",
+               when others => "unexpected """ & Image (T.Source, T.Source.Unpaired) & """"));
       end if;
-      Sort_Problems;
+      Sort (Problems);
+      Move (Problems, T.Source.Problems);
    end Parse;
 
    procedure Free (T : in out Tree) is

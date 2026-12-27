@@ -149,16 +149,17 @@ package body Excerpts is
          end case;
       end Copy_Symbol;
 
-      procedure Read_Draft is
+      procedure Parse_Draft is
          Text : String (1 .. Draft.Count) with Import, Address => Draft.Data (0)'Address;
       begin
-         Tokens.Read (Small.Source, Text);
-      end Read_Draft;
+         Syntax.Parse (Small, Text);
+      end Parse_Draft;
 
       --  Makes one line of all tokens; the tree is then one that Layout can take, as long as parentheses match
       procedure Take_As_Line is
+         Text : String (1 .. Draft.Count) with Import, Address => Draft.Data (0)'Address;
       begin
-         Read_Draft;
+         Tokens.Read (Small.Source, Text);
          Item_Lists.Clear (Small.Items);
          Part_Lists.Clear (Small.Parts);
          Item_Lists.Append (Small.Items, (others => <>));
@@ -179,8 +180,7 @@ package body Excerpts is
       if Shown = 0 then
          return;
       end if;
-      Read_Draft;
-      Syntax.Parse (Small);
+      Parse_Draft;
       if not Layout.Can_Format (Small) then
          Take_As_Line;
       end if;

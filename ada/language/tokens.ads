@@ -53,7 +53,8 @@ package Tokens with SPARK_Mode is
    type Word_Set is array (Words) of Boolean;
 
    --  In lower case
-   function Image (W : Keywords) return String;
+   function Image (W : Keywords) return String
+   with Post => Image'Result'First = 1 and then Image'Result'Length <= 12;
 
    --  One line of comment, with its dashes and without white space at its end.
    --  From .. To - 1 are bytes, At_Unit is From in UTF-16 units
@@ -165,9 +166,13 @@ package Tokens with SPARK_Mode is
         and then S.Text /= null
         and then S.Text'First = 1
         and then S.Text'Last <= Max_Length
+        and then S.List.Count <= S.Text'Length
+        and then S.Comments.Count <= S.Text'Length
         and then (for all K in 0 .. S.List.Count - 1 =>
                     S.List.Data (K).From <= S.List.Data (K).To
                       and then S.List.Data (K).To <= S.Text'Last
+                      and then S.List.Data (K).At_Unit <= 2 * S.List.Data (K).From
+                      and then S.List.Data (K).Length <= 2 * (S.List.Data (K).To - S.List.Data (K).From)
                       and then Is_Slice (S.List.Data (K).Lead, S.Comments.Count)
                       and then Is_Slice (S.List.Data (K).Trail, S.Comments.Count)
                       and then S.List.Data (K).Match < S.List.Count)
@@ -187,18 +192,19 @@ package Tokens with SPARK_Mode is
    with
      Always_Terminates,
      Pre  => Text'First = 1 and then Text'Length <= Max_Length and then Is_Valid (S),
-     Post => Is_Read (S);
+     Post => Is_Read (S) and then S.Problems.Count <= Max_Length;
 
    --  Gives the text and the lists back. S can be filled again with Read.
    procedure Free (S : in out Source)
    with Always_Terminates, Post => Is_Valid (S) and then S.List.Count = 0;
 
    --  Adds a problem behind the others. From and To are UTF-16 units; the parameters are those of Problem.
-   procedure Report (S : in out Source; From, To : Natural; Message : String; After, By_Parser : Boolean := False)
+   procedure Report
+     (Problems : in out Problem_Lists.List; From, To : Natural; Message : String; After, By_Parser : Boolean := False)
    with
      Always_Terminates,
-     Pre  => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count < Problem_Lists.Max_Count,
-     Post => Problem_Lists.Is_Valid (S.Problems) and then S.Problems.Count = S.Problems.Count'Old + 1;
+     Pre  => Problem_Lists.Is_Valid (Problems) and then Problems.Count < Problem_Lists.Max_Count,
+     Post => Problem_Lists.Is_Valid (Problems) and then Problems.Count = Problems.Count'Old + 1;
 
    function Count (S : Source) return Natural is (S.List.Count) with Inline;
 
@@ -221,6 +227,9 @@ package Tokens with SPARK_Mode is
 
    --  Tokens A .. B - 1 without anything between them, for names such as A.B.C. The bounds begin at 1; "" if A >= B.
    function Joined (S : Source; A, B : Integer) return String
-   with Pre => Is_Row (S, A, B);
+   with
+     Pre  => Is_Row (S, A, B),
+     Post =>
+       Joined'Result'First = 1 and then Joined'Result'Length <= (if A >= B then 0 else S.List.Data (B - 1).To);
 
 end Tokens;

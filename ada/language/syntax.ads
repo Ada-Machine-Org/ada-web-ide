@@ -2,10 +2,11 @@
 
 with Growing;
 with Tokens;
+use Tokens;
 
 --  The parser. It does not build a full expression tree: it recognises the nesting that layout and navigation need,
 --  which is declarations, statements and the blocks that contain them. Everything between is a flat range of tokens.
---  Language and Units call it after Tokens.Read; Layout, Model, Units, Worlds and Output read its tree.
+--  Language, Units, Plans and Excerpts call it; Layout, Model, Units, Worlds and Output read its tree.
 --
 --  A tree consists of items, each a declaration, a clause, a pragma or a statement. An item consists of parts, in the
 --  order of the text: lines, which are ranges of tokens, and lists of the items between them. For example
@@ -22,7 +23,13 @@ with Tokens;
 --
 --  Not everything that is accepted is correct Ada: names, types and what may stand where are only checked as far as
 --  the nesting needs it.
-package Syntax is
+--
+--  SPARK: proved is that for any text up to Tokens.Max_Length Parse ends without a run-time error and leaves what
+--  Is_Tree says. Not covered: that the tree is the right one, for which there is test/language.test.mjs, and that heap
+--  and stack suffice; Max_Depth limits the nesting for the latter.
+package Syntax with SPARK_Mode is
+
+   pragma Assertion_Policy (Pre => Check);  --  the body has no run-time checks, and not every caller is proved
 
    --  Some of these need a word:
    --    Error            tokens that were skipped because of a syntax error
@@ -101,6 +108,31 @@ package Syntax is
    end record;
    package Item_Lists is new Growing (Item);
 
+   Max_Indent : constant := 3;  --  of a part
+
+   --  What Is_Linked says about part X, in a tree of Tokens tokens, Items items and Parts parts
+   function Is_Part (Tokens, Items, Parts : Natural; X : Part) return Boolean is
+     (X.Next < Parts
+        and then X.First < Items
+        and then X.Indent <= Max_Indent
+        and then (X.Is_List or else (X.Line.First in 0 .. Tokens - 1 and then X.Line.Last in 1 .. Tokens)))
+   with Ghost;
+
+   --  No index in a tree leads out of its list. This holds for all items, also for those that nothing refers to.
+   function Is_Linked (Tokens : Natural; Items : Item_Lists.List; Parts : Part_Lists.List; First : Natural) return Boolean is
+     (Item_Lists.Is_Valid (Items)
+        and then Part_Lists.Is_Valid (Parts)
+        and then First < Items.Count
+        and then Parts.Count > 0
+        and then (for all I in 1 .. Items.Count - 1 =>
+                    Items.Data (I).A in 0 .. Tokens - 1
+                      and then Items.Data (I).Start in -1 .. Tokens - 1
+                      and then Items.Data (I).Parts < Parts.Count
+                      and then Items.Data (I).Last_Part < Parts.Count
+                      and then Items.Data (I).Next < Items.Count)
+        and then (for all I in 1 .. Parts.Count - 1 => Is_Part (Tokens, Items.Count, Parts.Count, Parts.Data (I))))
+   with Ghost;
+
    type Tree is limited record
       Source : Tokens.Source;
       Items  : Item_Lists.List;  --  the first one is not used, so that 0 means none
@@ -111,13 +143,27 @@ package Syntax is
       First  : Natural := 0;
    end record;
 
-   --  Parses what Source holds. Tokens.Read must have filled Source; Items, Parts and First are replaced.
-   --  Any text gets a tree. Syntax errors go to Source.Problems, behind those of the lexer, and then all are sorted by
-   --  place. The text is one that can be laid out only if the list is empty afterwards. What Parse adds
-   --  stays there, so parsing once more needs another Tokens.Read first.
-   procedure Parse (T : in out Tree);
+   --  What Parse needs of the tree it fills; true for one that was only declared or was freed
+   function Is_Valid (T : Tree) return Boolean is
+     (Is_Valid (T.Source) and then Item_Lists.Is_Valid (T.Items) and then Part_Lists.Is_Valid (T.Parts));
 
-   --  Also frees Source. T must not be used afterwards.
-   procedure Free (T : in out Tree);
+   --  What Parse leaves. For proofs only and never evaluated at run time.
+   function Is_Tree (T : Tree) return Boolean is
+     (Is_Read (T.Source) and then Is_Linked (T.Source.List.Count, T.Items, T.Parts, T.First))
+   with Ghost;
+
+   --  Reads Text (Tokens.Read, which says what it may be) and parses it. Replaces what T held; its memory is used
+   --  again.
+   --  Any text gets a tree. Syntax errors go to Source.Problems with those of the lexer, sorted by place. The text is
+   --  one that can be laid out only if the list is empty.
+   procedure Parse (T : in out Tree; Text : String)
+   with
+     Always_Terminates,
+     Pre  => Text'First = 1 and then Text'Length <= Max_Length and then Is_Valid (T),
+     Post => Is_Tree (T);
+
+   --  Also frees Source. T is empty then.
+   procedure Free (T : in out Tree)
+   with Always_Terminates, Post => Is_Valid (T);
 
 end Syntax;
