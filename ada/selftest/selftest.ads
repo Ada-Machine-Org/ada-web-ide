@@ -12,6 +12,7 @@
 --  nested n                      null in n arrays                                JSON.Format_Error: too deep to send
 --  infinite n                    the largest number times n                      if that is infinite
 --  Any other name raises Constraint_Error, "no call ...".
+--  Nothing is kept from one call to the next; src/core/ada.js relies on that after a breakdown.
 package Selftest is
    pragma Elaborate_Body;
 end Selftest;

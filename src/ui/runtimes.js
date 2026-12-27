@@ -28,8 +28,9 @@ export function runtimePop(app, facts, { about = null, at = null } = {}) {
   // Targets and runtime can change while it is open: Undo, or another person of the session. What is offered here follows.
   const changed = what => {
     if (!el.isConnected) return app.listeners.delete(changed); if (what !== 'project') return
-    const back = el.contains(document.activeElement) && document.activeElement.id, y = el.scrollTop; draw(); el.scrollTop = y
-    if (back !== false) ($(back) || $('rt-back') || box.querySelector('input:checked,button')).focus({ preventScroll: true })
+    const f = el.contains(document.activeElement) && document.activeElement, id = f && (f.id || f.closest('summary')?.parentElement.id), y = el.scrollTop, open = [...box.querySelectorAll('details[open]')].map(d => d.id)
+    draw(); for (const d of open) if ($(d)) $(d).open = true
+    el.scrollTop = y; const same = id && $(id); if (f) (same && !f.id ? same.querySelector('summary') : same || $('rt-back') || box.querySelector('input:checked,button')).focus({ preventScroll: true })
   }
   app.on(changed)
 }

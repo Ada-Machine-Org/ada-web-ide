@@ -27,7 +27,8 @@ package body TOML is
       --  Each is written as a path, see Path.
       Headers, Closed, Tables : Texts.Sets.Set;
 
-      Max_Depth : constant := 100;              --  of arrays and inline tables, which are read recursively
+      --  Of arrays, inline tables and the parts of a dotted name: values as deep as that are read and freed recursively.
+      Max_Depth : constant := 100;
 
       procedure Fail (Message : String) with No_Return;
       procedure Fail (Message : String) is
@@ -219,6 +220,9 @@ package body TOML is
             end if;
             Blanks;
             exit when Peek /= '.';
+            if R.Last_Index = Max_Depth then
+               Fail ("nested too deeply");
+            end if;
             Skip;
          end loop;
          return R;
@@ -255,7 +259,7 @@ package body TOML is
             Fail (K.Last_Element & " already has a value");
          end if;
          Closed.Include (Path (To_String (Prefix), K.Last_Element));
-         T.Set (K.Last_Element, Any_Value (Depth));
+         T.Set (K.Last_Element, Any_Value (Depth + K.Last_Index - 1));
       end Assignment;
 
       --  Takes everything that may belong to a number, a date or a word, and decides afterwards what it is.

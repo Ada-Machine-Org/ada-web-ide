@@ -18,6 +18,7 @@
 --  the top of the repository.
 --  derive returns only CI files that the project has already. One that a person changed, or that builds a project in
 --  another folder, comes back as it is; the others are written anew.
+--  Nothing is kept from one call to the next; src/core/ada.js relies on that after a breakdown.
 --  Errors: Constraint_Error for an unknown call, hoster or target, JSON.Format_Error for a value of another kind than
 --  expected.
 package Delivery is

@@ -31,6 +31,8 @@ test('TOML: values, tables, comments and strings over several lines', () => {
   assert.deepEqual(toml('a = 1 # one\nb.c = "x\\u00e9\\n"\n"q r" = \'\\n\'\n[t.u]\nv = [1, 2.5, # two\n true,]\nw = {x = 1, y = "z"}\n[[l]]\nn = 1\n[[l]]\nn = 0x1F\n[l.sub]\nk = false\n'),
     { a: 1, b: { c: 'xé\n' }, 'q r': '\\n', t: { u: { v: [1, 2.5, true], w: { x: 1, y: 'z' } } }, l: [{ n: 1 }, { n: 31, sub: { k: false } }] })
   assert.equal(toml('s = """\r\none\r\n  two \\\n   three"""\n').s, 'one\n  two three'); assert.equal(toml("s = '''a\\b''c'''").s, "a\\b''c")
+  // Names with very many parts, as values with very many levels, are refused; they used to stop the module.
+  const deep = n => 'a.'.repeat(n - 1) + 'a'; for (const ok of [`[${deep(100)}]`, `${deep(100)} = 1`]) toml(ok); for (const bad of [`[${deep(101)}]`, `${deep(101)} = 1`, `[${deep(100000)}]`, `${deep(100000)} = 1`, `[[${deep(100000)}]]`, `a = ${`{${deep(60)} = `.repeat(2)}1}}`]) assert.throws(() => toml(bad), /line 1: nested too deeply/)
   for (const bad of ['a = ', 'a = 1\na = 2', '[t]\n[t]', 'a = "x', 'a = [1 2]', 'a = {b = 1', 'a = 1 b = 2']) assert.throws(() => toml(bad), /line \d/, bad)
 })
 test('version sets mean what they mean in Alire', () => {
