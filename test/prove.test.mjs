@@ -2,6 +2,7 @@
 // The rules that tools/prove-ada.sh enforces, without GNATprove: the sources in ada/ keep them, and each one is noticed when broken.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { code, results, rules, sources } from '../tools/ada-rules.mjs'
 
@@ -18,6 +19,10 @@ end P;`
 const broken = (s, b) => rules({ 'm/p.ads': s, 'm/p.adb': b }).broken
 
 test('the Ada sources keep the rules for proved units', () => assert.deepEqual(rules(sources(fileURLToPath(new URL('../ada', import.meta.url)))).broken, []))
+test('the workflow proves every folder that has such units', () => {
+  const at = f => fileURLToPath(new URL('../' + f, import.meta.url)), list = /^ +module: \[(.*)\]$/m.exec(fs.readFileSync(at('.github/workflows/pages.yml'), 'utf8'))[1].split(', ')
+  assert.deepEqual(list, [...new Set(rules(sources(at('ada'))).units.map(u => u.module))].sort())
+})
 test('comments, strings and characters are not code', () => {
   assert.equal(code(`X := '"'; Y := "a""--"; Z := T'('-'); -- "x`), `X := ''; Y := ""; Z := T'(''); `)
   assert.equal(code(`N'Length & "'" & ''' & S'Last`), `N'Length & "" & '' & S'Last`)

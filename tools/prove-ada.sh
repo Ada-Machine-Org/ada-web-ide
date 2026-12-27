@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Proves with GNATprove that the units of ada/ marked SPARK_Mode have no run-time errors. Fails if a check is not proved,
 # if something was assumed or not analysed, or if the sources break a rule of tools/ada-rules.mjs.
-# Usage: tools/prove-ada.sh      needs Node and GNATprove 16.1.0 in PATH, or GNATPROVE=<its bin/gnatprove>
+# Usage: tools/prove-ada.sh [module...]      only these folders of ada/, else all; needs Node and GNATprove 16.1.0 in PATH, or GNATPROVE=<its bin/gnatprove>
 #   LEVEL and JOBS are GNATprove's --level and -j. OBJ is the folder for its results; what is there is used again.
 set -euo pipefail
 cd "$(dirname "$0")/.."; GNATPROVE=${GNATPROVE:-gnatprove} OBJ=${OBJ:-${TMPDIR:-/tmp}/prove-ada-$(id -u)}
 units=$(node tools/ada-rules.mjs)
+if [ $# -gt 0 ]; then
+  all=$units units=
+  for m in "$@"; do line=$(grep "^$m " <<<"$all") || { echo "no unit in ada/$m is marked SPARK_Mode"; exit 1; }; units+=${units:+$'\n'}$line; done
+fi
 [ -n "$units" ] || { echo "no unit in ada/ is marked SPARK_Mode"; exit 1; }
 version=$("$GNATPROVE" --version) || { echo "missing: GNATprove 16.1.0 in PATH or GNATPROVE"; exit 1; }
 version=${version%%$'\n'*}; [[ $version == *16.1.0 ]] || { echo "GNATprove 16.1.0 is needed, not $version"; exit 1; }

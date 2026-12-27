@@ -33,9 +33,14 @@ jobs:
         with:
           path: _site
 
+  # Each folder of ada/ with units marked SPARK_Mode on a machine of its own.
   prove:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [common, devices, esp, language]
     env:
       ARCHIVE: gnatprove-x86_64-linux-16.1.0-1
       SHA256: 82528bef29857e239373fcc36732837d743f5a00805d502c70455422ffc97191
@@ -56,11 +61,17 @@ jobs:
         run: |
           echo "$SHA256  $HOME/gnatprove.tar.gz" | sha256sum -c
           tar -xzf ~/gnatprove.tar.gz -C "$RUNNER_TEMP"
-      - run: GNATPROVE="$RUNNER_TEMP/$ARCHIVE/bin/gnatprove" OBJ="$RUNNER_TEMP/prove" tools/prove-ada.sh
+      # GNATprove proves again only what has changed since these results.
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/prove
+          key: prove-${{ env.ARCHIVE }}-${{ matrix.module }}-${{ hashFiles('ada/**', 'tools/prove-ada.sh', 'tools/ada-rules.mjs') }}
+          restore-keys: prove-${{ env.ARCHIVE }}-${{ matrix.module }}-
+      - run: GNATPROVE="$RUNNER_TEMP/$ARCHIVE/bin/gnatprove" OBJ="$RUNNER_TEMP/prove" tools/prove-ada.sh ${{ matrix.module }}
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gnatprove
+          name: gnatprove-${{ matrix.module }}
           path: ${{ runner.temp }}/prove/*/gnatprove/gnatprove.out
 
   deploy:
