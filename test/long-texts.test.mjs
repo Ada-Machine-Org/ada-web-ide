@@ -16,7 +16,7 @@ async function calls(name, list) {
 const boards = { boards: [{ id: 'pico', hal: 'rp2040_hal' }], profiles: ['light'], ignore: [] }
 
 test('any module: the name of a call, JSON with long texts and names', async () => {
-  for (const name of ['alire', 'build', 'delivery', 'devices', 'esp', 'language', 'selftest', 'session', 'storage']) await calls(name, [[long], [long, { [long]: long }]])
+  for (const name of ['alire', 'build', 'costs', 'delivery', 'devices', 'esp', 'language', 'selftest', 'session', 'storage']) await calls(name, [[long], [long, { [long]: long }]])
   const m = await load('selftest'); for (const v of [{ [long]: long }, [long, `"${long}"`], { a: { [long]: [1] } }]) { const t = m.call('write', v); assert.equal(t, JSON.stringify(v)); assert.deepEqual(m.call('read', t), v) }
   for (const t of [long, `"${long}`, `{"${long}"`, `{"${long}":${long}}`, '1'.repeat(1.3e6)]) assert.throws(() => m.call('read', t), e => !(e instanceof Breakdown))
 })
@@ -41,9 +41,10 @@ test('alire: catalogue, search, versions and manifests', () => calls('alire', [
   ['toml', null, long], ['toml', null, `a = "${long}"\n["${long}"]\n${long} = 1\n`], ['read', { name: 'bits', version: '2.0.0' }, `name = "${long}"\ndescription = "${long}"\nversion = "${long}"\nlicenses = "${long}"\n`],
   ['solve', { roots: [{ name: long, set: long }], provided: {}, tools: [], prefer: {} }], ['forget'],
 ]))
-test('build: what compiler and linker say', async () => {
+test('build and costs: what compiler and linker say, and names of processors', async () => {
   await calls('build', [...[long, `main.adb:3:1: error: ${long}`, `${long}.adb:3:1: error: a\n`, `main.adb:3:1: error: file ${long}.ads not found\n`, `main.adb:3:1: error: "${long}" is undefined\n`, `${long}: undefined reference to \`${long}'\n`].map(t => ['messages', t]),
     ['places', { messages: [{ file: 'main.adb', line: 1, col: 1, severity: 'error', msg: long }], target: 'uno', main: 'main', absent: [long], crates: [long], texts: [['main.adb', 5]] }, 'abcde'], ['kit_for', { target: long, profile: long }], ['state', { target: long, profile: 'light' }], ['reasons', { why: [long], restrictions: [long] }]])
+  await calls('costs', [['decode', { processor: long, address: 0 }, 'ab'], ['analyse', { declared: [], room: 0 }, long]])
 })
 test('language: names, texts, numbers and comments of a source', async () => {
   // A long name where another word is missing ("end … expected") is not in here: the parser still puts that message together on the stack.

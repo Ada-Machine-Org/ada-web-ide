@@ -1,18 +1,23 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Containers.Ordered_Maps;
-with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Ada_Names;
 with Chip_Registers;
 with Debug_Lines;
 with Decoder;
 with Interfaces;
+with Long_Texts;
 
 package body Listings with SPARK_Mode => Off is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use Ada.Strings.Unbounded, Decoder, Interfaces, Program_Image;
    subtype Word is Program_Image.Word;
    subtype Half is Program_Image.Half;
+
+   --  U+203A, between the names of a way
+   Arrow : constant String := Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#BA#);
 
    --  Names -----------------------------------------------------------------------------------------------------------
 
@@ -177,7 +182,7 @@ package body Listings with SPARK_Mode => Off is
 
    --  Rows ------------------------------------------------------------------------------------------------------------
 
-   function Describe (First, Last : Word) return JSON.Value is
+   function Describe (First, Last : Word; Title : String) return JSON.Value is
 
       type Row is record
          Address : Word;
@@ -190,7 +195,6 @@ package body Listings with SPARK_Mode => Off is
       package State_Vectors is new Ada.Containers.Vectors (Positive, State);
       States : State_Vectors.Vector;                        --  at the targets of jumps; Label has the index, or 0
       Slots  : constant Natural := Natural ((Last - First) / 2);
-      package Number_Vectors is new Ada.Containers.Vectors (Natural, Natural);
       Label  : Number_Vectors.Vector := Number_Vectors.To_Vector (0, Ada.Containers.Count_Type (Slots + 1));
       Certain : Boolean := True;                            --  every way into the code is known
 
@@ -422,6 +426,38 @@ package body Listings with SPARK_Mode => Off is
       Answer : constant JSON.Value := JSON.New_Object;
       Listed : constant JSON.Value := JSON.New_Array;
 
+      Groups : constant JSON.Value := JSON.New_Array;
+      Group  : JSON.Value;                                  --  the last one, and what its rows have in common
+      Common : Natural := 0;                                --  the place, as from Place_Of
+      Is_Data : Boolean := False;
+
+      --  Begins a new group with the next row. The way to an inlined subprogram begins with the outermost one.
+      procedure Begin_Group (Place : Natural; Data : Boolean) is
+         Chain : constant JSON.Value := JSON.New_Array;
+         Way   : Unbounded_String;
+         I     : Natural := Place;
+      begin
+         Common := Place;
+         Is_Data := Data;
+         Group := JSON.New_Object;
+         Group.Set ("first", Listed.Length);
+         if Data then
+            Group.Set ("data", True);
+         end if;
+         while I > 0 loop
+            Chain.Append (JSON."+" (I - 1));
+            if Places (I).Who > 0 then
+               Insert (Way, 1, " " & Arrow & " " & Ada_Names.Title (To_String (Debug_Lines.Entities (Places (I).Who).Name)));
+            end if;
+            I := Places (I).From;
+         end loop;
+         Group.Set ("chain", Chain);
+         if Length (Way) > 0 then
+            Group.Set ("through", Title & To_String (Way));
+         end if;
+         Groups.Append (Group);
+      end Begin_Group;
+
       function Bytes_Of (R : Row) return String is
          S : Unbounded_String;
       begin
@@ -443,7 +479,7 @@ package body Listings with SPARK_Mode => Off is
          Used  : constant Fact := Address_Used (R.I, F);
          Left  : constant Fact := Result (R.I, F);
          M     : Meaning;
-         Spot  : Natural;
+         Spot  : Natural := 0;
 
          procedure Set (Name : String; W : Word) is
          begin
@@ -506,10 +542,11 @@ package body Listings with SPARK_Mode => Off is
          end if;
          if not R.Data then
             Spot := Place_Of (R.Address);
-            if Spot > 0 then
-               O.Set ("place", Spot - 1);
-            end if;
          end if;
+         if Groups.Length = 0 or else Spot /= Common or else R.Data /= Is_Data then
+            Begin_Group (Spot, R.Data);
+         end if;
+         Group.Set ("last", Listed.Length);
          Listed.Append (O);
       end Tell;
 
@@ -545,13 +582,11 @@ package body Listings with SPARK_Mode => Off is
             if P.Who > 0 then
                O.Set ("who", Ada_Names.Title (To_String (Debug_Lines.Entities (P.Who).Name)));
             end if;
-            if P.From > 0 then
-               O.Set ("from", P.From - 1);
-            end if;
             Spots.Append (O);
          end;
       end loop;
       Answer.Set ("rows", Listed);
+      Answer.Set ("groups", Groups);
       Answer.Set ("places", Spots);
       Answer.Set ("files", Files);
       return Answer;

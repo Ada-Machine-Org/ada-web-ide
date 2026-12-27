@@ -2,8 +2,11 @@
 with Ada.Characters.Handling;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
+with Long_Texts;
 
 package body Ada_Names is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use Ada.Characters.Handling, Ada.Strings.Fixed, Ada.Strings.Unbounded;
 
@@ -118,10 +121,11 @@ package body Ada_Names is
 
    --  The same for people. Names that did not come from Ada stay as they are.
    function Title (Name : String) return String is
-      S : String := (if Name = "__gnat_last_chance_handler" then "Last_Chance_Handler"
-                     elsif Name'Length > 0 and then Name (Name'First) = '_' and then Without_Blocks (Name) = Name
-                     then Name
-                     else Expanded (Name));
+      function Words return String is
+        (if Name = "__gnat_last_chance_handler" then "Last_Chance_Handler"
+         elsif Name'Length > 0 and then Name (Name'First) = '_' and then Without_Blocks (Name) = Name then Name
+         else Expanded (Name));
+      S : String := Words;
    begin
       if S'Length = 0 or else S (S'First) = '_' then
          return S;
@@ -137,7 +141,8 @@ package body Ada_Names is
    --  The same for the name of a Task_Stack: "Jobs.D.One" for jobs__d.one
    function Task_Title (Name : String) return String is
       Dot : constant Natural := Index (Name, ".");
-      S   : String := (if Dot = 0 then "" else Name (Dot .. Name'Last));
+      function Ending return String is (if Dot = 0 then "" else Name (Dot .. Name'Last));
+      S   : String := Ending;
    begin
       if Dot = 0 then
          return Title (Name);

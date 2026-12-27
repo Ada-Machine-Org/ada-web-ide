@@ -34,9 +34,10 @@ after(async () => { for (const k of Object.values(kits)) (await k).close() })
 const made = new Map()
 const image = (name, tid, profile = 'light', p = name === 'climate_station' || name === 'two_tasks' ? project(name, [tid], profile) : example(name, tid, profile)) => {
   const key = `${name} ${tid}`; if (!made.has(key)) made.set(key, (async () => {
-    const id = kitFor(tid, profile), { library, exec } = await kit(id), prog = program(p, tid), r = await build({ kit: id, ...prog, library, exec }), w = analyse(p, data).worlds.get(tid), im = await Image.open(r, prog)
+    const id = kitFor(tid, profile), { library, exec } = await kit(id), prog = program(p, tid), r = await build({ kit: id, ...prog, library, exec }), w = analyse(p, data).worlds.get(tid), im = new Image(r, prog)
     const m = await measure(r.elf, w, prog, r.stack), one = title => { const l = m.all.filter(s => s.title === title && s.name !== 'main'); assert.equal(l.length, 1, title); return l[0] }
-    return { p, r, w, im, ...m, one, list: title => im.listing(one(title)) }
+    for (const s of m.all) await im.listing(s)
+    return { p, r, w, im, ...m, one, list: title => im.have(one(title)) }
   })()); return made.get(key)
 }
 const line = (im, g) => im.line(g.chain[0] || {})
@@ -45,7 +46,7 @@ test('each instruction stands once, in order, under the line it comes from', asy
   for (const [name, tid] of [['climate_station', 'pico'], ['climate_station', 'uno'], ['shapes', 'esp32c3']]) {
     const { im, all } = await image(name, tid); let n = 0
     for (const s of all) {
-      const { rows, groups } = im.listing(s); let at = s.address
+      const { rows, groups } = im.have(s); let at = s.address
       for (const r of rows) { assert.equal(r.at, at, `${s.name} at ${at.toString(16)}`); at += (r.bytes.length + 1) / 3 }
       assert.ok(at >= s.address + s.size && at < s.address + s.size + 4, s.name); assert.equal(rows.filter(r => !r.data).length, s.instructions, s.name)
       assert.deepEqual(groups.flatMap(g => rows.slice(g.first, g.last + 1)), rows); n += groups.filter(g => line(im, g)).length
@@ -72,7 +73,7 @@ test('the start of a subprogram does not count to what is inlined into it', asyn
 test('registers of the chip have the names and addresses of the register packages', async () => {
   for (const [name, tid, many] of [['climate_station', 'pico', 20], ['climate_station', 'uno', 15], ['shapes', 'esp32c3', 1]]) {
     const { im, r, all } = await image(name, tid), specs = r.registers.join('\n'), names = new Set(); assert.ok(r.registers.length)
-    for (const s of all) for (const x of im.listing(s).rows) if (x.note && x.sub === undefined && x.file === undefined && /^[\w.]+(\.| \()/.test(x.note)) { const [unit, reg] = x.note.split(/[.\s(+]+/); if (new RegExp(`\\b${reg}\\b\\s*:`).test(specs) && specs.includes(unit)) names.add(x.note) }
+    for (const s of all) for (const x of im.have(s).rows) if (x.note && x.sub === undefined && x.file === undefined && /^[\w.]+(\.| \()/.test(x.note)) { const [unit, reg] = x.note.split(/[.\s(+]+/); if (new RegExp(`\\b${reg}\\b\\s*:`).test(specs) && specs.includes(unit)) names.add(x.note) }
     assert.ok(names.size >= many, `${name} ${tid}: ${[...names]}`)
   }
   // Against the ELF file with one instruction that reads each address: ldr r1, [pc, #0]; ldr r0, [r1]; bx lr; nop; .word
@@ -86,7 +87,7 @@ test('calls, jumps, data and tables', async () => {
   const { list, all } = await image('climate_station', 'pico'), main = list('Main'), call = main.rows.find(r => r.note === 'Climate.Start'); assert.equal(call.name, 'bl'); assert.equal(all[call.sub].address, call.to); assert.ok(call.operands.includes(`0x${call.to.toString(16)}`))
   const words = main.rows.filter(r => r.data), literal = main.rows.find(r => r.name === 'ldr' && r.operands.includes('[pc')); assert.ok(words.length); assert.ok(words.some(r => r.at === literal.to), 'a constant behind the code')
   const start = list('Climate.Start').rows, own = start.concat(main.rows).filter(r => r.note?.startsWith('Climate.') && r.file); assert.ok(own.length); assert.match(own[0].file, /^\/app\/climate/); assert.ok(own[0].line > 0)
-  const uno = await image('climate_station', 'uno'); assert.ok(uno.all.every(s => uno.im.listing(s).rows.every(r => r.cycles === undefined || r.cycles >= 1 && r.cycles <= 4))); const c = new Map(uno.all.flatMap(s => uno.im.listing(s).rows.map(r => [r.name, r.cycles])))
+  const uno = await image('climate_station', 'uno'); assert.ok(uno.all.every(s => uno.im.have(s).rows.every(r => r.cycles === undefined || r.cycles >= 1 && r.cycles <= 4))); const c = new Map(uno.all.flatMap(s => uno.im.have(s).rows.map(r => [r.name, r.cycles])))
   assert.deepEqual(['push', 'call', 'ret', 'breq', 'brne'].map(n => c.get(n)), [2, 4, 4, undefined, undefined]); assert.ok(main.rows.every(r => r.cycles === undefined))
 })
 test('calls have names also in a subprogram that calls itself, and beside a table of jumps', async () => {
@@ -128,10 +129,10 @@ test('codes that are no instruction are shown as data', () => {
   assert.deepEqual(show('thumb', '00de' + '00b1' + '7047'), ['udf #0x0', '.short 0xb100 data', 'bx lr']); assert.deepEqual(show('avr', 'ffff' + '0895'), ['.short 0xffff data', 'ret ']); assert.deepEqual(show('risc_v', '0080' + '0000' + '8280'), ['.short 0x8000 data', 'unimp ', 'ret '])
 })
 test('the listing as text', async () => {
-  const { im, one } = await image('climate_station', 'pico'), t = im.text(one('Climate.Start'), 'Raspberry Pi Pico').split('\n')
+  const { im, one } = await image('climate_station', 'pico'), t = (await im.text(one('Climate.Start'), 'Raspberry Pi Pico')).split('\n')
   assert.match(t[0], /^Climate\.Start on Raspberry Pi Pico: \d+ instructions, \d+ bytes from 0x1[0-9a-f]{7}$/); assert.ok(t.some(l => /^; climate\.adb:\d+  \S/.test(l))); assert.ok(t.some(l => /^1[0-9a-f]{7}  ([0-9a-f]{2} ){2,4} +\w/.test(l))); assert.ok(t.some(l => /\(inlined: Climate\.Start › /.test(l))); assert.ok(t.every(l => l === l.trimEnd()))
 })
 test('tasks have listings too, and the runtime has no lines', async () => {
-  const { im, all, of } = await image('two_tasks', 'pico', 'light-tasking'), tasks = [...of].filter(([, d]) => d.task).flatMap(([, d]) => d.own); assert.ok(tasks.length); for (const s of tasks) assert.ok(im.listing(s).groups.some(g => line(im, g)), s.title)
-  const s = all.find(x => /^system__bb__threads__queues__/.test(x.name) && x.size > 20); assert.ok(im.listing(s).groups.every(g => g.data || !g.chain.length)); assert.ok(im.listing(s).rows.length > 5)
+  const { im, all, of } = await image('two_tasks', 'pico', 'light-tasking'), tasks = [...of].filter(([, d]) => d.task).flatMap(([, d]) => d.own); assert.ok(tasks.length); for (const s of tasks) assert.ok(im.have(s).groups.some(g => line(im, g)), s.title)
+  const s = all.find(x => /^system__bb__threads__queues__/.test(x.name) && x.size > 20); assert.ok(im.have(s).groups.every(g => g.data || !g.chain.length)); assert.ok(im.have(s).rows.length > 5)
 })

@@ -8,13 +8,17 @@
 --  instructions of one subprogram and finds its frame and its calls. The body of this package adds these up along the
 --  calls, and with Debug_Lines finds what became of each declaration in the source.
 --  For the instructions, Decoder turns code into text; Listings puts them under their source lines and finds names for
---  the addresses in them, those of the chip's registers with Chip_Registers. Ada_Names makes names readable.
+--  the addresses in them, those of the chip's registers with Chip_Registers. Printouts writes a listing as text.
+--  Ada_Names makes names readable.
 --
 --  The calls (package Bridge):
 --
 --    Name         Arguments                 Bytes          Answer
 --    analyse      { declared, room }        the ELF file   { subprograms, declared, start }
---    disassemble  { first, last, specs }    the ELF file   { rows, places, files }
+--    disassemble  { first, last, title,     the ELF file   { rows, groups, places, files }
+--                   specs }
+--    text         the same, and { size,     the ELF file   the listing as text, see Printouts
+--                   board, sources }
 --    decode       { processor, address }    machine code   null, and as bytes one line for each instruction:
 --                                                          "2 name operands", with its length in front. For tests
 --
@@ -57,21 +61,30 @@
 --  -g), all else does not.
 --
 --  disassemble: the instructions from address first to address last, which should be those of a whole subprogram.
---  specs, which may be left out: [text] of the chip's register packages. All indices count from 0.
---    rows: { at: address, bytes: "80 b5", name, operands, data, cycles, to, note, sub, file, line, place }:
+--  title: its name for people. specs, which may be left out: [text] of the chip's register packages. All indices count
+--  from 0.
+--    rows: { at: address, bytes: "80 b5", name, operands, data, cycles, to, note, sub, file, line }:
 --                   name and operands as llvm-objdump writes them, or ".word" or ".short" with data: true.
 --                   The rest is left out if there is nothing to say.
 --                   cycles: clock cycles, where the manual has one number,
 --                   to: the address it leads to or reads its constant from,
 --                   note: the name of that, of a variable or register it uses, or the constant itself,
 --                   sub: index in the subprograms of analyse, if note names one,
---                   file, line: where the variable in note is declared,
---                   place: index in places of the source line it comes from
---    places: { file, line, who, from }: file: index in files, or no file and line if there is no single line.
---                   who: the inlined subprogram the line belongs to, for people; from: the place of its call
+--                   file, line: where the variable in note is declared
+--    groups: { first, last, data, chain, through }: rows first to last, which come from the same source line, or are data
+--                   if data is there. Each row is in one of them, and they are in order.
+--                   chain: [index in places] from the line itself outwards along the calls of inlined subprograms;
+--                   empty if nothing is known,
+--                   through: the way from title to the inlined subprogram: "Main › Climate.Measure". Left out if the line
+--                   is not of an inlined one
+--    places: { file, line, who }: file: index in files, or no file and line if there is no single line.
+--                   who: the inlined subprogram the line belongs to, for people
 --    files: [name], as the compiler was given them, with folders
 --  Only units compiled with -g have places. In a subprogram with a jump through a register that is no return, names
 --  come only from single instructions, because values cannot be followed there.
+--
+--  text: size: the bytes of the subprogram, board: the name of the board, sources: [{ name, text }] of files that a
+--  listing names.
 --
 --  decode: processor is "thumb", "avr" or "risc_v", address that of the first byte.
 --

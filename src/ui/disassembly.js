@@ -3,10 +3,10 @@
 import { h, plural } from './dom.js'
 import { target } from '../platform/targets.js'
 import { path } from '../platform/costs.js'
-import { around, declaration, hex, short, through } from '../platform/disassembly.js'
+import { around, declaration, hex, short } from '../platform/disassembly.js'
 import { inline } from './code.js'
 import { toast, closeAll } from './overlays.js'
-import { old } from './costs.js'
+import { old, pending } from './costs.js'
 
 const num = n => n.toLocaleString('en'), SLICE = 250                     // lines put on the page at once
 const EMPTY = 'Press Check. The instructions are taken from the compiled program, so there are none for simulated builds.'
@@ -15,8 +15,8 @@ const EMPTY = 'Press Check. The instructions are taken from the compiled program
 const same = (c, { name, address }) => c.all.find(s => s.name === name && s.address === address) || c.all.find(s => s.name === name)
 
 export class Disassembly {
-  constructor(app, panel) { this.app = app; this.panel = panel; this.tid = null; this.pin = null; this.back = []; this.on = new Set(); this.places = [] }
-  reset() { this.pin = null; this.back = []; this.shown = this.drawn = null }
+  constructor(app, panel) { this.app = app; this.panel = panel; this.tid = null; this.pin = null; this.back = []; this.on = new Set(); this.places = []; this.shown = this.drawn = this.waits = this.failed = null }
+  reset() { this.pin = null; this.back = []; this.shown = this.drawn = this.waits = this.failed = null }
 
   // ---- what is shown ----------------------------------------------------
   ids() { return this.app.project.targets.filter(t => this.app.costs.get(t)?.image) }
@@ -34,19 +34,35 @@ export class Disassembly {
     const ids = this.ids(); if (key && ids.length) {
       const has = t => { const d = this.app.costs.get(t).of.get(key); return d && (d.own[0] || d.into[0]) }, tid = has(this.target) ? this.target : ids.find(has); if (tid) this.hold(has(tid), tid)
     }
-    closeAll(); this.panel.show('disassembly'); this.follow(); this.shown ? this.focus(this.places[0] ?? this.shown.now) : document.getElementById('tab-disassembly')?.focus()
+    closeAll(); this.panel.show('disassembly'); this.follow(); if (!this.after(() => { this.follow(); this.focus(this.places[0] ?? this.shown.now) })) document.getElementById('tab-disassembly')?.focus()
+  }
+  /** f() once the listing is there: now, or when the worker has answered. The person may have gone elsewhere by then, so f must be about the focus only. false: there will be none. */
+  after(f) { if (this.shown) { f(); return true } if (!this.waits) return false; this.waits.f = f; document.getElementById('asm-wait').focus({ preventScroll: true }); return true }
+  /** Has the listing of a subprogram read, and shows it if it is still the one wanted. */
+  async read(c, s) {
+    const w = this.waits = { s }
+    try { await c.image.listing(s) } catch (e) { console.warn('disassembly', e); if (this.waits === w) this.failed = { s, why: e.message } }
+    if (this.waits !== w) return
+    this.waits = null; if (this.panel.tab !== 'disassembly') return
+    const a = document.activeElement, here = !a || a === document.body || a.id === 'asm-wait'
+    this.panel.render(); if (here && w.f && this.shown) w.f()
   }
   draw() {
-    const ids = this.ids(); if (!ids.length) { this.shown = null; return h('p.empty', EMPTY) }
+    const ids = this.ids(), late = pending(this.app); if (!ids.length) { this.shown = this.waits = null; return late.length ? late : h('p.empty', EMPTY) }
     const { app } = this, { tid, c, here, d, of, s } = this.state(), others = d?.own.length ? [] : of, was = this.shown
-    this.drawn = { s, key: here?.key }
+    this.drawn = { s, key: here?.key }; if (this.waits?.s !== s) this.waits = null
+    if (this.failed?.s !== s) this.failed = null
     const pick = h('select', { id: 'asm-pick', 'aria-label': 'Subprogram', onchange: e => { this.leave(); if (e.target.value) this.hold(c.all.find(x => x.address === +e.target.value)); else this.pin = null; this.panel.render(); document.getElementById('asm-pick')?.focus() } }, this.options(c, of, s))
     const bar = h('div.monbar.asmbar', ids.length > 1 && h('div.seg', { role: 'group', 'aria-label': 'Board' }, ids.map(id => h('button', { 'aria-pressed': String(id === tid), onclick: () => this.board(id) }, target(id).short))), pick,
       h('button', { disabled: !this.back.length, onclick: () => this.goBack() }, 'Back'), s && h('button', { onclick: () => this.copy(c, s, tid) }, 'Copy'), h('button.link.dim.fine', { id: 'asm-marked', title: 'Go to the next of them', onclick: () => this.next() }))
-    const notes = [old(app, tid) && h('p.note', 'Out of date: the source or the settings have changed since this build. Press Check for new instructions.'),
+    const notes = [late, old(app, tid) && h('p.note', 'Out of date: the source or the settings have changed since this build. Press Check for new instructions.'),
       others.length > 0 && s && others.includes(s) && h('p.dim.fine', `${path(here.sym)} has no code of its own here. It is inlined into ${others.length > 1 ? `${others.length} subprograms; this is ${s.title}` : s.title}.`)]
     if (!s) { this.shown = null; return [bar, notes, h('p.empty', here ? `${path(here.sym)} is not in the program: ${here.sym.generic ? 'there is no instance of it' : 'it is not used, or it was optimised away'}.` : 'Put the cursor into a subprogram, or choose one above.')] }
-    let list; try { list = c.image.listing(s) } catch (e) { console.warn('disassembly', e); this.shown = null; return [bar, notes, h('p.empty', 'The instructions of this subprogram could not be read.')] }
+    const list = c.image.have(s)
+    if (!list) {
+      this.shown = null; if (this.failed) return [bar, notes, h('p.empty', { role: 'status' }, `The instructions of this subprogram could not be read. (${this.failed.why}) `, h('button.link.under', { id: 'asm-again', onclick: () => { this.failed = null; this.panel.render() } }, 'Try again'))]
+      if (!this.waits) this.read(c, s); return [bar, notes, h('p.empty', { id: 'asm-wait', tabindex: '-1', role: 'status' }, 'The instructions are being read.')]
+    }
     if (this.shown?.list !== list) this.build(list, c, s, tid)
     // A new listing starts at its top or at what belongs to the cursor's line, the present one stays where it is.
     queueMicrotask(() => { const v = this.shown, fresh = v && v !== was; if (fresh && !v.el.contains(document.activeElement)) document.getElementById('panel-body').scrollTop = 0; this.follow(fresh) })
@@ -59,7 +75,7 @@ export class Disassembly {
     return [!s && h('option', { value: '', selected: true }, 'Choose a subprogram'), group('At the cursor', of), group('Your program', all.filter(x => own.has(x) && !of.includes(x))), group('Start code, runtime and crates', all.filter(x => !own.has(x) && !of.includes(x)))]
   }
   board(id) {
-    const here = this.at()?.key; this.tid = id; this.pin = null; this.back = []; this.panel.render(); if (here && !this.shown) toast(`Not in the program for the ${target(id).short}.`)
+    const here = this.at()?.key; this.tid = id; this.pin = null; this.back = []; this.panel.render(); if (here && !this.shown && !this.waits) toast(`Not in the program for the ${target(id).short}.`)
   }
 
   // ---- the listing ------------------------------------------------------
@@ -86,7 +102,7 @@ export class Disassembly {
   item(v, { g, r }, i) {
     const attrs = { role: 'row', 'data-i': i, tabindex: i === v.now ? '0' : '-1', 'aria-rowindex': i + 2, 'aria-selected': 'false' }
     if (!r) {
-      const p = g.chain[0], text = p?.line && v.c.image.line(p), by = through(v.s, g.chain), doc = p && v.c.image.doc(p.file)
+      const p = g.chain[0], text = p?.line && v.c.image.line(p), by = g.through, doc = p && v.c.image.doc(p.file)
       return h('div.src', { ...attrs, id: 'g-' + i }, h('span', { role: 'gridcell', 'aria-colspan': v.cycles ? 5 : 4 }, text ? inline(text) : h('span.dim', g.data ? 'Data' : p?.line ? `${short(p.file)}, line ${p.line}` : g.chain.length ? 'From no single line' : 'No source line'), by && h('span.dim.fine', `inlined: ${by}`), text && !doc && h('span.dim.fine', `${short(p.file)}, line ${p.line}`)))
     }
     const inside = v.row.has(r.to), link = (text, run) => h('button.link', { tabindex: '-1', onclick: run }, text), m = /^(.*?)(\[pc, [^\]]*\]|[^,\s]+)$/.exec(r.operands)
@@ -118,7 +134,7 @@ export class Disassembly {
       // An edit may have moved the text: then to the subprogram the cursor was in.
       app.open(b.doc, b.tok, { focus: false, length: false }); if (b.key && this.at(b.tid)?.key !== b.key) this.declared(b.tid, b.key)
     }
-    this.hold(s, b.tid); this.panel.render(); if (this.shown) this.focus(Math.min(b.now, this.shown.items.length - 1))
+    this.hold(s, b.tid); this.panel.render(); this.after(() => this.focus(Math.min(b.now, this.shown.items.length - 1)))
   }
   /** Puts the cursor to a subprogram of the project, if it is still there. */
   declared(tid, key) { const w = this.app.analysis().worlds.get(tid), sym = declaration(w, key); if (sym) this.app.goto(w.completion.get(sym) || sym, { focus: false }) }
@@ -127,7 +143,7 @@ export class Disassembly {
   open(sub) {
     const v = this.shown, s = v.c.all[sub]; this.leave()
     const key = [...v.c.of].find(([, d]) => d.own.includes(s))?.[0]; if (key) this.declared(v.tid, key)
-    this.hold(s, v.tid); this.panel.render(); if (this.shown) this.focus(0)
+    this.hold(s, v.tid); this.panel.render(); this.after(() => this.focus(0))
   }
   /** Shows a place of the program in the source; the listing stays. */
   place(p) {
@@ -159,5 +175,5 @@ export class Disassembly {
   paint(i, on) { const x = this.shown.rows[i]; if (!x) return; x.classList.toggle('on', on); x.setAttribute('aria-selected', String(on)) }
   reveal(i) { const v = this.shown, x = v.rows[i]; if (!x) { v.wanted = { i, focus: false }; return } const b = x.closest('#panel-body'); if (b) b.scrollTop += x.getBoundingClientRect().top - b.getBoundingClientRect().top - 52 }
   next() { const l = this.places, v = this.shown; if (l.length) { this.focus(l.find(i => i > v.now) ?? l[0]); this.reveal(v.now) } }
-  async copy(c, s, tid) { try { await navigator.clipboard.writeText(c.image.text(s, target(tid).name)); toast('The listing is copied.') } catch { toast('The browser did not allow copying. Select the text and press Ctrl+C.', 'error') } }
+  async copy(c, s, tid) { try { const text = await c.image.text(s, target(tid).name).catch(e => { console.warn('disassembly', e); return null }); if (text === null) return toast('The listing could not be written.', 'error'); await navigator.clipboard.writeText(text); toast('The listing is copied.') } catch { toast('The browser did not allow copying. Select the text and press Ctrl+C.', 'error') } }
 }

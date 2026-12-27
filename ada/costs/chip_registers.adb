@@ -5,8 +5,11 @@ with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Decoder;
 with Interfaces;
+with Long_Texts;
 
 package body Chip_Registers with SPARK_Mode => Off is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use Ada.Characters.Handling, Ada.Strings.Unbounded, Interfaces;
 

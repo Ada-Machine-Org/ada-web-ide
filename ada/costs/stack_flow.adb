@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+with Ada.Containers.Ordered_Maps;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 with Interfaces;
@@ -55,6 +56,7 @@ package body Stack_Flow with SPARK_Mode => Off is
    end record;
    package Step_Vectors is new Ada.Containers.Vectors (Positive, Step);
    package Address_Vectors is new Ada.Containers.Vectors (Positive, Word);
+   package Address_Maps is new Ada.Containers.Ordered_Maps (Word, Positive);
    package Place_Vectors is new Ada.Containers.Vectors (Positive, Positive);
 
    SP : constant := 13;
@@ -118,6 +120,14 @@ package body Stack_Flow with SPARK_Mode => Off is
       return Count;
    end Instructions;
 
+   type Step_Numbers is array (Natural range <>) of Natural;
+
+   --  As the result of a function they do not lie on the stack: a large subprogram needs many.
+   function No_Steps (Last : Positive) return Step_Numbers is
+   begin
+      return R : constant Step_Numbers (0 .. Last) := [others => 0];
+   end No_Steps;
+
    function Follow (Index : Natural) return Result is
       Self  : constant Subprogram := Subprograms (Index);
       Named : constant String := Ada.Strings.Unbounded.To_String (Self.Name);
@@ -126,9 +136,12 @@ package body Stack_Flow with SPARK_Mode => Off is
       Queue : Place_Vectors.Vector;
 
       --  Where a step for an address is, by distance to the first code. Most subprograms stay in their own range.
-      --  Seen has indices of Steps, 0 for none; steps outside the subprogram are searched for.
+      --  Seen has indices of Steps, 0 for none. Outside has those of the steps outside the subprogram: few,
+      --  but for one that only jumps to a large one.
       Seen_First : constant Word := Self.Address;
-      Seen       : array (0 .. Integer'Max (1, Self.Size / 2)) of Natural := [others => 0];
+      Seen       : Step_Numbers := No_Steps (Integer'Max (1, Self.Size / 2));
+
+      Outside    : Address_Maps.Map;
 
       --  A switch: the targets of a jump through a table are the places in the subprogram that nothing else reaches.
       Switched : Boolean := False;
@@ -151,12 +164,7 @@ package body Stack_Flow with SPARK_Mode => Off is
          if Inside (Address) then
             return Seen (Integer (Address - Seen_First) / 2);
          end if;
-         for I in reverse Steps.First_Index .. Steps.Last_Index loop
-            if Steps (I).Address = Address then
-               return I;
-            end if;
-         end loop;
-         return 0;
+         return (if Outside.Contains (Address) then Outside (Address) else 0);
       end Place_Of;
 
       procedure Note_Depth (Address : Word; Depth : Integer) is
@@ -227,6 +235,8 @@ package body Stack_Flow with SPARK_Mode => Off is
             Queue.Append (P);
             if Inside (Address) then
                Seen (Integer (Address - Seen_First) / 2) := P;
+            else
+               Outside.Insert (Address, P);
             end if;
          else
             declare

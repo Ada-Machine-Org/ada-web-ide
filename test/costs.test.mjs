@@ -14,6 +14,7 @@ import { unpack } from '../src/compiler/tools.js'
 import { program } from '../src/platform/program.js'
 import { measure, keys } from '../src/platform/costs.js'
 import { load } from '../src/core/ada.js'
+import { elf } from './disasm/objdump.mjs'
 
 const dir = fileURLToPath(new URL('../compiler', import.meta.url)), kits = {}
 const kit = k => kits[k] ||= (async () => { const library = unpack(gunzipSync(fs.readFileSync(`${dir}/${k}.pack.gz`))); return { library, ...await pool(dir, Object.fromEntries(library.map), 2) } })()
@@ -128,4 +129,11 @@ test('RISC-V: an instruction written as a number', async () => {
 })
 test('what is not a program for these processors is refused', async () => {
   const m = await load('costs'); assert.throws(() => m.exchange('analyse', {}, new Uint8Array(100)), /not a 32-bit little-endian ELF file/); assert.throws(() => m.exchange('analyse', {}, new Uint8Array(0)), /ELF/)
+})
+test('the time for a large subprogram grows with its size, also if another one ends in a jump to it', async () => {
+  // Start: b Large; Large: nop, …, bx lr
+  const m = await load('costs'), analyse = n => { const code = Buffer.alloc(4 + 2 * n, Buffer.from('00bf', 'hex')); code.set(Buffer.from('ffe7', 'hex')); code.set(Buffer.from('7047', 'hex'), 2 + 2 * n); return m.exchange('analyse', { declared: [], room: 0 }, elf('thumb', code, [{ name: '$t', at: 0 }, { name: 'start', at: 0, size: 2, info: 2 }, { name: 'large', at: 2, size: 2 * n + 2, info: 2 }])).value.subprograms }
+  assert.deepEqual(analyse(1000).map(s => [s.name, s.instructions, s.total, s.atLeast]), [['start', 1, 0, false], ['large', 1001, 0, false]])
+  const time = n => Math.min(...[1, 2, 3].map(() => { const t = performance.now(); analyse(n); return performance.now() - t })); time(4000)
+  const few = time(4000), many = time(32000); assert.ok(many < 32 * few, `${few} ms for 4,000 instructions, ${many} ms for 32,000`)
 })

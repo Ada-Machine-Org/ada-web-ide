@@ -1,8 +1,11 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Containers.Ordered_Maps;
 with Interfaces;
+with Long_Texts;
 
 package body Debug_Lines with SPARK_Mode => Off is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use Program_Image, Interfaces;
 
@@ -164,13 +167,13 @@ package body Debug_Lines with SPARK_Mode => Off is
             P := P + 1;
             while U8 (P) /= 0 loop
                declare
-                  Name   : constant String := Line_Text (P);
+                  Name   : constant Unbounded_String := To_Unbounded_String (Line_Text (P));
                   Folder : constant Natural := Count (P);
                begin
                   Skip (P);                                --  time
                   Skip (P);                                --  length
                   R.Append (To_Unbounded_String (Join ((if Folder in 1 .. Folders.Last_Index
-                                                        then To_String (Folders (Folder)) else Home), Name)));
+                                                        then To_String (Folders (Folder)) else Home), To_String (Name))));
                end;
             end loop;
          end return;

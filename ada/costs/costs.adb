@@ -8,6 +8,8 @@ with Bridge;
 with Chip_Registers;
 with Decoder;
 with Listings;
+with Long_Texts;
+with Printouts;
 with Stack_Flow;
 with Program_Image;
 with Debug_Lines;
@@ -469,7 +471,8 @@ package body Costs is
          raise;
    end Analyse;
 
-   function Disassemble (Args : JSON.Value; Data : Bridge.Bytes) return JSON.Value is
+   --  As_Text: for the call text, else for disassemble
+   function Disassemble (Args : JSON.Value; Data : Bridge.Bytes; As_Text : Boolean) return JSON.Value is
       Specs : constant JSON.Value := Args.Get ("specs");
       R     : JSON.Value;
 
@@ -487,8 +490,16 @@ package body Costs is
             Chip_Registers.Add (Specs.Item (I).Str);
          end loop;
       end if;
-      R := Listings.Describe (Program_Image.Word (Args.Get ("first").Num), Program_Image.Word (Args.Get ("last").Num));
+      R :=
+        Listings.Describe
+          (Program_Image.Word (Args.Get ("first").Num), Program_Image.Word (Args.Get ("last").Num), Args.Str ("title"));
       Clear;
+      if As_Text then
+         return
+           JSON."+"
+             (Printouts.Image
+                (R, Args.Str ("title"), Args.Str ("board"), Args.Int ("size"), Args.Get ("first").Num, Args.Get ("sources")));
+      end if;
       return R;
    exception
       when others =>
@@ -498,7 +509,7 @@ package body Costs is
 
    --  Instructions without a program around them: one line for each, "2 name operands" with its length in bytes
    function Decode (Args : JSON.Value; Data : Bridge.Bytes) return JSON.Value is
-      Kind    : constant Program_Image.Processors := Program_Image.Processors'Value (Args.Str ("processor"));
+      Kind    : constant Program_Image.Processors := Program_Image.Processors'Value (Long_Texts.Start (Args.Str ("processor")));
       Address : Program_Image.Word := Program_Image.Word (Args.Get ("address").Num);
       Lines   : Unbounded_String;
       P       : Natural := Data'First;
@@ -524,7 +535,9 @@ package body Costs is
       if Name = "analyse" then
          return Analyse (Args, Data);
       elsif Name = "disassemble" then
-         return Disassemble (Args, Data);
+         return Disassemble (Args, Data, As_Text => False);
+      elsif Name = "text" then
+         return Disassemble (Args, Data, As_Text => True);
       elsif Name = "decode" then
          return Decode (Args, Data);
       else

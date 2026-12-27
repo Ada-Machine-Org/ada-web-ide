@@ -11,14 +11,19 @@ const num = n => n.toLocaleString('en'), bytes = n => `${num(n)} ${n === 1 ? 'by
 export const old = (app, tid) => app.stale || app.costs.get(tid)?.old
 
 /** A new build has begun. Figures stay until there are newer ones, unless this target's build is simulated. */
-export function begin(app, real) { for (const [id, c] of app.costs) if (real(id)) c.old = true; else app.costs.delete(id) }
+export function begin(app, real) { app.reading.clear(); for (const [id, c] of app.costs) if (real(id)) c.old = true; else app.costs.delete(id) }
 /** r: result of the compiler, prog: what it compiled, an: the analysis of the same sources. */
 export async function note(app, tid, r, prog, an, alive) {
+  app.reading.set(tid, null)
   try {
     const free = r.stack ?? target(tid).ram - r.ram, m = await measure(r.elf, an.worlds.get(tid), prog, free); if (!alive()) return
-    const image = await Image.open(r, prog); if (alive()) app.costs.set(tid, { ...m, main: prog.main, free, tasks: r.tasks, image })
-  } catch (e) { console.warn('costs', e); if (alive()) app.costs.delete(tid) }        // the program itself is fine
+    app.reading.delete(tid); app.costs.set(tid, { ...m, main: prog.main, free, tasks: r.tasks, image: new Image(r, prog) })
+  } catch (e) { if (!alive()) return; console.warn('costs', e); app.costs.delete(tid); app.reading.set(tid, e.message) }        // the program itself is fine
 }
+/** What the tabs say about targets whose figures are on their way or could not be made. */
+export const pending = app => app.project.targets.filter(t => app.reading.has(t)).map(t => app.reading.get(t) === null
+  ? h('p.dim.fine', { role: 'status' }, `The program for the ${target(t).short} is being read.`)
+  : h('p.note', { role: 'status' }, `The program for the ${target(t).short} was built, but its costs and instructions could not be read. Press Check to try again. (${app.reading.get(t)})`))
 
 const WHY = { recursion: s => `recursion in ${s}`, calls: s => `calls through an access value or dispatching in ${s}`, data: s => `variables whose size depends on data in ${s}`, stack: s => `${s} changes to another stack`, unknown: s => `instructions in ${s} that the IDE does not know` }
 const reasons = (c, x) => x.why.filter(w => x.total !== null || w.what === 'recursion').map(w => WHY[w.what](c.all[w.at].title)).join('; ')
@@ -30,7 +35,7 @@ function figures(c, s) {
 }
 // Tasks. x: what a stack has to hold, k: { size, fits } of that stack. fits is said by the Ada module: yes, no, failing (only if a check fails), unknown.
 const room = (c, x, k) => x.total === null ? `may need more than its ${bytes(k.size)} of stack: no upper limit (${reasons(c, x)})` : ({
-  no: () => `needs ${depth(x)} bytes of stack${x.atLeast ? ` (${reasons(c, x)})` : ''}, but has only ${num(k.size)}`,
+  no: () => `needs ${depth(x)} ${x.total === 1 ? 'byte' : 'bytes'} of stack${x.atLeast ? ` (${reasons(c, x)})` : ''}, but has only ${num(k.size)}`,
   failing: () => `uses at most ${num(x.total)} of its ${bytes(k.size)} of stack, but ${depth(x.failing)} if a check fails`,
   yes: () => `uses at most ${num(x.total)} of its ${bytes(k.size)} of stack`,
   unknown: () => x.atLeast ? `uses at least ${num(x.total)} of its ${bytes(k.size)} of stack (${reasons(c, x)})` : `uses at most ${num(x.total)} of its ${bytes(k.size)} of stack; ${depth(x.failing)} if a check fails (${reasons(c, x.failing)})`,
@@ -86,7 +91,7 @@ function tasks(app, c, all, w) {
 
 /** The tab "Costs". panel remembers the target that is shown. */
 export function list(app, panel) {
-  const ids = app.project.targets.filter(t => app.costs.has(t)); if (!ids.length) return h('p.empty', 'Press Check. The costs are taken from the compiled program, so there are none for simulated builds.')
+  const ids = app.project.targets.filter(t => app.costs.has(t)), late = pending(app); if (!ids.length) return late.length ? late : h('p.empty', 'Press Check. The costs are taken from the compiled program, so there are none for simulated builds.')
   const tid = ids.includes(panel.costsOf) ? panel.costsOf : ids[0], c = app.costs.get(tid), w = app.analysis().worlds.get(tid), names = new Map(), rows = [], seen = new Set()
   const all = [...keys(w)].filter(([, k]) => c.of.has(k) && !seen.has(k) && seen.add(k)); for (const [s] of all) { const p = path(s).toLowerCase(); names.set(p, (names.get(p) || 0) + 1) }
   const types = s => `(${(s.params || []).map(p => p.unit.tree.toks.slice(...p.type || [0, 0]).map(t => t.s).join('')).join(', ')})`
@@ -98,7 +103,7 @@ export function list(app, panel) {
   rows.sort((a, b) => (deep(a) === deep(b) ? 0 : deep(b) - deep(a)) || !!b.x - !!a.x || a.name.localeCompare(b.name))
   const main = c.of.get([...keys(w)].find(([s]) => s === s.unit.main && s.kind === 'subprogram')?.[1])?.own[0], most = main && Math.max(main.total ?? 0, main.failing?.total ?? 0), t = target(tid).short, fails = rows.some(r => r.x?.failing)
   const name = r => h('td', h('button.link', { onclick: r.go }, r.name))
-  return [ids.length > 1 && h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, ids.map(id => h('button', { 'aria-pressed': String(id === tid), onclick: () => { panel.costsOf = id; panel.render() } }, target(id).short)))),
+  return [late, ids.length > 1 && h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, ids.map(id => h('button', { 'aria-pressed': String(id === tid), onclick: () => { panel.costsOf = id; panel.render() } }, target(id).short)))),
     old(app, tid) && h('p.note', 'Out of date: the source or the settings have changed since this build. Press Check for new figures.'),
     c.tasks ? tasks(app, c, all, w) : h('p.dim.fine', `The ${t} has ${bytes(c.free)} for the stack. Interrupts come on top of these figures.`),
     !c.tasks && most > c.free && h('p.note', `The start procedure may need ${bytes(most)} of stack. That is more than there is.`),
@@ -107,4 +112,4 @@ export function list(app, panel) {
         h('td.dim', [r.x.path.slice(1).map(i => c.all[i].title).join(' › '), reasons(c, r.x)].filter(Boolean).join('; '), r.d.inlined && `${r.x.path.length > 1 || r.x.why.length ? '; ' : ''}also ${into(r.d)}`)) :
         h('tr', name(r), h('td.dim', { colspan: fails ? 6 : 5 }, r.say)))))]
 }
-export const available = app => app.project.targets.some(t => app.costs.has(t))
+export const available = app => app.project.targets.some(t => app.costs.has(t) || app.reading.has(t))

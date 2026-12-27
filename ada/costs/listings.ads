@@ -1,5 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
+with Ada.Containers.Vectors;
 with JSON;
 with Program_Image;
 
@@ -10,8 +11,11 @@ with Program_Image;
 --  before.
 package Listings with SPARK_Mode => Off is
 
+   package Number_Vectors is new Ada.Containers.Vectors (Natural, Natural);
+
    --  The rows for First .. Last, which should be a whole subprogram: names for addresses that are put together by
-   --  several instructions are only right then. The header of package Costs describes the answer.
-   function Describe (First, Last : Program_Image.Word) return JSON.Value;
+   --  several instructions are only right then. Title: its name for people. The header of package Costs describes the
+   --  answer.
+   function Describe (First, Last : Program_Image.Word; Title : String) return JSON.Value;
 
 end Listings;

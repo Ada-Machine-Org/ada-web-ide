@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The instructions of a linked program, and where they belong in the project. The Ada module "costs" decodes them and knows their lines; this
-// turns lines into places of the project. The compiler saw the text at 79 columns and the editor lays it out anew, so a place is a token.
-import { load } from '../core/ada.js'
+// The instructions of a linked program, and where they belong in the project. The Ada module "costs" decodes them, puts
+// them under their lines and writes the text for copying, in a worker; this turns lines into places of the project. The compiler saw the text at 79 columns and the editor lays it out anew, so a place is a token.
+import { aside } from '../core/aside.js'
 import { lex } from '../ada/syntax.js'
 import { keys } from './costs.js'
 
@@ -9,8 +9,7 @@ export const hex = n => n.toString(16).padStart(8, '0')
 
 export class Image {
   /** r: result of build() in src/compiler/driver.js, prog: what it compiled */
-  static async open(r, prog) { return new Image(await load('costs'), r, prog) }
-  constructor(module, r, prog) { this.module = module; this.r = r; this.prog = prog; this.lists = new Map(); this.texts = new Map() }
+  constructor(r, prog) { this.r = r; this.prog = prog; this.lists = new Map(); this.asked = new Map(); this.texts = new Map() }
 
   /** A file the compiler read, by the name it has in the program: { lines, starts, toks }, or null */
   file(name) {
@@ -37,33 +36,30 @@ export class Image {
     return f.same
   }
 
+  /** The listing of a subprogram if it was asked for before and has come, else undefined */
+  have(s) { return this.lists.get(s.address) }
   /**
    * s: an element of "all" from measure(). -> { rows, groups }, rows as ada/costs/costs.ads describes them.
-   * groups: [{ first, last, chain }] of rows from the same line; chain: [{ file, line, who }] from the line itself outwards along the calls of inlined subprograms.
+   * groups: [{ first, last, data, chain, through }] as there, but chain: [{ file, line, who }].
    */
-  listing(s) {
-    if (this.lists.has(s.address)) return this.lists.get(s.address)
-    const { rows, places, files } = this.module.exchange('disassemble', { first: s.address, last: s.address + Math.max(1, s.size) - 1, specs: this.r.registers }, this.r.elf).value, groups = []
-    const chain = i => { const out = []; for (; i !== undefined; i = places[i].from) out.push({ file: files[places[i].file], line: places[i].line, who: places[i].who }); return out }
-    rows.forEach((r, i) => { const g = groups.at(-1); if (g && g.place === r.place && g.data === !!r.data) g.last = i; else groups.push({ first: i, last: i, place: r.place, data: !!r.data, chain: chain(r.place) }); if (r.file !== undefined) r.file = files[r.file] })
-    const list = { rows, groups }; this.lists.set(s.address, list); return list
-  }
-
-  /** The listing as text, one instruction on a line */
-  text(s, board) {
-    const { rows, groups } = this.listing(s), out = [`${s.title} on ${board}: ${s.instructions} instructions, ${s.size} bytes from 0x${hex(s.address)}`], wide = rows.reduce((n, r) => Math.max(n, r.bytes.length), 0)
-    for (const g of groups) {
-      const p = g.chain[0]; out.push('', g.data ? '; data' : !p ? '; no source line' : `; ${p.line ? `${short(p.file)}:${p.line}  ${this.line(p)}` : 'no single source line'}${through(s, g.chain) ? `  (inlined: ${through(s, g.chain)})` : ''}`)
-      for (const r of rows.slice(g.first, g.last + 1)) out.push(`${hex(r.at)}  ${r.bytes.padEnd(wide)}  ${r.name.padEnd(7)} ${r.operands}`.trimEnd().padEnd(r.note ? wide + 45 : 0) + (r.note ? `  ; ${r.note}` : ''))
+  async listing(s) {
+    if (!this.have(s)) {
+      if (!this.asked.has(s.address)) this.asked.set(s.address, this.ask('disassemble', s).finally(() => this.asked.delete(s.address)))
+      const { rows, groups, places, files } = await this.asked.get(s.address), at = places.map(p => ({ ...p, file: files[p.file] }))
+      if (!this.have(s)) { for (const r of rows) if (r.file !== undefined) r.file = files[r.file]; for (const g of groups) g.chain = g.chain.map(i => at[i]); this.lists.set(s.address, { rows, groups }) }
     }
-    return out.join('\n') + '\n'
+    return this.have(s)
+  }
+  async ask(call, s, more) { return (await aside('costs').exchange(call, { first: s.address, last: s.address + Math.max(1, s.size) - 1, title: s.title, specs: this.r.registers, ...more }, this.r.elf)).value }
+  /** The listing as text, one instruction on a line */
+  async text(s, board) {
+    const names = new Set((await this.listing(s)).groups.map(g => g.chain[0]?.file)), sources = [...names].map(name => ({ name, text: name && this.r.source(name) })).filter(x => x.text)
+    return this.ask('text', s, { size: s.size, board, sources })
   }
   /** The text of a place without its indentation, '' if there is none */
   line(p) { return this.file(p.file)?.lines[p.line - 1]?.trim() || '' }
 }
 export const short = file => file.replace(/^.*\//, '')
-/** The way from the shown subprogram s to an inlined one: "Main › Climate.Measure", or '' */
-export const through = (s, chain) => chain.some(p => p.who) ? [s.title, ...chain.map(p => p.who).filter(Boolean).reverse()].join(' › ') : ''
 
 /** The declaration with this key, or undefined */
 export const declaration = (w, key) => [...keys(w)].find(([, k]) => k === key)?.[0]
