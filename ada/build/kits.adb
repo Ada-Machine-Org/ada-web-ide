@@ -1,7 +1,10 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+with Long_Texts;
 with Texts;
 
 package body Kits is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    Descriptions : array (Kit) of JSON.Value;
 

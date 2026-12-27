@@ -771,11 +771,13 @@ package body Tokens with SPARK_Mode is
                pragma Loop_Variant (Increases => Size);
                Size := Size + 1;
             end loop;
+
+            --  Any number of continuation bytes may stand here; a character has four bytes at most.
             Report
               (S.Problems,
                U,
                U + 1,
-               "illegal character """ & Text (Text'First + I .. Text'First + I + Size - 1) & """");
+               "illegal character """ & Text (Text'First + I .. Text'First + I + Natural'Min (Size, 4) - 1) & """");
             I := I + Size;
             U := U + 1;
          end if;
@@ -855,26 +857,40 @@ package body Tokens with SPARK_Mode is
       Problem_Lists.Free (S.Problems);
    end Free;
 
+   --  Data (1 .. Count) is used. A function returns it as a whole, which makes it on the heap; a variable of this size
+   --  would not fit on the stack for a long name.
+   type Bytes (Size : Natural) is record
+      Count : Natural := 0;
+      Data  : String (1 .. Size) := [others => ' '];
+   end record;
+
+   function Together (S : Source; A, B : Natural) return Bytes
+   with Pre => A < B and then Is_Row (S, A, B), Post => Together'Result.Count <= Together'Result.Size
+   is
+      First : constant Natural := S.List.Data (A).From;
+   begin
+      return R : Bytes (S.List.Data (B - 1).To - First) do
+         for K in A .. B - 1 loop
+            pragma Loop_Invariant (R.Count <= S.List.Data (K).From - First);
+            declare
+               T : constant String := Image (S, K);
+            begin
+               R.Data (R.Count + 1 .. R.Count + T'Length) := T;
+               R.Count := R.Count + T'Length;
+            end;
+         end loop;
+      end return;
+   end Together;
+
    function Joined (S : Source; A, B : Integer) return String is
    begin
       if A >= B then
          return "";
       end if;
       declare
-         First : constant Natural := S.List.Data (A).From;
-         R     : String (1 .. S.List.Data (B - 1).To - First) := [others => ' '];
-         N     : Natural := 0;
+         R : constant Bytes := Together (S, A, B);
       begin
-         for K in A .. B - 1 loop
-            pragma Loop_Invariant (N <= S.List.Data (K).From - First);
-            declare
-               T : constant String := Image (S, K);
-            begin
-               R (N + 1 .. N + T'Length) := T;
-               N := N + T'Length;
-            end;
-         end loop;
-         return R (1 .. N);
+         return R.Data (1 .. R.Count);
       end;
    end Joined;
 

@@ -11,10 +11,14 @@ with Ada.Unchecked_Deallocation;
 with Images;
 with JSON.Files;
 with Kits;                  use Kits;
+with Long_Texts;
 with Reports;
 with Texts;                 use Texts;
 
 package body Plans is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use JSON;
 
@@ -33,6 +37,17 @@ package body Plans is
       File : String (1 .. Name_Length);
    end record;
    package Job_Vectors is new Ada.Containers.Indefinite_Vectors (Positive, Job);
+
+   function File_Of (J : Job) return String is (J.File);
+
+   --  As the result of a function it does not lie on the stack, see Long_Texts.
+   function To_Compile (Name : String) return Job is
+   begin
+      return J : Job (Name'Length) do
+         J.Work := Compile;
+         J.File := Name;
+      end return;
+   end To_Compile;
 
    type Plan is limited record
       K          : Kit;
@@ -161,7 +176,7 @@ package body Plans is
       end if;
       P.Running := P.Running + 1;
       Run
-        (P, Step, (File'Length, Compile, File), "gnat1",
+        (P, Step, To_Compile (File), "gnat1",
          Compiler_Arguments (Description (P.K), Flags, Where (P, File), Crate_Folder (P)),
          Sources => True,
          Files   => New_Array,
@@ -177,8 +192,9 @@ package body Plans is
    --  Compiles the unit that File belongs to, unless that has begun: its body, or the spec if there is no body
    procedure Visit (P : in out Plan; Step : JSON.Value; File : String) is
       Body_File : constant String := Base (File) & ".adb";
-      Found     : constant String :=
+      function Existing return String is
         (if Where (P, Body_File) /= "" then Body_File elsif Where (P, File) /= "" then File else "");
+      Found     : constant String := Existing;
    begin
       if Found /= "" and then not P.Seen.Contains (Found) then
          P.Seen.Insert (Found);
@@ -255,7 +271,7 @@ package body Plans is
    procedure Compiled
      (P : in out Plan; Step : JSON.Value; Number : Positive; Is_Good : Boolean; Output : String; Data : Bridge.Bytes)
    is
-      File     : constant String := P.Jobs.Element (Number).File;
+      File     : constant String := File_Of (P.Jobs.Element (Number));
       Is_Own   : constant Boolean := P.App.Contains (File);
       Messages : constant JSON.Value :=
         (if Is_Good and then not Is_Own then New_Array else Reports.Messages (Output));

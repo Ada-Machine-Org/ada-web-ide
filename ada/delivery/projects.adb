@@ -1,8 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Handling; use Ada.Characters.Handling;
 with Ada.Strings.Fixed;
+with Long_Texts;
 
 package body Projects is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    Longest : constant := 48;                    --  Alire allows 64 characters, and the board's name follows
 
@@ -46,6 +50,7 @@ package body Projects is
    end Unit;
 
    function Crate (P : Project) return String is (To_Lower (Unit (P)));
+   function Crate (P : Project; B : Boards) return String is (Crate (P) & "_" & Id (B));
 
    function Unit (P : Project; B : Boards) return String is
       Name : String := Id (B);
@@ -68,7 +73,7 @@ package body Projects is
    begin
       return S : Board_Set := [others => False] do
          for I in 1 .. Targets.Length loop
-            S (Boards'Value (Targets.Item (I).Str ("id"))) := True;
+            S (Boards'Value (Long_Texts.Start (Targets.Item (I).Str ("id")))) := True;
          end loop;
       end return;
    end Selected;

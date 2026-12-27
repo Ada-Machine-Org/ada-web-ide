@@ -32,7 +32,8 @@ package body JSON.Files with SPARK_Mode => Off is
             end case;
          end if;
       end loop;
-      Append (Into, S (From .. S'Last) & '"');
+      Append (Into, S (From .. S'Last));
+      Append (Into, '"');
    end Quote;
 
    --  Below 9.0E15 (a little less than 2 ** 53) a Long_Float holds every integer exactly, so those are written without
@@ -75,7 +76,7 @@ package body JSON.Files with SPARK_Mode => Off is
                   Append (Into, ',');
                end if;
                if V.Kind = Object_Kind then
-                  Quote (Into, V.Ref.Names (I));
+                  Quote (Into, Name_At (V.Ref.all, I).all);
                   Append (Into, ':');
                end if;
                Write (Into, V.Ref.Items (I));

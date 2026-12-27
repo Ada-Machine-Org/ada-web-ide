@@ -719,7 +719,8 @@ package body Layout is
             elsif W in K_If | K_Elsif | K_While then
                return Grouped (List ([Atom (A), Blank, Aligned (Expr (A + 1, K)), May_Break, Atom (K)]));
             elsif Is_Kw (K, K_Record) then
-               return List ([Declaration (A, K), Blank, Atom (K)]);
+               --  The word with ahead of it belongs to an extension, not to aspects.
+               return List ([Main_Part (A, K, 0), Blank, Atom (K)]);
             elsif W = K_Case then
                return Grouped (List ([Atom (A), Blank, Aligned (Expr (A + 1, K)), May_Break, Atom (K)]));
             elsif V (A + 1) = Colon and then Kind_At (S, A) = Identifier and then not Is_Subprogram then

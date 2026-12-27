@@ -1,8 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with JSON.Files;
+with Long_Texts;
 
 package body Storage.Manifests is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    --  Above the comments of the IDE, when they are added to a manifest that has none
    Heading : constant String := "# Read by the IDE only";

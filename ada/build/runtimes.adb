@@ -1,10 +1,13 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Handling; use Ada.Characters.Handling;
 with Kits;
+with Long_Texts;
 with Programs;
 with Texts;                   use Texts;
 
 package body Runtimes is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use JSON;
 
@@ -341,7 +344,8 @@ package body Runtimes is
             Target  : constant String := Targets.Item (I).Str;
 
             --  The ESP32-C3 gets light for programs without tasks, whatever is chosen.
-            Runtime : constant String := (if Kits.Kit_For (Target, Chosen).Is_Null then "light" else Chosen);
+            Runtime : constant String :=
+              Long_Texts.Choice (Kits.Kit_For (Target, Chosen).Is_Null, "light", Chosen);
             Facts   : constant JSON.Value := Facts_Of (Target, Runtime);
          begin
             if not Facts.Is_Null then

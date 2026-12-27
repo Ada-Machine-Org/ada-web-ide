@@ -3,9 +3,13 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Strings.Fixed;
 with Interfaces;
 with Fixes;     use Fixes;
+with Long_Texts;
 with Manifests; use Manifests;
 
 package body Scripts is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use Ada.Strings;
 
@@ -378,7 +382,7 @@ package body Scripts is
          declare
             First : constant Positive := From + Call'Length;
             Stop  : constant Natural := Fixed.Index (File (First .. File'Last), "" & ASCII.LF);
-            Line  : constant String := File (First .. (if Stop = 0 then File'Last else Stop - 1));
+            Line  : String renames File (First .. (if Stop = 0 then File'Last else Stop - 1));
             Last  : constant Natural := Fixed.Index (Line, Script);
          begin
             if Last > 0 and then (Last = First or else File (Last - 1) in '/' | ''') then

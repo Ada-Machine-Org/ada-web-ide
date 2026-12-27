@@ -3,6 +3,7 @@ with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
 with Fragments;
 use Fragments;
+with Long_Texts;
 with Model;
 use Model;
 with Names;
@@ -17,6 +18,8 @@ with Worlds;
 use Worlds;
 
 package body Quick_Fixes is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    --  Could the undeclared name at token K be that of a procedure?
    function Is_Call (U : Unit_Access; K : Integer) return Boolean is

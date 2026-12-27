@@ -1,8 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Strings.Unbounded;
+with Long_Texts;
 
 package body Connections is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use Ada.Strings.Unbounded;
    use type JSON.Kinds;

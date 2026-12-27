@@ -5,6 +5,7 @@ with Ada.Unchecked_Deallocation;
 with Fragments;
 use Fragments;
 with JSON.Files;
+with Long_Texts;
 with Numerals;
 with Syntax;
 use Syntax;
@@ -16,6 +17,8 @@ with Unicode_Text;
 --  Contents: documents and names of files; the library; what is wrong inside a document (package Checks); clauses and
 --  declarations that nobody uses; Analyse, which calls all of it; what the results are asked for.
 package body Projects is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use type Maps.Key;
 
@@ -929,13 +932,23 @@ package body Projects is
    --  from a syntax error is hidden behind it.
    procedure Finish (A : in out Analysis) is
       type Numbers is array (Natural range <>) of Natural;
+
+      --  0, 1, 2 ... As the result of a function they do not lie on the stack, see Long_Texts.
+      function Counted (Count : Natural) return Numbers is
+      begin
+         return R : Numbers (0 .. Count - 1) do
+            for I in R'Range loop
+               R (I) := I;
+            end loop;
+         end return;
+      end Counted;
    begin
       for D in 0 .. A.Problems.Count - 1 loop
          declare
             Old       : Problem_Lists.List renames A.Problems.Data (D).List;
             Sorted    : Problem_Lists.List;
             Is_Broken : constant Boolean := (for some I in 0 .. Old.Count - 1 => Old.Data (I).Code = Syntax_Error);
-            Order     : Numbers (0 .. Old.Count - 1) := [for I in 0 .. Old.Count - 1 => I];
+            Order     : Numbers := Counted (Old.Count);
 
             function Is_Before (X, Y : Natural) return Boolean is
               (Old.Data (X).From < Old.Data (Y).From
@@ -1323,6 +1336,9 @@ package body Projects is
 
    type Letters is array (Positive range <>) of Natural;
 
+   --  Names with more bytes get no suggestion and are none: comparing two takes time and room for their product.
+   Longest_Name : constant := 1_000;
+
    --  The characters of a text in UTF-8. The numbers need not be those of Unicode, only different ones.
    function Letters_Of (S : String) return Letters is
       R     : Letters (1 .. S'Length) := [others => 0];
@@ -1373,16 +1389,24 @@ package body Projects is
             for I in 0 .. Worlds.Problems.Count - 1 loop
                declare
                   X : Worlds.Problem renames Worlds.Problems.Data (I);
-                  S : constant Letters := Letters_Of (Image (Value (U, X.Tok)));
                begin
                   if X.Tok = P.Tok and then X.Message = P.Message then
-                     for R in X.Near.First .. X.Near.Last - 1 loop
-                        This := Distance (S, Letters_Of (Image (Sym (Found.Data (R)).Lower)));
-                        if This < Least then
-                           Least := This;
-                           Best := Found.Data (R);
-                        end if;
-                     end loop;
+                     if Image (Value (U, X.Tok))'Length > Longest_Name then
+                        return "";
+                     end if;
+                     declare
+                        S : constant Letters := Letters_Of (Image (Value (U, X.Tok)));
+                     begin
+                        for R in X.Near.First .. X.Near.Last - 1 loop
+                           if Image (Sym (Found.Data (R)).Lower)'Length <= Longest_Name then
+                              This := Distance (S, Letters_Of (Image (Sym (Found.Data (R)).Lower)));
+                              if This < Least then
+                                 Least := This;
+                                 Best := Found.Data (R);
+                              end if;
+                           end if;
+                        end loop;
+                     end;
                      return
                        (if Best /= Nothing and then Least in 1 .. Natural'Max (1, Tok (U, P.Tok).Length / 3)
                         then Fragments.Image (Best)

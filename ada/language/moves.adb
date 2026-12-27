@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
 with Fragments;
 use Fragments;
+with Long_Texts;
 with Maps;
 with Model;
 with Names;
@@ -21,6 +22,9 @@ with Worlds;
 use Worlds;
 
 package body Moves is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use Model;
 
@@ -354,10 +358,11 @@ package body Moves is
       T      : Target_Access;
       At_Spec : constant Integer := Find (A, Id_Of (Goal, In_Spec));  --  the documents of To, or -1
       At_Body : constant Integer := Find (A, Id_Of (Goal, In_Body));
-      Target : constant String :=
+      function Name_There return String is
         (if At_Spec >= 0 and then A.Docs.Data (At_Spec).U.D.Main /= None
          then Full_Name (A.Docs.Data (At_Spec).U)
          else To);
+      Target : constant String := Name_There;
 
       function Is_Package (D : Natural) return Boolean is
         (Is_Kind (Main (A.Docs.Data (D).U), Package_Symbol) and then Sym (Main (A.Docs.Data (D).U)).Has_Members);
@@ -557,8 +562,9 @@ package body Moves is
          declare
             Uses     : constant String :=
               Use_Types (P, T.all, (if B = Nothing then S else B), S, Goal, Body_Needs);
-            New_Spec : constant String :=
+            function For_Spec return String is
               (if Has_Spec then Spec_Text elsif Is_Alone then Uses & Body_Text else Signature (S) & ";");
+            New_Spec : constant String := For_Spec;
          begin
             if Is_Refused (P) then
                return;

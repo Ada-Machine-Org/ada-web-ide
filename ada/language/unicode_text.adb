@@ -125,22 +125,32 @@ package body Unicode_Text with SPARK_Mode is
       return Stray + Lead;
    end First_Of;
 
+   --  Lists and texts whose size is known only at the end: Data (1 .. Count) is used. The functions below return them
+   --  as a whole, which makes them on the heap; a variable of this size would not fit on the stack for a long text.
+   type Codes (Size : Natural) is record
+      Count : Natural := 0;
+      Data  : Code_List (1 .. Size) := [others => 0];
+   end record;
+   type Bytes (Size : Natural) is record
+      Count : Natural := 0;
+      Data  : String (1 .. Size) := [others => ' '];
+   end record;
+
    --  The characters and stray bytes of S. Encoding each of them again gives S.
-   function Decode (S : String) return Code_List
-   with Post => Decode'Result'First = 1 and then Decode'Result'Length <= S'Length
+   function Decode (S : String) return Codes
+   with Post => Decode'Result.Size = S'Length and then Decode'Result.Count <= S'Length
    is
-      R    : Code_List (1 .. S'Length) := [others => 0];
-      N    : Natural := 0;
       Done : Natural := 0;  --  bytes
    begin
-      while Done < S'Length loop
-         pragma Loop_Invariant (N <= Done);
-         pragma Loop_Variant (Increases => Done);
-         N := N + 1;
-         R (N) := First_Of (S (S'First + Done .. S'Last));
-         Done := Done + Encode (R (N))'Length;
-      end loop;
-      return R (1 .. N);
+      return R : Codes (S'Length) do
+         while Done < S'Length loop
+            pragma Loop_Invariant (R.Count <= Done);
+            pragma Loop_Variant (Increases => Done);
+            R.Count := R.Count + 1;
+            R.Data (R.Count) := First_Of (S (S'First + Done .. S'Last));
+            Done := Done + Encode (R.Data (R.Count))'Length;
+         end loop;
+      end return;
    end Decode;
 
    --  Binary search: the ranges of the tables are in ascending order and do not overlap. The proof does not need this,
@@ -228,27 +238,36 @@ package body Unicode_Text with SPARK_Mode is
 
    --  Lower for any text. The two characters named here are those that the table cannot hold: U+0130 becomes two
    --  characters, and U+03A3 depends on its place.
+   function Lower_Of (P : Code_List) return Bytes
+   with
+     Pre  => P'First = 1 and then P'Last <= Natural'Last / 4,
+     Post => Lower_Of'Result.Count <= Lower_Of'Result.Size
+   is
+   begin
+      return R : Bytes (4 * P'Length) do
+         for I in P'Range loop
+            pragma Loop_Invariant (R.Count <= 4 * (I - 1));
+            declare
+               T : constant String :=
+                 (case P (I) is
+                    when 16#130# => "i" & Encode (16#307#),
+                    when 16#3A3# => Encode (if Ends_Word (P, I) then 16#3C2# else 16#3C3#),
+                    when others => Encode (Lower_Of (P (I))));
+            begin
+               R.Data (R.Count + 1 .. R.Count + T'Length) := T;
+               R.Count := R.Count + T'Length;
+            end;
+         end loop;
+      end return;
+   end Lower_Of;
+
    function Lower_Wide (S : String) return String
    with Pre => S'Length <= Natural'Last / 4
    is
-      P : constant Code_List := Decode (S);
-      R : String (1 .. 4 * P'Length) := [others => ' '];
-      N : Natural := 0;
+      P : constant Codes := Decode (S);
+      R : constant Bytes := Lower_Of (P.Data (1 .. P.Count));
    begin
-      for I in P'Range loop
-         pragma Loop_Invariant (N <= 4 * (I - 1));
-         declare
-            T : constant String :=
-              (case P (I) is
-                 when 16#130# => "i" & Encode (16#307#),
-                 when 16#3A3# => Encode (if Ends_Word (P, I) then 16#3C2# else 16#3C3#),
-                 when others => Encode (Lower_Of (P (I))));
-         begin
-            R (N + 1 .. N + T'Length) := T;
-            N := N + T'Length;
-         end;
-      end loop;
-      return R (1 .. N);
+      return R.Data (1 .. R.Count);
    end Lower_Wide;
 
    function Lower (S : String) return String is

@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { load } from '../src/core/ada.js'
+import { Breakdown, load, onBreakdown } from '../src/core/ada.js'
 import { decode, encode } from '../src/core/cbor.js'
 
 test('values and bytes pass between JavaScript and Ada unchanged', async () => {
@@ -68,11 +68,34 @@ test('objects with many or long names', async () => {
     if (new Set(keys).size === keys.length) assert.equal(shown(raw(m, b)), shown(b)); else { twice++; assert.throws(() => raw(m, b), /a name for the second time/, String(keys)) }
   }
   assert.ok(twice > 300 && twice < 1200, `${twice} with a name twice`)
-  for (const [i, j] of [[0, 1], [0, 299], [298, 299], [150, 151]]) { const keys = Array.from({ length: 300 }, (_, k) => k); keys[j] = keys[i]; assert.throws(() => raw(m, Uint8Array.from([0x81, ...map(keys)])), /a name for the second time in the object at 1$/) }
+  for (const [i, j] of [[0, 1], [0, 299], [298, 299], [150, 151]]) { const keys = Array.from({ length: 300 }, (_, k) => k); keys[j] = keys[i]; const at = 4 + keys.slice(0, j).reduce((n, k) => n + name(k).length + 1, 0); assert.throws(() => raw(m, Uint8Array.from([0x81, ...map(keys)])), new RegExp(`a name for the second time at ${at}$`)) }
   // eight times as many names may take 8 times as long and a little more, not 64 times: such a value can come from another person's browser
   const time = n => { const o = Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, 0])); return Math.min(...[1, 2, 3].map(() => { const t = performance.now(); m.call('same', [o, null]); return performance.now() - t })) }
   time(5000); const few = time(5000), many = time(40000); assert.ok(many < 32 * few, `${few} ms for 5,000 names, ${many} ms for 40,000`)
   const long = 'x'.repeat(3e6); assert.deepEqual(m.call('echo', { [long]: 1 }), { [long]: 1 }); assert.deepEqual(m.call('sum', [1]), { sum: 1 })
+})
+test('JSON files with many names in an object', async () => {
+  const m = await load('selftest'), names = n => Array.from({ length: n }, (_, i) => `n${Math.imul(i + 1, 48271) >>> 0}`)
+  // in the order of the file, whatever the names look like; of a name that comes twice the last value counts, at the first place
+  for (const list of [names(200), names(200).sort(), names(200).sort().reverse(), names(33), names(32), names(31)]) {
+    const text = `{${list.map((k, i) => `"${k}":${i}`)},"${list[7]}":"last","${list.at(-1)}":[]}`, v = m.call('read', text)
+    assert.equal(JSON.stringify(v), JSON.stringify(JSON.parse(text))); assert.equal(m.call('same', [v, { ...v }]), true); assert.equal(m.call('same', [v, { ...v, [list[20]]: -1 }]), false)
+  }
+  // As above: a lock of another project may have that many. Eight times as many may not take 64 times as long.
+  const time = n => { const t = JSON.stringify(Object.fromEntries(names(n).map(k => [k, 0]))); return Math.min(...[1, 2, 3].map(() => { const s = performance.now(); m.call('read', t); return performance.now() - s })) }
+  time(2500); const few = time(2500), many = time(20000); assert.ok(many < 32 * few, `${few} ms for 2,500 names, ${many} ms for 20,000`)
+})
+test('a module that breaks down: one without a memory goes on, the others ask for a reload', async () => {
+  const told = []; onBreakdown(e => told.push(e)); const warn = console.warn; console.warn = () => {}
+  try {
+    const m = await load('selftest'), x = m.x, trap = () => { m.x = { ...x, memory: x.memory, call() { throw new WebAssembly.RuntimeError('memory access out of bounds') } } }
+    trap(); assert.throws(() => m.call('sum', [1]), e => e instanceof Breakdown && e.again && /\(selftest\) broke down\. It was started anew/.test(e.message) && /out of bounds/.test(e.cause.message))
+    assert.notEqual(m.x, x); assert.deepEqual(m.call('sum', [1, 2]), { sum: 3 }, 'a new instance answers'); assert.equal(told.length, 1)
+    assert.throws(() => m.call('nothing'), e => !(e instanceof Breakdown)); assert.equal(told.length, 1, 'an error of the Ada code is none')
+    // alire keeps the catalogue
+    const a = await load('alire'), was = a.x; a.x = { ...was, memory: was.memory, call() { throw new WebAssembly.RuntimeError('unreachable') } }
+    try { for (let i = 0; i < 2; i++) assert.throws(() => a.call('open', {}), e => e instanceof Breakdown && !e.again && /Load the page again/.test(e.message)); assert.equal(told.length, 2, 'told once') } finally { a.x = was; a.broken = null }
+  } finally { console.warn = warn; onBreakdown(() => {}) }
 })
 test('JSON text is read and written for files, and values are compared', async () => {
   const m = await load('selftest'), all = [null, true, 0, -1, 1e15, 0.1, -2.5e-7, 1e300, 0.1 + 0.2, -1 / 3, 123456789.12345679, 2 ** 53, 1.7976931348623157e308, 'a"b\\c\n\t\u0001\u007f', 'ä ≤ → 😀', [[], [1, [2]]], { b: 1, a: { 'x y': [null] }, '': 0 }]

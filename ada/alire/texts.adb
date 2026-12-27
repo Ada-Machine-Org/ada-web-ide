@@ -1,7 +1,10 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Long_Texts;
 
 package body Texts is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    function Split (S, Separator : String) return Lists.Vector is
       R       : Lists.Vector;

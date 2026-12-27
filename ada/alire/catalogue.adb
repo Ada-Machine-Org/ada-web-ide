@@ -1,8 +1,11 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Containers.Vectors;
+with Long_Texts;
 
 package body Catalogue is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use Texts;
 

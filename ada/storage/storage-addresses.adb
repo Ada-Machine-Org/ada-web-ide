@@ -1,7 +1,10 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+with Long_Texts;
 with Storage.Strings; use Storage.Strings;
 
 package body Storage.Addresses is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    --  The answer { error }
    function Failed (Message : String) return JSON.Value is
@@ -74,7 +77,7 @@ package body Storage.Addresses is
          end if;
          for I in 2 .. Last loop
             declare
-               Name : constant String := (if I = Last then Without (Parts (I), ".git") else Parts (I));
+               Name : constant String := Long_Texts.Choice (I = Last, Without (Parts (I), ".git"), Parts (I));
             begin
                if not Is_Name (Name) then
                   return Failed ("This is not the address of a repository.");

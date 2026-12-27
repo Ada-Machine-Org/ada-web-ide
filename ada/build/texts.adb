@@ -1,9 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Long_Texts;
 with Unicode_Text;
 
 package body Texts is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use type JSON.Number;
 

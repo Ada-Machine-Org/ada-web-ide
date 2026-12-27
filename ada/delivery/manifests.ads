@@ -32,8 +32,7 @@ package Manifests is
    function Has_Image (P : Project; B : Boards) return Boolean is (B /= ESP32C3 and then Main (P) /= "");
 
    --  The file of the image in boards/<target>/bin. Only for a board that Has_Image.
-   function Image_Name (P : Project; B : Boards) return String is
-     (Crate (P) & (case B is when Pico => ".uf2", when Uno => ".hex", when ESP32C3 => ""));
+   function Image_Name (P : Project; B : Boards) return String;
 
 private
 

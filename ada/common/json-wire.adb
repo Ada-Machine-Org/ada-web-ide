@@ -1,65 +1,11 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Unchecked_Conversion;
-with Ada.Unchecked_Deallocation;
 with Interfaces;
 
 package body JSON.Wire with SPARK_Mode => Off is
 
    function To_Bits is new Ada.Unchecked_Conversion (Number, Interfaces.Unsigned_64);
    function To_Number is new Ada.Unchecked_Conversion (Interfaces.Unsigned_64, Number);
-
-   --  Are two of the names the same? They are sorted for that: the data may come from the browser of somebody else, and
-   --  comparing each of many names with each would keep the page busy for minutes. Heapsort needs no recursion and is
-   --  never slow, whatever the names are. The sorting of Ada.Containers would make every module 9 KB larger.
-   function Has_Twins (Names : Name_Vectors.Vector) return Boolean is
-      type Places is array (Positive range <>) of Positive;
-      type Places_Access is access Places;
-      procedure Free is new Ada.Unchecked_Deallocation (Places, Places_Access);
-
-      Last  : constant Natural := Names.Last_Index;
-      Order : Places_Access := new Places (1 .. Last);
-      Found : Boolean := False;
-
-      --  Puts P where it belongs in the heap below Top, which ends at Bottom: no place's name comes before those of
-      --  the two places below it, 2 * I and 2 * I + 1.
-      procedure Sift (P, Top : Positive; Bottom : Natural) is
-         I     : Positive := Top;
-         Child : Positive;
-      begin
-         while I <= Bottom / 2 loop
-            Child := 2 * I;
-            if Child < Bottom and then Names (Order (Child)) < Names (Order (Child + 1)) then
-               Child := Child + 1;
-            end if;
-            exit when not (Names (P) < Names (Order (Child)));
-            Order (I) := Order (Child);
-            I := Child;
-         end loop;
-         Order (I) := P;
-      end Sift;
-
-      Largest, Moved : Positive;
-   begin
-      for I in Order'Range loop
-         Order (I) := I;
-      end loop;
-      for Top in reverse 1 .. Last / 2 loop
-         Sift (Order (Top), Top, Last);
-      end loop;
-      for Bottom in reverse 2 .. Last loop
-         Largest := Order (1);
-         Moved := Order (Bottom);
-         Order (Bottom) := Largest;
-         Sift (Moved, 1, Bottom - 1);
-         --  the next one taken from the heap is the neighbour of this one
-         Found := Found or else Names (Order (1)) = Names (Largest);
-      end loop;
-      Free (Order);
-      return Found;
-   end Has_Twins;
-
-   --  An object with more names than this has them sorted.
-   Few : constant := 32;
 
    function Read (Data : String) return Value is
 
@@ -124,16 +70,13 @@ package body JSON.Wire with SPARK_Mode => Off is
                      begin
                         if Name.Kind not in CBOR.Text_Item then
                            Fail ("a name that is no text", Name_At);
-                        elsif X.Count <= Few and then R.Has (Data (Name.First .. Name.Last)) then
+                        elsif R.Has (Data (Name.First .. Name.Last)) then
                            Fail ("a name for the second time", Name_At);
                         end if;
-                        R.Ref.Names.Append (Data (Name.First .. Name.Last));
+                        Add_Name (R.Ref.all, Data (Name.First .. Name.Last));
                         R.Ref.Items.Append (Any (Depth + 1));
                      end;
                   end loop;
-                  if X.Count > Few and then Has_Twins (R.Ref.Names) then
-                     Fail ("a name for the second time in the object", Start);
-                  end if;
                end return;
          end case;
       end Any;
@@ -193,7 +136,7 @@ package body JSON.Wire with SPARK_Mode => Off is
             when Object_Kind =>
                CBOR.Put_Map (Into, V.Length);
                for I in 1 .. V.Length loop
-                  Put_Text (V.Ref.Names (I));
+                  Put_Text (Name_At (V.Ref.all, I).all);
                   Put (V.Ref.Items (I), Depth + 1);
                end loop;
          end case;

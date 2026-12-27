@@ -51,6 +51,10 @@ package body Bridge is
       return Address (Input);
    end Room;
 
+   --  No call has a name as long as this. A longer one is refused here, because the handlers join it to their message,
+   --  on the stack.
+   Longest_Name : constant := 1_000;
+
    function Call (Name, Args, Data : Integer) return Integer is
 
       --  Args bytes of Input as a String that begins at 1, without copying them
@@ -67,6 +71,8 @@ package body Bridge is
         + Long_Long_Integer (Data) > (if Input = null then 0 else Input'Length)
       then
          raise Constraint_Error with "a call that does not fit its room";
+      elsif Name > Longest_Name then
+         raise Constraint_Error with "no call has a name this long";
       end if;
       JSON.Wire.Write
         (Result,

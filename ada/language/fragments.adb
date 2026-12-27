@@ -2,11 +2,14 @@
 --  Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
+with Long_Texts;
 with Model;
 use Model;
 with Unicode_Text;
 
 package body Fragments is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    None : constant := Model.None;
 

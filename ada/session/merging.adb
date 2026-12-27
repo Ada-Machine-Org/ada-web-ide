@@ -5,8 +5,13 @@ with Ada.Strings.Hash;
 with Ada.Unchecked_Deallocation;
 with Differences;
 with JSON.Wire;
+with Long_Texts;
 
 package body Merging is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
+   function "&" (Left : Character; Right : String) return String renames Long_Texts."&";
 
    use type Ada.Containers.Count_Type;
    use type Interfaces.Unsigned_64;

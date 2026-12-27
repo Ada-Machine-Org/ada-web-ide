@@ -1,6 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 
-with Ada.Containers.Indefinite_Vectors;
 with Ada.Containers.Vectors;
 with Ada.Finalization;
 
@@ -67,8 +66,8 @@ package JSON with SPARK_Mode => Off is
    --  Format_Error if V is no array
    procedure Append (V : Value; Element : Value);
 
-   --  Objects keep the order in which members were added. Finding one by name looks at them one after the other, so
-   --  objects are meant for few members.
+   --  Objects keep the order in which members were added. Finding one by name takes few steps also among very many,
+   --  whatever their names are: they may come from somebody else.
 
    --  True also if the member is there and null; False if V is no object
    function Has (V : Value; Name : String) return Boolean;
@@ -106,12 +105,21 @@ private
    overriding procedure Finalize (V : in out Value);
 
    package Value_Vectors is new Ada.Containers.Vectors (Positive, Value);
-   package Name_Vectors is new Ada.Containers.Indefinite_Vectors (Positive, String);
    type String_Access is access String;
+
+   --  The name of a member of an object. The members of an object with more than Few of them form a tree by their names:
+   --  Left and Right are the places of members with smaller and greater names, 0 for none. Level keeps the tree flat.
+   Few : constant := 32;
+   type Member is record
+      Name        : String_Access;
+      Left, Right : Natural := 0;
+      Level       : Positive := 1;
+   end record;
+   package Member_Vectors is new Ada.Containers.Vectors (Positive, Member);
 
    --  Count is the number of Values whose Ref is this node; the last one that goes frees it.
    --  Items holds the elements of an array or the values of an object. Names has the names of an object at the same
-   --  places, and is empty for an array.
+   --  places, and is empty for an array. Root is the top of their tree, or 0 if there is none.
    type Node (Kind : Kinds) is record
       Count : Natural := 1;
       case Kind is
@@ -121,8 +129,16 @@ private
          when String_Kind  => S : String_Access;
          when Array_Kind | Object_Kind =>
             Items : Value_Vectors.Vector;
-            Names : Name_Vectors.Vector;
+            Names : Member_Vectors.Vector;
+            Root  : Natural := 0;
       end case;
    end record;
+
+   --  The name of the member at a place
+   function Name_At (N : Node; Place : Positive) return String_Access is (N.Names.Element (Place).Name) with Inline;
+
+   --  Adds the name of a new member at the end of an object. There must be none with this name. The caller appends the
+   --  value to Items.
+   procedure Add_Name (N : in out Node; Name : String);
 
 end JSON;

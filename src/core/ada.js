@@ -13,8 +13,20 @@ async function binary(name) {
   return r.arrayBuffer()
 }
 
+/** Modules that keep nothing from one call to the next; the headers of their main packages say so. */
+const FORGET = new Set(['costs', 'delivery', 'selftest', 'storage'])
+/** A module has stopped in the middle of a call, for example because its stack was full. What it had in memory is lost. again: it was started anew and can be used. */
+export class Breakdown extends Error {
+  constructor(module, cause) { const again = FORGET.has(module); super(`A part of the IDE (${module}) broke down.${again ? ' It was started anew.' : ' Load the page again.'}`, { cause }); this.name = 'Breakdown'; this.module = module; this.again = again }
+}
+let tell = () => {}
+/** f(breakdown) is called once for each. */
+export const onBreakdown = f => { tell = f }
+
 class Module {
-  constructor(name, wasm) {
+  constructor(name, wasm) { this.name = name; this.wasm = wasm; this.start() }
+  start() {
+    const { name, wasm } = this
     // The runtime is linked with a C library that could use files. It gets none; only its last words are kept.
     let x; const said = [], view = () => new DataView(x.memory.buffer)
     const wasi = {
@@ -24,14 +36,23 @@ class Module {
       random_get: (p, n) => { crypto.getRandomValues(new Uint8Array(x.memory.buffer, p, n)); return 0 },
     }
     x = new WebAssembly.Instance(wasm, { wasi_snapshot_preview1: new Proxy(wasi, { get: (t, k) => t[k] ?? (() => NOSYS) }) }).exports
-    this.name = name; this.x = x; x._initialize?.(); x.adainit()
+    this.x = x; x._initialize?.(); x.adainit()
   }
   exchange(name, args = null, data = new Uint8Array(0)) {
-    const x = this.x, n = enc.encode(name), a = encode(args), at = x.room(n.length + a.length + data.length), into = new Uint8Array(x.memory.buffer, at)
-    into.set(n); into.set(a, n.length); into.set(data, n.length + a.length)
-    const failed = x.call(n.length, a.length, data.length), value = decode(new Uint8Array(x.memory.buffer, x.value_at(), x.value_length()))
+    if (this.broken) throw this.broken
+    const n = enc.encode(name), a = encode(args); let failed, value, bytes
+    try {
+      const x = this.x, at = x.room(n.length + a.length + data.length), into = new Uint8Array(x.memory.buffer, at)
+      into.set(n); into.set(a, n.length); into.set(data, n.length + a.length)
+      failed = x.call(n.length, a.length, data.length); value = decode(new Uint8Array(x.memory.buffer, x.value_at(), x.value_length()))
+      if (!failed) bytes = new Uint8Array(x.memory.buffer, x.data_at(), x.data_length()).slice()
+    } catch (e) {
+      // An error of the Ada code comes as an answer. What is thrown here is a trap, and the instance cannot be trusted any more.
+      const b = new Breakdown(this.name, e); if (b.again) this.start(); else this.broken = b
+      console.warn(`${this.name}.wasm, ${name}:`, e); tell(b); throw b
+    }
     if (failed) { const [, kind, message] = value.match(/^([^:]*): ([^]*)$/); throw Object.assign(new Error(message || kind), { name: kind, module: this.name, call: name }) }
-    return { value, data: new Uint8Array(x.memory.buffer, x.data_at(), x.data_length()).slice() }
+    return { value, data: bytes }
   }
   call(name, args) { return this.exchange(name, args).value }
 }

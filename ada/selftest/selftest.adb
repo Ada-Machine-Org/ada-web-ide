@@ -5,13 +5,17 @@ with JSON.Files;
 package body Selftest is
 
    function Handle (Name : String; Args : JSON.Value; Data : Bytes) return JSON.Value is
-      Back : Bytes (1 .. Data'Length);
+      function Reversed return Bytes is
+      begin
+         return Back : Bytes (1 .. Data'Length) do
+            for I in Back'Range loop
+               Back (I) := Data (Data'Last + 1 - I);
+            end loop;
+         end return;
+      end Reversed;
    begin
       if Name = "echo" then
-         for I in Back'Range loop
-            Back (I) := Data (Data'Last + 1 - I);
-         end loop;
-         Answer (Back);
+         Answer (Reversed);
          return Args;
       elsif Name = "sum" then
          return R : constant JSON.Value := JSON.New_Object do

@@ -2,8 +2,14 @@
 with Ada.Characters.Handling;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Fixes; use Fixes;
+with Long_Texts;
 
 package body Manifests is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+
+   function Image_Name (P : Project; B : Boards) return String is
+     (Crate (P) & (case B is when Pico => ".uf2", when Uno => ".hex", when ESP32C3 => ""));
 
    --  Versions that src/platform/targets.js does not name. Native is the compiler of the computer, which checks the
    --  sources for the ESP32-C3.

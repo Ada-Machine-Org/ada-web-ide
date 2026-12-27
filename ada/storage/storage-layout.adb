@@ -1,8 +1,13 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Long_Texts;
 with Storage.Manifests;
 with Storage.Strings; use Storage.Strings;
 
 package body Storage.Layout is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    Manifest : constant String := "alire.toml";
    Script   : constant String := "ada-machine.sh";          --  see ada/delivery: every project made here has it
@@ -34,7 +39,8 @@ package body Storage.Layout is
    function File_Of (Doc : String) return String is
       Hash : constant Positive := Find (Doc, "#", Doc'First);
       Mark : constant Natural := Find (Doc, "@", Doc'First);
-      Name : String := Doc (Doc'First .. (if Mark = 0 then Hash else Mark) - 1);
+      function Unit return String is (Doc (Doc'First .. (if Mark = 0 then Hash else Mark) - 1));
+      Name : String := Unit;
    begin
       for C of Name loop
          if C = '.' then
@@ -133,22 +139,19 @@ package body Storage.Layout is
 
    --  An Ada identifier out of any text, such as the name of a folder or crate; "Project" if nothing is left of it
    function Identifier (Name : String) return String is
-      R : String (1 .. Name'Length + 1);
-      N : Natural := 0;
+      R : Unbounded_String;
    begin
       for C of Name loop
-         if C in 'a' .. 'z' | 'A' .. 'Z' or else (C in '0' .. '9' and then N > 0) then
-            N := N + 1;
-            R (N) := C;
-         elsif N > 0 and then R (N) /= '_' then
-            N := N + 1;
-            R (N) := '_';
+         if C in 'a' .. 'z' | 'A' .. 'Z' or else (C in '0' .. '9' and then Length (R) > 0) then
+            Append (R, C);
+         elsif Length (R) > 0 and then Element (R, Length (R)) /= '_' then
+            Append (R, '_');
          end if;
       end loop;
-      while N > 0 and then R (N) = '_' loop
-         N := N - 1;
-      end loop;
-      return (if N = 0 then "Project" else Unit_Case (R (1 .. N)));
+      if Length (R) > 0 and then Element (R, Length (R)) = '_' then
+         Head (R, Length (R) - 1);
+      end if;
+      return (if Length (R) = 0 then "Project" else Unit_Case (To_String (R)));
    end Identifier;
 
    function Read (Args : JSON.Value) return JSON.Value is
@@ -159,8 +162,9 @@ package body Storage.Layout is
       Boards     : constant JSON.Value := Args.Get ("boards");
       Root       : constant String := Args.Str ("root");
       Sources    : constant String := Sources_Of (Paths, Root);
-      Toml       : constant String :=
+      function Old_Manifest return String is
         (if Files.Contains (Join (Root, Manifest)) then Files (Join (Root, Manifest)) else "");
+      Toml       : constant String := Old_Manifest;
       Name       : constant String := Manifests.Crate_Name (Toml);
       Title      : constant String := Manifests.Title (Toml);
       Targets    : String_Vectors.Vector;
@@ -261,7 +265,7 @@ package body Storage.Layout is
          if Belongs (P, Root, Sources) and then Starts (Relative (P, Root), "boards/") then
             declare
                R  : constant String := Relative (P, Root);
-               Id : constant String := Split (R, '/') (2);
+               Id : constant String := Split (R, '/').Element (2);
             begin
                if Is_Board (Id) then
                   Take (P, Doc_Of (File (P), Id));
@@ -436,9 +440,10 @@ package body Storage.Layout is
                end;
             elsif Has_To_Move (Doc) then
                declare
-                  Old  : constant String := Paths (Doc);
+                  Old  : constant String := Paths.Element (Doc);
                   Path : constant String := Join (Root, "boards/" & Board_Of (Doc) & "/" & File_Of (Doc));
-                  Was  : constant String := (if Raw.Contains (Doc) then Raw (Doc) else Text);
+                  function Before return String is (if Raw.Contains (Doc) then Raw (Doc) else Text);
+                  Was  : constant String := Before;
                begin
                   Paths.Include (Doc, Path);
                   Create (Path, (if Base (Doc) = Text then Was else With_Line_Ends (Text, Was)), Doc);

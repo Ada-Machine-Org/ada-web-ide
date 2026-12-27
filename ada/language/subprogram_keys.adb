@@ -3,6 +3,7 @@ with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
 with Growing;
 with Interfaces;
+with Long_Texts;
 with Maps;
 with Model;
 use Model;
@@ -15,6 +16,8 @@ with Units;
 use Units;
 
 package body Subprogram_Keys is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    type Found_Symbol is record
       R         : Ref;

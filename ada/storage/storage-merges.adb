@@ -18,7 +18,6 @@ package body Storage.Merges is
    --  beforehand, which costs no pairs and keeps the table small: most changes touch few lines. If it still
    --  were larger than Largest_Table, nothing in between is matched; the result is correct then, only coarser.
    function Match (A, B : Integers) return Integers is
-      R           : Integers (A'Range) := [others => 0];
       First       : Positive := 1;
       Last_A      : Natural := A'Length;
       Last_B      : Natural := B'Length;
@@ -30,41 +29,42 @@ package body Storage.Merges is
       L           : Table_Access;
       I, J        : Positive;
    begin
-      while First <= Last_A and then First <= Last_B and then A (First) = B (First) loop
-         R (First) := First;
-         First := First + 1;
-      end loop;
-      while Last_A >= First and then Last_B >= First and then A (Last_A) = B (Last_B) loop
-         R (Last_A) := Last_B;
-         Last_A := Last_A - 1;
-         Last_B := Last_B - 1;
-      end loop;
-      if Last_A < First or else Last_B < First
-        or else Long_Float (Last_A - First + 2) * Long_Float (Last_B - First + 2) > Long_Float (Largest_Table)
-      then
-         return R;
-      end if;
-      L := new Table'(First .. Last_A + 1 => [First .. Last_B + 1 => 0]);
-      for X in reverse First .. Last_A loop
-         for Y in reverse First .. Last_B loop
-            L (X, Y) := (if A (X) = B (Y) then L (X + 1, Y + 1) + 1 else Natural'Max (L (X + 1, Y), L (X, Y + 1)));
+      return R : Integers (A'Range) := [others => 0] do
+         while First <= Last_A and then First <= Last_B and then A (First) = B (First) loop
+            R (First) := First;
+            First := First + 1;
          end loop;
-      end loop;
-      I := First;
-      J := First;
-      while I <= Last_A and then J <= Last_B loop
-         if A (I) = B (J) then
-            R (I) := J;
-            I := I + 1;
-            J := J + 1;
-         elsif L (I + 1, J) >= L (I, J + 1) then
-            I := I + 1;
-         else
-            J := J + 1;
+         while Last_A >= First and then Last_B >= First and then A (Last_A) = B (Last_B) loop
+            R (Last_A) := Last_B;
+            Last_A := Last_A - 1;
+            Last_B := Last_B - 1;
+         end loop;
+         if Last_A < First or else Last_B < First
+           or else Long_Float (Last_A - First + 2) * Long_Float (Last_B - First + 2) > Long_Float (Largest_Table)
+         then
+            return;
          end if;
-      end loop;
-      Free (L);
-      return R;
+         L := new Table'(First .. Last_A + 1 => [First .. Last_B + 1 => 0]);
+         for X in reverse First .. Last_A loop
+            for Y in reverse First .. Last_B loop
+               L (X, Y) := (if A (X) = B (Y) then L (X + 1, Y + 1) + 1 else Natural'Max (L (X + 1, Y), L (X, Y + 1)));
+            end loop;
+         end loop;
+         I := First;
+         J := First;
+         while I <= Last_A and then J <= Last_B loop
+            if A (I) = B (J) then
+               R (I) := J;
+               I := I + 1;
+               J := J + 1;
+            elsif L (I + 1, J) >= L (I, J + 1) then
+               I := I + 1;
+            else
+               J := J + 1;
+            end if;
+         end loop;
+         Free (L);
+      end return;
    end Match;
 
    --  Adds agreed text, to the last piece if that is no conflict: so two such pieces never follow each other.
@@ -118,7 +118,7 @@ package body Storage.Merges is
          return R : Integers (1 .. At_Line'Last - 1) do
             for I in R'Range loop
                declare
-                  Line : constant String := S (At_Line (I) .. At_Line (I + 1) - 1);
+                  Line : String renames S (At_Line (I) .. At_Line (I + 1) - 1);
                begin
                   if not Known.Contains (Line) then
                      Known.Insert (Line, Natural (Known.Length) + 1);
@@ -157,9 +157,9 @@ package body Storage.Merges is
             declare
                Next_O : constant Positive := (if Next <= NB'Last then MO (Next) else LO'Last);
                Next_T : constant Positive := (if Next <= NB'Last then MT (Next) else LT'Last);
-               Was    : constant String := Base (LB (B) .. LB (Next) - 1);
-               Mine   : constant String := Ours (LO (O) .. LO (Next_O) - 1);
-               Other  : constant String := Theirs (LT (T) .. LT (Next_T) - 1);
+               Was    : String renames Base (LB (B) .. LB (Next) - 1);
+               Mine   : String renames Ours (LO (O) .. LO (Next_O) - 1);
+               Other  : String renames Theirs (LT (T) .. LT (Next_T) - 1);
             begin
                if Mine = Other or else Other = Was then
                   Add (R, Mine);

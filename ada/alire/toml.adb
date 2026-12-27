@@ -1,11 +1,15 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Latin_1; use Ada.Characters.Latin_1;
 with Ada.Strings.Unbounded;  use Ada.Strings.Unbounded;
+with Long_Texts;
 with Texts;                  use Texts;
 
 --  One pass over the text, by recursive descent, straight into JSON values. The grammar alone does not say whether a
 --  name may be used again; for that, Headers, Closed and Tables hold the paths of names that were seen.
 package body TOML is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use type JSON.Kinds;
    use type JSON.Value;
@@ -280,9 +284,9 @@ package body TOML is
             end loop;
          end if;
          declare
-            Whole : constant String := Text (From .. At_Pos - 1);
+            Whole : String renames Text (From .. At_Pos - 1);
             Sign  : constant Boolean := Whole'Length > 0 and then Whole (Whole'First) in '+' | '-';
-            S     : constant String := (if Sign then Whole (Whole'First + 1 .. Whole'Last) else Whole);
+            S     : String renames Whole ((if Sign then Whole'First + 1 else Whole'First) .. Whole'Last);
             Based : constant String := (if Starts (S, "0x") then "16#" elsif Starts (S, "0o") then "8#"
               elsif Starts (S, "0b") then "2#" else "");
             N     : JSON.Number;

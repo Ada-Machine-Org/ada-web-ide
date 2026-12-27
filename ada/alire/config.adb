@@ -2,9 +2,13 @@
 with Ada.Characters.Latin_1; use Ada.Characters.Latin_1;
 with Ada.Strings.Unbounded;  use Ada.Strings.Unbounded;
 with JSON.Files;
+with Long_Texts;
 with Texts;                  use Texts;
 
 package body Config is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use type JSON.Kinds;
    use type JSON.Number;

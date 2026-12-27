@@ -2,11 +2,15 @@
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with JSON.Files;
 with Kits;
+with Long_Texts;
 with Texts;                 use Texts;
 with Tokens;                use Tokens;
 with Unicode_Text;
 
 package body Programs is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use JSON;
 
@@ -324,9 +328,8 @@ package body Programs is
    --  How a subprogram is called in the source: Jobs.Bare for the symbol jobs__bareTKB, the body of a task. Overloaded
    --  ones and copies have a number at the end.
    function Ada_Name (Symbol : String) return String is
-      S     : constant String :=
-        (if Symbol'Length >= 3 and then Is_At (Symbol, "TKB", Symbol'Last - 2) then Symbol (Symbol'First .. Symbol'Last - 3)
-         else Symbol);
+      S     : String renames Symbol
+        (Symbol'First .. Symbol'Last - (if Symbol'Length >= 3 and then Is_At (Symbol, "TKB", Symbol'Last - 2) then 3 else 0));
       Start : Integer := S'Last + 1;
    begin
       while Start > S'First and then S (Start - 1) in '0' .. '9' loop

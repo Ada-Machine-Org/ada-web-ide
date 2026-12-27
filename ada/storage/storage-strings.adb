@@ -1,5 +1,8 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+with Long_Texts;
 package body Storage.Strings is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    function Lower (S : String) return String is
      [for I in S'Range => (if S (I) in 'A' .. 'Z' then Character'Val (Character'Pos (S (I)) + 32) else S (I))];
@@ -37,16 +40,20 @@ package body Storage.Strings is
    end Find;
 
    function Unix (S : String) return String is
-      R : String (1 .. S'Length);
-      N : Natural := 0;
+      function Is_Kept (I : Positive) return Boolean is (S (I) /= CR or else I = S'Last or else S (I + 1) /= LF);
+      Size, N : Natural := 0;
    begin
       for I in S'Range loop
-         if S (I) /= CR or else I = S'Last or else S (I + 1) /= LF then
-            N := N + 1;
-            R (N) := S (I);
-         end if;
+         Size := Size + Boolean'Pos (Is_Kept (I));
       end loop;
-      return R (1 .. N);
+      return R : String (1 .. Size) do
+         for I in S'Range loop
+            if Is_Kept (I) then
+               N := N + 1;
+               R (N) := S (I);
+            end if;
+         end loop;
+      end return;
    end Unix;
 
    function Split (S : String; Separator : Character) return String_Vectors.Vector is
@@ -64,16 +71,16 @@ package body Storage.Strings is
    end Split;
 
    function Unit_Case (S : String) return String is
-      R  : String := S;
       Up : Boolean := True;
    begin
-      for C of R loop
-         if Up and then C in 'a' .. 'z' then
-            C := Character'Val (Character'Pos (C) - 32);
-         end if;
-         Up := C in '_' | '.';
-      end loop;
-      return R;
+      return R : String (1 .. S'Length) := S do
+         for C of R loop
+            if Up and then C in 'a' .. 'z' then
+               C := Character'Val (Character'Pos (C) - 32);
+            end if;
+            Up := C in '_' | '.';
+         end loop;
+      end return;
    end Unit_Case;
 
    --  The index of the last "/", or that before the first character, so that the slices in Folder and File are

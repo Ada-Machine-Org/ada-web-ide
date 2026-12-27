@@ -3,10 +3,14 @@ with Ada.Characters.Handling; use Ada.Characters.Handling;
 with Ada.Containers.Indefinite_Vectors;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;   use Ada.Strings.Unbounded;
+with Long_Texts;
 with Texts;                   use Texts;
 with Unicode_Text;            use Unicode_Text;
 
 package body Reports is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    use type JSON.Number;
    package String_Vectors is new Ada.Containers.Indefinite_Vectors (Positive, String);

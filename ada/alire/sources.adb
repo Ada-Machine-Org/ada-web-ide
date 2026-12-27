@@ -3,6 +3,7 @@ with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Exceptions;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Config;
+with Long_Texts;
 with Projects;
 with Texts;                 use Texts;
 
@@ -13,6 +14,8 @@ with Texts;                 use Texts;
 --    3. The generated package is added.
 --  A reason to refuse the crate is raised as Refused wherever it is found; Plan turns it into the answer.
 package body Sources is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use type JSON.Kinds;
    use type JSON.Value;
@@ -136,7 +139,7 @@ package body Sources is
          end if;
          for W of Projects.Withs (Files.Str (Path)) loop
             declare
-               File : constant String := (if Ends (Lower (W), ".gpr") then W else W & ".gpr");
+               File : constant String := Long_Texts.Choice (Ends (Lower (W), ".gpr"), W, W & ".gpr");
                Near : Unbounded_String;
             begin
                begin
@@ -214,7 +217,7 @@ package body Sources is
             for I in 1 .. V.Length loop
                declare
                   S : constant String := V.Item (I).Str;
-                  D : constant String := (if S = "" then "." else S);
+                  D : constant String := Long_Texts.Choice (S = "", ".", S);
                begin
                   if Ends (D, "**") then
                      Below.Append ("/" & Joined (Directory (Path), D (D'First .. D'Last - 2)));
@@ -265,7 +268,7 @@ package body Sources is
                        & " names files in a way that cannot be followed here";
                   elsif Spec or else Starts (K, "body(") or else Starts (K, "implementation(") then
                      declare
-                        Unit : constant String := K ((if Spec then (if Starts (K, "spec(") then 6 else 15)
+                        Unit : String renames K ((if Spec then (if Starts (K, "spec(") then 6 else 15)
                           elsif Starts (K, "body(") then 6 else 16) .. K'Last - 1);
                      begin
                         Exceptions.Include (Attributes.Str (K), Standard_File (Unit, Spec));
@@ -401,7 +404,7 @@ package body Sources is
 
                --  A file named after its unit. Not taken if the project gives the unit another file.
                procedure By_Name (Suffix : Unbounded_String; Spec : Boolean) is
-                  Plain : constant String := File (File'First .. File'Last - Length (Suffix));
+                  Plain : String renames File (File'First .. File'Last - Length (Suffix));
                   Unit  : constant String := Lower (if Dot = "-" then Plain else Replace (Plain, To_String (Dot), "."));
                   Std   : constant String := (if Dot = "-" then Lower (Plain) & (if Spec then ".ads" else ".adb")
                     else Standard_File (Unit, Spec));

@@ -5,11 +5,14 @@ with Archives;
 with Bridge;                  use Bridge;
 with JSON;
 with Locks;
+with Long_Texts;
 with Manifests;               use Manifests;
 with Projects;                use Projects;
 with Scripts;                 use Scripts;
 
 package body Delivery is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    --  The call "derive". Each hoster has one CI file, at a path of its own; a project may have several of them.
    function Derive (P : Project) return JSON.Value is
@@ -73,8 +76,8 @@ package body Delivery is
          return Derive (Args);
       elsif Name = "ci" then
          R := JSON.New_Object;
-         R.Set ("path", Path (Hosters'Value (Args.Str ("hoster"))));
-         R.Set ("text", Template (Args.Get ("project"), Hosters'Value (Args.Str ("hoster"))));
+         R.Set ("path", Path (Hosters'Value (Long_Texts.Start (Args.Str ("hoster")))));
+         R.Set ("text", Template (Args.Get ("project"), Hosters'Value (Long_Texts.Start (Args.Str ("hoster")))));
       elsif Name = "hosters" then
          R := JSON.New_Array;
          for H in Hosters loop

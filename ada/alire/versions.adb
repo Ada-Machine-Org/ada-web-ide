@@ -1,8 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Fixed;
+with Long_Texts;
 with Texts; use Texts;
 
 package body Versions is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    type Part is range 0 .. 10 ** 15;                              --  has room for the 15 digits that are accepted
    type Numbers is array (1 .. 3) of Part;
@@ -70,8 +74,8 @@ package body Versions is
       end if;
       for I in 1 .. Integer'Min (A.Last_Index, B.Last_Index) loop
          declare
-            X : constant String := A (I);
-            Y : constant String := B (I);
+            X : constant String := A.Element (I);
+            Y : constant String := B.Element (I);
          begin
             if X /= Y then
                if Digit_Only (X) and then Digit_Only (Y) and then X'Length <= 15 and then Y'Length <= 15 then
@@ -194,7 +198,7 @@ package body Versions is
                I := I + 1;
             end loop;
             declare
-               V : constant String := S (From .. I - 1);
+               V : String renames S (From .. I - 1);
                A : Numbers;
                B : constant Numbers := To_Numbers (Version);
             begin

@@ -4,6 +4,7 @@ with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Catalogue;
+with Long_Texts;
 with Texts;                 use Texts;
 with Versions;
 
@@ -23,6 +24,8 @@ with Versions;
 --  Jumping back loses no solution: if a dead end does not name the crate that was chosen last, then the rules that led
 --  to it are there with any other version of that crate too, and it is just as dead.
 package body Solver is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    Max_Tries : constant := 20_000;
    Too_Hard  : exception;

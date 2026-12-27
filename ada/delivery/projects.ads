@@ -38,7 +38,7 @@ package Projects is
    function Crate (P : Project) return String;
    function Unit (P : Project) return String;
 
-   function Crate (P : Project; B : Boards) return String is (Crate (P) & "_" & Id (B));
+   function Crate (P : Project; B : Boards) return String;
 
    --  The project of this board's crate: Blink_Pico
    function Unit (P : Project; B : Boards) return String;

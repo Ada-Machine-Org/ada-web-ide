@@ -1,9 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Characters.Latin_1; use Ada.Characters.Latin_1;
+with Long_Texts;
 
 --  Reads and evaluates in one pass, by recursive descent: project files have no loops, and a name is declared before it
 --  is used. Branches of a case that are not taken are read too, without effect, to get past them.
 package body Projects is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use Texts;
    use type JSON.Kinds;
@@ -34,11 +37,11 @@ package body Projects is
 
    package body Scanner is
       function Open (Text : String) return Reader is
-         R : Reader (Text'Length);
       begin
-         R.Text := Text;
-         Next (R);
-         return R;
+         return R : Reader (Text'Length) do
+            R.Text := Text;
+            Next (R);
+         end return;
       end Open;
 
       procedure Fail (R : Reader; Message : String) is
@@ -260,7 +263,7 @@ package body Projects is
             end if;
          end loop;
          declare
-            Short : constant String := (if Dot = 0 then Full else Full (Dot + 1 .. Full'Last));
+            Short : String renames Full ((if Dot = 0 then Full'First else Dot + 1) .. Full'Last);
             From  : constant JSON.Value := Prefixed (if Dot = 0 then "" else Full (Full'First .. Dot - 1));
          begin
             if From.Is_Null then

@@ -3,6 +3,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
+with Long_Texts;
 with Tokens;
 use Tokens;
 with Unicode_Text;
@@ -13,6 +14,8 @@ with Unicode_Text;
 --  starts again with a look up; and to know what is inherited, the names of the parent types. Use_At, the marks
 --  Is_Busy, Is_Deep and Is_Followed, and Is_Collecting end that recursion.
 package body Worlds is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    use type Maps.Key;
 

@@ -37,9 +37,10 @@ package body Names is
          N := Known.Data (Natural (N)).Next;
       end loop;
       declare
-         Text : constant String (1 .. S'Length) := S;  --  so that all start at 1
+         Text : constant String_Access := new String (1 .. S'Length);  --  so that all start at 1
       begin
-         Spelling_Lists.Append (Known, (new String'(Text), Buckets (H), 0));
+         Text.all := S;
+         Spelling_Lists.Append (Known, (Text, Buckets (H), 0));
       end;
       N := Name (Known.Count - 1);
       Buckets (H) := N;

@@ -6,6 +6,12 @@ package body JSON with SPARK_Mode => Off is
    procedure Free is new Ada.Unchecked_Deallocation (Node, Node_Access);
    procedure Free is new Ada.Unchecked_Deallocation (String, String_Access);
 
+   procedure Free_Name (Name : String_Access) is
+      Old : String_Access := Name;
+   begin
+      Free (Old);
+   end Free_Name;
+
    overriding procedure Adjust (V : in out Value) is
    begin
       if V.Ref /= null then
@@ -24,6 +30,10 @@ package body JSON with SPARK_Mode => Off is
          if Old.Count = 0 then
             if Old.Kind = String_Kind then
                Free (Old.S);
+            elsif Old.Kind = Object_Kind then
+               for I in 1 .. Old.Names.Last_Index loop
+                  Free_Name (Old.Names.Element (I).Name);
+               end loop;
             end if;
             Free (Old);
          end if;
@@ -113,16 +123,94 @@ package body JSON with SPARK_Mode => Off is
 
    --  Where the member with this name is, or 0 if there is none or V is no object
    function Place (V : Value; Name : String) return Natural is
+      I : Natural;
    begin
-      if V.Kind = Object_Kind then
+      if V.Kind /= Object_Kind then
+         return 0;
+      elsif V.Ref.Root = 0 then
          for I in 1 .. V.Length loop
-            if V.Ref.Names (I) = Name then
+            if Name_At (V.Ref.all, I).all = Name then
                return I;
             end if;
          end loop;
+         return 0;
       end if;
-      return 0;
+      I := V.Ref.Root;
+      while I > 0 loop
+         declare
+            M : constant Member := V.Ref.Names.Element (I);
+         begin
+            exit when M.Name.all = Name;
+            I := (if Name < M.Name.all then M.Left else M.Right);
+         end;
+      end loop;
+      return I;
    end Place;
+
+   --  Puts the member at P into the tree of its object, an AA tree: a left child is one level lower than its parent, a
+   --  right child at most as high, and the right child of that lower. So the depth is at most twice the logarithm of
+   --  the size, whatever the names are.
+   procedure Insert (N : in out Node; P : Positive) is
+
+      Name : constant String_Access := Name_At (N, P);
+
+      procedure Insert_Below (Top : in out Natural) is
+         T, Other : Member;
+         Next     : Positive;
+      begin
+         if Top = 0 then
+            Top := P;
+            return;
+         end if;
+         T := N.Names.Element (Top);
+         if Name.all < T.Name.all then
+            Insert_Below (T.Left);
+         else
+            Insert_Below (T.Right);
+         end if;
+
+         --  a left child as high as Top: it becomes the top, and Top its right child
+         if T.Left > 0 and then N.Names.Element (T.Left).Level = T.Level then
+            Next := T.Left;
+            Other := N.Names.Element (Next);
+            T.Left := Other.Right;
+            Other.Right := Top;
+            N.Names.Replace_Element (Top, T);
+            Top := Next;
+            T := Other;
+         end if;
+
+         --  two right children in a row as high as Top: the first becomes the top, one level higher
+         if T.Right > 0 then
+            Next := T.Right;
+            Other := N.Names.Element (Next);
+            if Other.Right > 0 and then N.Names.Element (Other.Right).Level = T.Level then
+               T.Right := Other.Left;
+               Other.Left := Top;
+               Other.Level := T.Level + 1;
+               N.Names.Replace_Element (Top, T);
+               Top := Next;
+               T := Other;
+            end if;
+         end if;
+         N.Names.Replace_Element (Top, T);
+      end Insert_Below;
+
+   begin
+      Insert_Below (N.Root);
+   end Insert;
+
+   procedure Add_Name (N : in out Node; Name : String) is
+      Copy : constant String_Access := new String (1 .. Name'Length);
+   begin
+      Copy.all := Name;
+      N.Names.Append (Member'(Name => Copy, others => <>));
+      if N.Names.Last_Index > Few then
+         for I in (if N.Root = 0 then 1 else N.Names.Last_Index) .. N.Names.Last_Index loop
+            Insert (N, I);
+         end loop;
+      end if;
+   end Add_Name;
 
    function Has (V : Value; Name : String) return Boolean is (Place (V, Name) > 0);
 
@@ -153,7 +241,7 @@ package body JSON with SPARK_Mode => Off is
    function Name (V : Value; Index : Positive) return String is
    begin
       Need (V, Object_Kind);
-      return V.Ref.Names (Index);
+      return Name_At (V.Ref.all, Index).all;
    end Name;
 
    procedure Set (V : Value; Name : String; Element : Value) is
@@ -163,7 +251,7 @@ package body JSON with SPARK_Mode => Off is
       if I > 0 then
          V.Ref.Items.Replace_Element (I, Element);
       else
-         V.Ref.Names.Append (Name);
+         Add_Name (V.Ref.all, Name);
          V.Ref.Items.Append (Element);
       end if;
    end Set;

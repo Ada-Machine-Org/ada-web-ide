@@ -1,8 +1,11 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Containers.Indefinite_Ordered_Maps;
+with Long_Texts;
 with Storage.Strings; use Storage.Strings;
 
 package body Storage.Declarations is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
 
    --  A word, a literal or a single character other than white space, as Text (First .. Last). Comments are no tokens.
    --  Numbers fall apart at a ".", and "=>" or ":=" are two tokens; for finding declarations that does no harm.

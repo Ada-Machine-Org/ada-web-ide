@@ -15,6 +15,11 @@ const prose = s => { const l = lex(s), o = []; for (const t of l.toks) for (cons
 test('layout changes white space only, at every width', () => {
   for (const [name, src] of sources) for (const w of [30, 48, 79, 120]) { const out = format(src, w); assert.equal(words(out), words(src), `${name} at ${w}`); assert.equal(prose(out), prose(src), `${name} at ${w}: comments`) }
 })
+test('an extension with components has one space between with and record', () => {
+  const ext = t => `package P is\n   type U is new T with ${t}\nend P;\n`
+  assert.equal(format(ext('record X : Integer; end record;')), ext('record\n      X : Integer;\n   end record;')); assert.equal(format(ext('null record;')), ext('null record;')); assert.equal(format(ext('private with Size => 32;')), ext('private with Size => 32;'))
+  for (const w of [10, 20, 24, 30, 79]) { const out = format('package P is type Quite_Long is new Another.Name with record X : Integer; end record; end P;', w); assert.match(out, /\bwith record$/m); assert.equal(format(out, w), out) }
+})
 test('layout is stable, and the stored form does not depend on the window', () => {
   for (const [name, src] of sources) { const c = format(src); for (const w of [30, 48, 120]) { const v = format(c, w); assert.equal(format(v, w), v, `${name} at ${w}`); assert.equal(format(v), c, `${name} back from ${w}`) } }
 })

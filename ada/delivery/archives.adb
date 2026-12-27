@@ -1,8 +1,12 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Interfaces;            use Interfaces;
+with Long_Texts;
 
 package body Archives is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
 
    --  The CRC-32 of the .zip format, bit by bit: polynomial 16#04C1_1DB7#, here with its bits reversed
    function CRC_32 (S : String) return Unsigned_32 is

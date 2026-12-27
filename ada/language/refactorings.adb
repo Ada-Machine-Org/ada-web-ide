@@ -7,6 +7,7 @@ use Ada.Strings.Unbounded;
 with Fragments;
 use Fragments;
 with Growing;
+with Long_Texts;
 with Maps;
 with Model;
 with Numerals;
@@ -19,6 +20,10 @@ with Worlds;
 use Worlds;
 
 package body Refactorings is
+
+   function "&" (Left, Right : String) return String renames Long_Texts."&";
+   function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
+   function "&" (Left : Character; Right : String) return String renames Long_Texts."&";
 
    use Model;
    use Syntax;
@@ -44,7 +49,7 @@ package body Refactorings is
 
    function Is_Foreign (Unit_Name : String) return String is
       Dot  : constant Natural := Ada.Strings.Fixed.Index (Unit_Name, ".");
-      Root : constant String := (if Dot = 0 then Unit_Name else Unit_Name (Unit_Name'First .. Dot - 1));
+      Root : String renames Unit_Name (Unit_Name'First .. (if Dot = 0 then Unit_Name'Last else Dot - 1));
    begin
       if Is_Standard (Lower (Unit_Name)) then
          return Unit_Name & " is predefined in every Ada program.";
