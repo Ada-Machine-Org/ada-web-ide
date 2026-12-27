@@ -18,6 +18,7 @@ with Octets; use Octets;
 package Event_Streams with SPARK_Mode is
 
    pragma Assertion_Policy (Pre => Check);  --  the body has no run-time checks, and its caller is not proved
+   pragma Unevaluated_Use_Of_Old (Allow);   --  'Old behind "then"; it is evaluated at the beginning all the same
 
    --  Events finds events and shows what lies between them as text or, if it is none, as bytes. Text shows lines, with
    --  a dot for each byte that is no character. Hex shows 16 bytes a row.
@@ -58,6 +59,11 @@ package Event_Streams with SPARK_Mode is
    --  Nothing more can be said about what has arrived, before more comes or a pause.
    function Is_Drained (S : Stream) return Boolean;
 
+   --  How many bytes wait for more. As long as this is not 0, the caller has to come back after a while also without
+   --  bytes; else the end of a text would never be shown.
+   function Pending (S : Stream) return Natural
+   with Pre => Is_Valid (S);
+
    --  BME280: the program uses this crate.
    procedure Start (S : in out Stream; Mode : Modes; BME280 : Boolean)
    with Always_Terminates, Post => Is_Valid (S) and then Is_Drained (S);
@@ -76,17 +82,14 @@ package Event_Streams with SPARK_Mode is
 
    --  Data (Next .. Data'Last) has arrived and was not taken yet; Next begins with Data'First.
    --  Found: there is one more row, R. Else all of Data has been taken.
+   --  A row uses up bytes: with each, Pending grows by less than what was taken of Data. So the rows come to an end.
    procedure Next_Row (S : in out Stream; Data : Octets.Bytes; Next : in out Positive; R : out Row; Found : out Boolean)
    with
      Always_Terminates,
      Pre  => Is_Valid (S) and then Data'Last < Positive'Last and then Next in Data'First .. Data'Last + 1,
      Post => Is_Valid (S) and then Next in Next'Old .. Data'Last + 1
-       and then (if not Found then Next = Data'Last + 1 and then Is_Drained (S));
-
-   --  How many bytes wait for more. As long as this is not 0, the caller has to come back after a while also without
-   --  bytes; else the end of a text would never be shown.
-   function Pending (S : Stream) return Natural
-   with Pre => Is_Valid (S);
+       and then (if Found then Pending (S) - Pending (S)'Old < Next - Next'Old
+                 else Next = Data'Last + 1 and then Is_Drained (S));
 
 private
 

@@ -2,6 +2,7 @@
 package body Event_Streams with SPARK_Mode is
 
    pragma Suppress (All_Checks);  --  proved to be free of errors
+   pragma Unevaluated_Use_Of_Old (Allow);
 
    use Interfaces;
 
@@ -248,13 +249,15 @@ package body Event_Streams with SPARK_Mode is
    procedure Find_Event (S : in out Stream; R : out Row; Found : out Boolean)
    with
      Pre  => Is_Valid (S) and then not S.Ending and then S.Mode = Events,
-     Post => Is_Valid (S) and then not S.Ending and then (if not Found then Is_Drained (S))
+     Post => Is_Valid (S) and then not S.Ending
+       and then (if Found then Waiting (S) < Waiting (S)'Old else Is_Drained (S) and then Waiting (S) = Waiting (S)'Old)
    is
       Ahead : Natural;
    begin
       Found := True;
       while S.Run < Waiting (S) loop
          pragma Loop_Invariant (Is_Valid (S) and then not S.Ending and then S.Mode = Events);
+         pragma Loop_Invariant (Waiting (S) = Waiting (S)'Loop_Entry);
          pragma Loop_Variant (Increases => S.Run);
          if S.Run = 0 and then Is_Level (S.Buffer (S.First)) then
             exit when Waiting (S) < Needed (S);
@@ -290,12 +293,14 @@ package body Event_Streams with SPARK_Mode is
    procedure Find_Line (S : in out Stream; R : out Row; Found : out Boolean)
    with
      Pre  => Is_Valid (S) and then not S.Ending and then S.Mode /= Events,
-     Post => Is_Valid (S) and then not S.Ending and then (if not Found then Is_Drained (S))
+     Post => Is_Valid (S) and then not S.Ending
+       and then (if Found then Waiting (S) < Waiting (S)'Old else Is_Drained (S) and then Waiting (S) = Waiting (S)'Old)
    is
    begin
       Found := True;
       while S.Run < Waiting (S) loop
          pragma Loop_Invariant (Is_Valid (S) and then not S.Ending and then S.Mode /= Events);
+         pragma Loop_Invariant (Waiting (S) = Waiting (S)'Loop_Entry);
          pragma Loop_Variant (Increases => S.Run);
          if S.Run + 1 = Longest_Run (S.Mode) or else (S.Mode = Text and then S.Buffer (S.First + S.Run) = 10) then
             Take_Run (S, S.Run + 1, R);
@@ -319,6 +324,7 @@ package body Event_Streams with SPARK_Mode is
      Pre  => Is_Valid (S) and then Is_Drained (S) and then Data'Last < Positive'Last
        and then Next in Data'First .. Data'Last,
      Post => Is_Valid (S) and then not S.Ending and then Next in Next'Old + 1 .. Data'Last + 1
+       and then Waiting (S) - Waiting (S)'Old = Next - Next'Old
    is
       Left  : constant Natural := Waiting (S);
       Count : constant Positive := Natural'Min (Data'Last - Next + 1, S.Buffer'Last - Left);
@@ -349,6 +355,7 @@ package body Event_Streams with SPARK_Mode is
       end if;
       loop
          pragma Loop_Invariant (Is_Valid (S) and then not S.Ending and then Next in Next'Loop_Entry .. Data'Last + 1);
+         pragma Loop_Invariant (Waiting (S) - Waiting (S)'Loop_Entry = Next - Next'Loop_Entry);
          pragma Loop_Variant (Increases => Next);
          if S.Mode = Events then
             Find_Event (S, R, Found);

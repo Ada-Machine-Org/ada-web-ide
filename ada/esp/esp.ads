@@ -6,8 +6,8 @@
 --
 --  Call    Arguments      Bytes      Answer                                           Errors
 --  image   null           ELF file   { size, entry, segments }, image for flash       Not_Loadable;
---                                    address 0                                        Constraint_Error: cut off, or
---                                                                                     its parts overlap
+--                                    address 0                                        Constraint_Error: cut off, its
+--                                                                                     parts overlap, or > 128 MB
 --  start   { usb }        image      a step; usb: the chip's own USB port, not a      Constraint_Error: no image, or
 --                                    USB-serial adapter                               too large
 --  next    { ms, gone }   received   a step; ms since the last one; gone: the port    Program_Error: no upload runs

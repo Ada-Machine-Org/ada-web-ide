@@ -21,12 +21,16 @@ package body Esp is
       procedure Free is new Ada.Unchecked_Deallocation (Bytes, Bytes_Access);
 
       --  not on the stack, which has 1 MB
-      Image       : Bytes_Access := new Bytes (1 .. Elf'Length + Esp_Image.More);
+      Image       : Bytes_Access;
       Length      : Natural;
       Entry_Point : Interfaces.Unsigned_32;
       Segments    : Natural;
       Result      : Esp_Image.Results;
    begin
+      if Elf'Length > Esp_Image.Max_Elf then
+         raise Constraint_Error with "the ELF file is too large";
+      end if;
+      Image := new Bytes (1 .. Elf'Length + Esp_Image.More);
       Esp_Image.Build (Elf, Image.all, Length, Entry_Point, Segments, Result);
       if Esp_Image."=" (Result, Esp_Image.Built) then
          Answer (Image (1 .. Length));

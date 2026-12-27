@@ -38,6 +38,11 @@ test('what cannot be an ESP32-C3 program gets no image', () => {
 })
 test('an ELF file may be larger than the stack of the module', () => {
   const e = elf(0x40380100, [[0x40380100, bytes(5000)]]), large = new Uint8Array(3e6); large.set(e); assert.deepEqual(image(large).b, image(e).b)
+  const all = image(elf(0x40380100, Array.from({ length: 5 }, () => [0x40380000, bytes(262144)]))).b; assert.equal(hash('sha256', all.subarray(0, -32)), Buffer.from(all.subarray(-32)).toString('hex')); assert.ok(all.length > 5 * 262144)
+})
+test('an ELF file that is far too large is refused and leaves no memory behind', () => {
+  const huge = new Uint8Array(2 ** 27 + 1), size = () => { assert.throws(() => image(huge), { name: 'CONSTRAINT_ERROR', message: /too large/ }); return esp.x.memory.buffer.byteLength }
+  const first = size(); assert.equal(size(), first)
 })
 test('an ELF file that is cut off or contradicts itself is refused', () => {
   const e = elf(0x40380100, [[0x40380100, bytes(500)]]), change = (at, x) => { const b = e.slice(); new DataView(b.buffer).setUint32(at, x, true); return b }
