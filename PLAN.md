@@ -366,6 +366,17 @@ The page is a web app that can be installed and works without a network. A servi
 - **Tests:** `test/offline.test.mjs` runs keeper and service worker against a pretended browser. Browser scenes stop the server and switch the network off, then edit, analyse and compile for the Pico and the Uno; one updates between two versions with a changed project in two tabs; one goes through a version that does not start, a damaged copy, a hard reload, a site without copies and a browser that refuses service workers; one checks that files of two versions never mix and that deleted parts stay deleted.
 - **Open:** Firefox and Safari, the first update of the published site, uploading to a board with the network off.
 
+## Versions: release and beta
+
+Decided on 2026-12-27: versions are named after their date, and the site publishes a release, made from a tag, and a beta, made from `main`. **Works in Chromium with a local server; the workflow for tags has not run yet.**
+
+- **Names:** `2026.12.27`, and `2026.12.27.2` for a second release that day, always with two digits for month and day, so that sorting by name sorts by time. The beta is called after the day and the commit of the last change to the site itself; a change to a test or a text is no new version. The dialog behind "Click dummy" names the version, links to its source and leads to the other one.
+- **Addresses:** the last release at the root, the beta under `beta/`. GitHub Pages replaces the whole site each time, so `tools/pages.mjs` puts both together.
+- **A release is built once.** A tag on a commit of `main` is tested and proved, then its files become a GitHub release. Every later publishing takes them from there and checks them against `files.json`. If they cannot be fetched or do not fit, nothing is published. Only runs for `main` publish; the run for the tag starts one, so a release waits while the newest commit of `main` fails. A tag that is older than an existing release does not become the latest one.
+- **Kept apart in the browser:** both have the same origin, so the beta uses its own names for drafts, settings, folder access, crate sources and the offline copy. A draft is not taken along; a folder or repository does that. The browser gives a permission for a board or folder to the origin, thus to both.
+- **Shared sessions:** a link leads to the version of the person who shares.
+- **Tests:** `test/release.test.mjs` for names, contents and the workflow; a browser scene opens both at one address, with and without a network, and deletes the beta's data.
+
 ## Data protection (GDPR / DSGVO)
 
 - Git commits contain names and e-mail addresses. In a public repository they are visible to everyone and practically permanent. The commit dialog says so.
@@ -373,6 +384,7 @@ The page is a web app that can be installed and works without a network. A servi
 - A Git or crate proxy processes addresses, tokens and source code. Whoever runs it needs a legal basis, a privacy notice and a deletion period, and usually a processing agreement with the hosting company. Prefer the hosts' APIs without a proxy, and do not log request contents.
 - **Shared sessions:** the participants, the relay and the STUN server can see IP addresses, and source, names and cursor positions can be personal data. Before a session starts, the IDE says so and asks. Names are free to choose and need not be real. Whoever runs the relay needs a legal basis and a privacy notice, and should log nothing. The sentence that source stays in this browser then holds only outside a session.
 - **Crates:** adding one tells GitHub the IP address and which crate it is, and gitlab.com too if its sources or those of a crate it needs are there. The dialog names both hosts before anything is sent, and marks crates on gitlab.com; so does the offer to load missing sources. Manifests contain names and e-mail addresses of maintainers; they are left out of the search list and are not stored.
+- **Releases:** the notes that GitHub writes for a release name the contributors by their GitHub accounts, which are public in the pull requests already.
 - **Offline copy:** it holds only files of the IDE, no personal data, no answers of Git hosts and no tokens. Looking for a newer version shows the IP address to the IDE's own server, as opening the page does. Drafts, crate sources and the name of an opened folder are kept in the browser too and can contain names and e-mail addresses. "Offline and storage" lists all of it, with a button to delete each and one for everything.
 - Fonts and editor are part of the page, so opening it contacts no third party. Keep it that way.
 

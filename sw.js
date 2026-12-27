@@ -40,7 +40,8 @@ addEventListener('fetch', e => {
   // Only files of the IDE itself. Git hosts, tokens and anything that is sent never pass through here. "?v=" is the page fetching a file for a copy.
   if (q.method !== 'GET' || u.origin !== ROOT.origin || !u.pathname.startsWith(ROOT.pathname) || u.searchParams.has('v') || q.headers.has('range') || q.headers.has('authorization')) return
   let path; try { path = decodeURIComponent(u.pathname.slice(ROOT.pathname.length)) || 'index.html' } catch { return }
-  if (path === 'sw.js' || path === 'files.json') return
+  // The beta next to a release is an app of its own, but until it has its own service worker its requests come here.
+  if (path === 'sw.js' || path === 'files.json' || path.startsWith('beta/')) return
   if (q.mode === 'navigate' && u.searchParams.has('fresh')) { e.respondWith(fresh(q, path)); return }
   e.respondWith(answer(q, path).catch(() => { state = null; return fetch(q) }))
 })

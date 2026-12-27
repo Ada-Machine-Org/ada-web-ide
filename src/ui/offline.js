@@ -4,14 +4,15 @@
 import { h, $, fill, plural, keepFocus } from './dom.js'
 import { dialog, toast } from './overlays.js'
 import { STORE } from './app.js'
+import { SPACE } from '../core/edition.js'
 import { forgetCrates, keptCrates } from './crates.js'
 import * as folder from '../storage/folder.js'
 import { Keeper, Changed, core, size } from '../offline/keeper.js'
 
-const ROOT = new URL('../../', import.meta.url), OWN = 'ada-web-ide/', NO_COPY = OWN + 'no-offline', BEFORE = STORE + '/before-session', RESCUED = STORE + '/rescued', PLAIN = OWN + 'plain-symbols'
+const ROOT = new URL('../../', import.meta.url), MINE = SPACE + '/', NO_COPY = MINE + 'no-offline', BEFORE = STORE + '/before-session', RESCUED = STORE + '/rescued', PLAIN = MINE + 'plain-symbols'
 const COMPILER = ['compiler/gnat1.wasm.gz', 'compiler/gnatbind.wasm.gz'], KITS = { 'compiler/pico.pack.gz': 'Raspberry Pi Pico, light', 'compiler/pico-tasking.pack.gz': 'Raspberry Pi Pico, light-tasking', 'compiler/uno.pack.gz': 'Arduino Uno R3, light', 'compiler/esp32c3.pack.gz': 'ESP32-C3, light' }
 const HOURS = 12, WAIT = 2500, mb = n => n < 50000 ? `${Math.max(0.1, n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`
-const local = { get: k => { try { return localStorage.getItem(k) } catch { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch { /* blocked */ } }, drop: k => { try { localStorage.removeItem(k) } catch { /* blocked */ } }, keys: () => { try { return Object.keys(localStorage).filter(k => k.startsWith(OWN)) } catch { return [] } } }
+const local = { get: k => { try { return localStorage.getItem(k) } catch { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch { /* blocked */ } }, drop: k => { try { localStorage.removeItem(k) } catch { /* blocked */ } }, keys: () => { try { return Object.keys(localStorage).filter(k => k.startsWith(MINE)) } catch { return [] } } }
 const why = e => e instanceof Changed ? 'The server has another version of the IDE than this copy. Update the IDE first.' : e?.name === 'QuotaExceededError' ? 'There is not enough room in this browser.' : navigator.onLine === false || e instanceof TypeError ? 'The server cannot be reached. Check the connection and try again.' : `That did not work: ${e.message}`
 
 export class Offline {

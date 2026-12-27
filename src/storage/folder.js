@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A folder of this computer over the File System Access API. Same interface as the Git hosts in hosts.js.
 import { StoreProblem, textOf, pooled } from './problem.js'
+import { SPACE } from '../core/edition.js'
 
 export const supported = () => typeof window !== 'undefined' && 'showDirectoryPicker' in window
 
@@ -64,7 +65,7 @@ export class Folder {
 
 // A handle cannot be written as text, so it is kept in IndexedDB. There is one: that of the project whose draft this browser holds.
 const db = (mode, f) => new Promise((ok, no) => {
-  const r = indexedDB.open('ada-web-ide', 1); r.onupgradeneeded = () => r.result.createObjectStore('folders'); r.onerror = () => no(r.error)
+  const r = indexedDB.open(SPACE, 1); r.onupgradeneeded = () => r.result.createObjectStore('folders'); r.onerror = () => no(r.error)
   r.onsuccess = () => { const t = r.result.transaction('folders', mode), q = f(t.objectStore('folders')); t.oncomplete = () => { r.result.close(); ok(q.result) }; t.onerror = () => { r.result.close(); no(t.error) } }
 })
 export const keep = (key, handle) => db('readwrite', s => s.put({ key, handle }, 'current'))

@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Tests the click dummy, proves the Ada units marked SPARK_Mode, and publishes the site on GitHub Pages.
+# Tests the click dummy, proves the Ada units marked SPARK_Mode, and publishes the site on GitHub Pages:
+# the last release at the root, the state of main as beta under /beta/.
+# A release is made by pushing a tag with the day, such as 2026.12.27, on a commit of main. When it is tested and proved, its files
+# become a GitHub release, and the workflow is started for main, which publishes them.
 # Needs once: Settings > Pages > Source: GitHub Actions.
 name: Pages
 
 on:
   push:
     branches: [main]
+    tags: ['[0-9][0-9][0-9][0-9].*']
   pull_request:
   workflow_dispatch:
 
@@ -13,23 +17,59 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages-${{ github.event.pull_request.number || 'main' }}
+  group: pages-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
+      # With the history: the beta is named after the last commit that changed the site.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - if: github.ref_type == 'tag'
+        name: Check that the tag is on main
+        run: git merge-base --is-ancestor HEAD origin/main || { echo "::error::Releases are made from commits of main."; exit 1; }
       - run: npm test
-      # With files.json: checksums of all files, from which browsers keep a copy that works offline.
-      - name: Collect the files of the site
-        run: node tools/site.mjs _site
-      - uses: actions/upload-pages-artifact@v5
+      # Each with files.json: checksums of all files, from which browsers keep a copy that works offline.
+      - if: github.ref_type == 'tag'
+        name: Collect the files of the release
+        run: |
+          node tools/site.mjs _release --release "$GITHUB_REF_NAME"
+          tar -czf site.tar.gz -C _release .
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: site.tar.gz
+      # The release marked as latest; one without the files, made by hand, is passed over. No release yet is an empty answer.
+      # Any other failure stops here, so that main never replaces a release by mistake.
+      - if: github.ref_type != 'tag'
+        name: Collect the last release and the beta
+        run: |
+          tags=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest --jq 'sort_by(.isLatest | not) | .[].tagName')
+          from=
+          for tag in $tags; do
+            files=$(gh release view "$tag" --json assets --jq '.assets[].name')
+            if grep -qx site.tar.gz <<< "$files"; then
+              gh release download "$tag" --pattern site.tar.gz
+              mkdir _release
+              tar -xzf site.tar.gz -C _release
+              from=_release
+              break
+            fi
+            echo "::warning::The release $tag has no site.tar.gz and is passed over. Run the workflow of its tag again to add it."
+          done
+          node tools/pages.mjs _site $from
+      - if: github.ref_type != 'tag'
+        uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
@@ -74,9 +114,44 @@ jobs:
           name: gnatprove-${{ matrix.module }}
           path: ${{ runner.temp }}/prove/*/gnatprove/gnatprove.out
 
+  release:
+    needs: [build, prove]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: release
+      # A draft is what an interrupted run has left. A release without the files was made by hand. One with the files stays as it is.
+      # An older tag that gets here later must not become the latest release.
+      - name: Make the release
+        run: |
+          tag=$GITHUB_REF_NAME
+          state=$(gh release view "$tag" --json isDraft,assets --jq 'if .isDraft then "draft" elif any(.assets[]; .name == "site.tar.gz") then "done" else "bare" end' || echo none)
+          if [ "$state" = draft ]; then gh release delete "$tag" --yes; state=none; fi
+          if [ "$state" = bare ]; then gh release upload "$tag" site.tar.gz; fi
+          if [ "$state" = none ]; then
+            others=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+            newest=$(printf '%s\n' "$others" "$tag" | grep -E '^[0-9]{4}(\.[0-9]+){2,3}$' | sort -V | tail -n 1)
+            if [ "$newest" = "$tag" ]; then latest=true; else latest=false; fi
+            gh release create "$tag" site.tar.gz --verify-tag --title "$tag" --generate-notes --latest=$latest
+          fi
+      # Only runs for main publish.
+      - run: gh workflow run pages.yml --ref main
+
   deploy:
     needs: [build, prove]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref_name == 'main' && github.ref_type == 'branch'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

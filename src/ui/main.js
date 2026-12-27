@@ -19,6 +19,8 @@ import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective 
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
 import * as costs from './costs.js'
 import { onBreakdown } from '../core/ada.js'
+import { SPACE } from '../core/edition.js'
+import { VERSION } from '../core/version.js'
 import { Shared, fromAddress } from './share.js'
 import * as pico from '../device/pico.js'
 import { espUpload } from './esp-upload.js'
@@ -256,7 +258,7 @@ gnat.get = url => offline.open(url)
 // ---- commands ------------------------------------------------------------------------
 const save = () => { if (app.session?.refuses('store')) return; app.editor.layout(); app.save(); S.save(app) }
 // Symbols such as := and => are shown joined, unless this browser was told otherwise.
-const PLAIN = 'ada-web-ide/plain-symbols', plain = () => document.documentElement.classList.contains('plain-symbols')
+const PLAIN = `${SPACE}/plain-symbols`, plain = () => document.documentElement.classList.contains('plain-symbols')
 try { document.documentElement.classList.toggle('plain-symbols', !!localStorage.getItem(PLAIN)) } catch { /* blocked */ }
 const ligatures = () => { const off = document.documentElement.classList.toggle('plain-symbols'); try { off ? localStorage.setItem(PLAIN, '1') : localStorage.removeItem(PLAIN) } catch { /* blocked */ } toast(off ? 'Ligatures are off.' : 'Ligatures are on.') }
 const C = (group, title, key, run, more = []) => ({ group, title, key, run, more })
@@ -323,7 +325,7 @@ $('side').addEventListener('keydown', e => { if (e.key === 'Escape' && document.
 const on = (id, f) => { $(id).onclick = f }
 on('nav-toggle', () => side()); on('check', () => make(false)); on('upload', () => make(true)); on('targets', targetsPop); on('runtime', runtimeMenu); on('find', () => palette('', sources))
 on('add-package', () => newPackage()); on('add-crate', () => addCrate(app)); on('back', () => app.go(-1)); on('fwd', () => app.go(1)); on('refactor', e => actions(e.currentTarget)); on('panel-toggle', closePanel)
-on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about); on('session', share); on('net', storage); on('update', () => offline.updating())
+on('commit', save); on('st-storage', save); on('st-problems', () => panel.show('problems')); on('about', about); if (VERSION.channel === 'beta') $('about').textContent = 'Click dummy, beta'; on('session', share); on('net', storage); on('update', () => offline.updating())
 on('project', e => menu(e.currentTarget, [{ label: 'New project…', run: () => D.newProject(app) }, { label: 'Open from Git…', run: () => S.openGit(app) }, { label: 'Open folder on disk…', run: () => S.openDisk(app) }, 'line', { label: app.storage.kind === 'git' ? 'Commit…' : app.storage.kind === 'disk' ? (app.away ? 'Reconnect folder' : 'Save to folder') : 'Store project…', key: 'Mod+S', run: save }, app.storage.kind !== 'browser' && { label: 'Get changes of others', run: () => S.pull(app) }, { label: 'Derived files…', run: () => derived(app) }, { label: 'Add CI template…', run: () => addCI(app) }], 'Project'))
 on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', run: () => palette('>', sources) }, { label: 'Serial monitor', key: 'Mod+Shift+M', run: () => panel.show('monitor') }, { label: app.session ? 'People in this session' : 'Share session…', run: share }, { label: 'Keyboard shortcuts', key: 'Mod+Shift+?', run: keysheet }, { label: plain() ? 'Turn ligatures on' : 'Turn ligatures off', run: ligatures }, { label: 'Offline and storage', run: storage }, 'line', { label: 'What is real here', run: about }]))
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })

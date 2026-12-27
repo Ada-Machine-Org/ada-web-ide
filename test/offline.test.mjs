@@ -61,8 +61,7 @@ test('the list names every file of the site with its checksum, and changes with 
   for (const [, p] of text('index.html').matchAll(/(?:src|href)="((?!https?:|#)[^"]+)"/g)) assert.ok(names.includes(p), p)
   for (const [, p] of text('styles.css').matchAll(/url\(([^)]+)\)/g)) assert.ok(names.includes(p), p)
 })
-test('the workflow publishes what the tool writes, with a list that fits', () => {
-  assert.match(text('.github/workflows/pages.yml'), /run: node tools\/site\.mjs _site\n/)
+test('the tool writes the site with a list that fits', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'site-')), to = path.join(dir, '_site')
   try {
     execFileSync('node', [path.join(ROOT, 'tools/site.mjs'), to]); const l = JSON.parse(fs.readFileSync(path.join(to, 'files.json'))), there = fs.readdirSync(to, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.relative(to, path.join(e.parentPath, e.name))).sort()
@@ -83,7 +82,7 @@ test('after the copy is made the page opens without a network, at both addresses
 })
 test('only requests for files of the IDE are answered from the copy; nothing else passes through', async () => {
   const { server, sw, caches } = await setup()
-  for (const [p, o] of [['https://api.github.com/repos/x/y'], ['https://someone.github.io/other/index.html'], ['src/a.js', { method: 'POST' }], ['src/a.js', { headers: { authorization: 'Bearer x' } }], ['src/a.js', { headers: { range: 'bytes=0-1' } }], ['files.json'], ['sw.js'], ['src/a.js?v=1']]) assert.equal(await sw.get(p, o), null, p)
+  for (const [p, o] of [['https://api.github.com/repos/x/y'], ['https://someone.github.io/other/index.html'], ['src/a.js', { method: 'POST' }], ['src/a.js', { headers: { authorization: 'Bearer x' } }], ['src/a.js', { headers: { range: 'bytes=0-1' } }], ['files.json'], ['sw.js'], ['beta/'], ['beta/?fresh', { mode: 'navigate' }], ['beta/src/a.js'], ['src/a.js?v=1']]) assert.equal(await sw.get(p, o), null, p)
   // What the site has but the list does not comes from the server and is not kept.
   const before = [...caches.all.values()].map(m => m.size); server.files = { ...V1, 'extra.txt': 'x' }; assert.equal(await sw.get('extra.txt'), 'x'); assert.deepEqual([...caches.all.values()].map(m => m.size), before)
 })

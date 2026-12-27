@@ -4,11 +4,15 @@ import { createRequire } from 'node:module'
 import { spawn } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { lex } from '../../src/ada/syntax.js'
 import { FakeGitHub, FakeGitLab, Repo } from '../fake-hosts.mjs'
 import { answer, catalogue } from '../fake-github.mjs'
-import { Site } from './site.mjs'
+import { Site, Folder } from './site.mjs'
+import { write } from '../../tools/site.mjs'
+import { assemble } from '../../tools/pages.mjs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 const { chromium } = createRequire(import.meta.url)('playwright')
 const shots = process.argv[2], [part, parts] = (process.env.PART || '1/1').split('/').map(Number), PORT = (+process.env.PORT || 8138) + part, root = fileURLToPath(new URL('../..', import.meta.url))
@@ -970,6 +974,22 @@ const scenes = [
       // The wish lasts, and can be taken back.
       await t.key('Escape'); await site.again(); await t.wait(1500); assert.equal(await t.app(async () => (await caches.keys()).length), 0); await site.settings(); await p.locator('dialog', { hasText: 'as you chose' }).waitFor(); await p.locator('#keep-all').click(); await p.locator('dialog', { hasText: 'Done.' }).waitFor(); await t.key('Escape'); await site.off(); await site.again()
     } finally { await site.down() }
+  }],
+  ['offline: release and beta at one address keep their own drafts and copies', OFFLINE, async (t, p) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pages-')), at = n => path.join(dir, n), commit = 'c'.repeat(40); write(at('release'), { channel: 'release', name: '2026.12.27', commit }); assemble(at('site'), at('release'), { channel: 'beta', name: '2026.12.28', commit })
+    const site = await new Folder(at('site')).up(), open = async (q, u) => { await q.goto(site.url + u); await q.waitForFunction(() => window.adaIde?.offline.at && adaIde.offline.state === 'kept' && !adaIde.offline.checking && adaIde.offline.controller) }; try {
+      await open(p, ''); await typeOn(t, p); await t.wait(700); assert.ok(await typed(t)); await p.click('#about'); assert.match(await p.locator('#version').innerText(), /^Version: 2026\.12\.27\. Try the beta/); await t.shot('version')
+      assert.equal(await p.locator('dialog a', { hasText: 'Source code' }).getAttribute('href'), `https://github.com/Ada-Machine-Org/ada-web-ide/tree/${commit}`); const url = await p.locator('#version a').getAttribute('href'); assert.equal(url, site.url + 'beta/'); await t.key('Escape')
+      // The service worker of the release is in charge when the beta opens for the first time.
+      const q = await p.context().newPage(); t.watch(q); await open(q, 'beta/'); const has = x => x.evaluate(() => Object.values(adaIde.app.project.docs).some(d => d.includes('typed later')))
+      assert.equal(await has(q), false, 'the beta does not take the draft of the release'); assert.equal(await q.locator('#about').innerText(), 'Click dummy, beta'); await q.click('#about'); assert.match(await q.locator('#version').innerText(), /^Version: Beta 2026\.12\.28 \(ccccccc\)\. It has the newest[^]*Go to the release/); if (shots) await q.screenshot({ path: `${shots}/version-beta.png` }); await q.keyboard.press('Escape')
+      await q.evaluate(() => { const a = adaIde.app; a.project.name = 'Tried_Out'; a.save(); a.flush() }); assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('ada-web-ide/1')).project.name), 'Climate_Station'); assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('ada-web-ide-beta/1')).project.name), 'Tried_Out')
+      // Both open without a network, each from its own copy.
+      await site.down(); await p.context().setOffline(true); for (const [x, name] of [[p, 'Climate_Station'], [q, 'Tried_Out']]) { await x.reload(); await x.waitForFunction(() => window.adaIde); assert.equal(await x.evaluate(() => adaIde.app.project.name), name) } await site.up(); await p.context().setOffline(false)
+      // Deleting everything of the beta leaves the release alone.
+      await q.click('#more'); await q.locator('.menu >> text=Offline and storage').click(); await q.locator('.kept').waitFor(); await q.click('#delete-all'); const ask = q.locator('dialog', { hasText: 'Delete everything?' }); await ask.locator('button.primary').click(); await ask.waitFor({ state: 'detached' }); await q.waitForTimeout(700)
+      assert.deepEqual(await p.evaluate(() => caches.keys()), ['ada-web-ide offline /']); await p.reload(); await p.waitForFunction(() => window.adaIde); assert.ok(await typed(t)); await q.close()
+    } finally { await p.context().setOffline(false); await site.down(); fs.rmSync(dir, { recursive: true }) }
   }],
   ['offline: files of two versions never mix, and what is deleted stays deleted', OFFLINE, async (t, p) => {
     const site = await published(t, p); try {

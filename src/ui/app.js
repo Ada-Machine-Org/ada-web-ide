@@ -5,6 +5,7 @@ import { planned, samePlan } from '../platform/alire.js'
 import { lex } from '../ada/syntax.js'
 import { format } from '../ada/format.js'
 import { Breakdown } from '../core/ada.js'
+import { SPACE } from '../core/edition.js'
 import { signature, whereIs, declare } from '../ada/model.js'
 import * as R from '../ada/refactor.js'
 import { analyse, docId, docInfo, importProject } from '../platform/project.js'
@@ -15,7 +16,7 @@ import { h, plural, fitted } from './dom.js'
 import { lines as costLines } from './costs.js'
 import { declared, comment } from './code.js'
 
-export const STORE = 'ada-web-ide/1'
+export const STORE = `${SPACE}/1`
 /** All of a draft that another tab must not lose: everything but its mark and the shown document */
 const content = ({ project, wanted, storage, base, settings }) => JSON.stringify({ project, wanted, storage, base, settings })
 /** format(), but if the part of the IDE for that has broken down, the text as it is: a draft is saved in any case. */

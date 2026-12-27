@@ -15,11 +15,15 @@ export class Site {
   get url() { return `http://localhost:${this.port}${this.base}` }
   async up() {
     this.server = http.createServer((q, r) => {
-      const p = decodeURIComponent(new URL(q.url, 'http://x').pathname), name = p === this.base ? 'index.html' : p.slice(this.base.length); this.asked.push(q.url)
-      if (!p.startsWith(this.base) || !(name === 'files.json' ? this.list : this.names.has(name)) || (name === 'sw.js' && !this.list)) return r.writeHead(404).end('Not found')
-      const b = name === 'files.json' ? Buffer.from(JSON.stringify(this.list)) : this.read(name); r.writeHead(200, { 'content-type': TYPES[path.extname(name)] || 'application/octet-stream', 'content-length': b.length, 'cache-control': 'max-age=600' }).end(b)
+      const p = decodeURIComponent(new URL(q.url, 'http://x').pathname), name = p.slice(this.base.length).replace(/(^|\/)$/, '$1index.html'); this.asked.push(q.url)
+      if (!p.startsWith(this.base) || !(name === 'files.json' && this.base !== '/' ? this.list : this.names.has(name)) || (name === 'sw.js' && !this.list)) return r.writeHead(404).end('Not found')
+      const b = name === 'files.json' && this.base !== '/' ? Buffer.from(JSON.stringify(this.list)) : this.read(name); r.writeHead(200, { 'content-type': TYPES[path.extname(name)] || 'application/octet-stream', 'content-length': b.length, 'cache-control': 'max-age=600' }).end(b)
     }); await new Promise(ok => this.server.listen(this.port, '127.0.0.1', ok)); this.port = this.server.address().port; return this
   }
   /** No server any more: connections are refused, whatever the browser thinks of the network. */
   async down() { const s = this.server; this.server = null; if (!s) return; const done = new Promise(ok => s.close(ok)); s.closeAllConnections(); await done }
+}
+/** A site as tools/pages.mjs wrote it, at the root of its server: the release, and the beta under beta/ */
+export class Folder extends Site {
+  constructor(dir) { super('/'); this.list = {}; this.names = { has: n => fs.existsSync(path.join(dir, n)) && fs.statSync(path.join(dir, n)).isFile() }; this.read = n => fs.readFileSync(path.join(dir, n)) }
 }

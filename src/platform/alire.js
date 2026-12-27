@@ -2,6 +2,7 @@
 // Crates from Alire indexes: fetches what the Ada module "alire" asks for, and keeps it in this browser.
 // Nothing here runs by itself: the page calls solve() and source() only after the person asked for a crate.
 import { load } from '../core/ada.js'
+import { SPACE } from '../core/edition.js'
 
 /** Something the person has to know: title-less text. kind: 'offline', 'limit', 'gone', 'conflict', 'refused', 'changed', 'missing' */
 export class AlireError extends Error { constructor(kind, message, crate = null) { super(message); this.kind = kind; this.crate = crate } }
@@ -12,7 +13,7 @@ export const compilers = Object.fromEntries(['gnat', 'gnat_native', 'gnat_arm_el
 
 /** Files kept between visits. Without IndexedDB they last as long as the page. */
 export class Store {
-  constructor(name = 'ada-web-ide-crates') { this.name = name; this.memory = new Map() }
+  constructor(name = `${SPACE}-crates`) { this.name = name; this.memory = new Map() }
   open() { return this.db ||= new Promise((ok, no) => { const r = indexedDB.open(this.name, 1); r.onupgradeneeded = () => r.result.createObjectStore('files'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); r.onblocked = () => no(new Error('blocked')) }).catch(() => null) }
   async run(mode, f) { const db = await this.open(); if (!db) return undefined; return new Promise((ok, no) => { const t = db.transaction('files', mode), r = f(t.objectStore('files')); t.oncomplete = () => ok(r.result); t.onabort = t.onerror = () => no(t.error) }) }
   async get(key) { return this.memory.get(key) ?? await this.run('readonly', s => s.get(key)).catch(() => undefined) }

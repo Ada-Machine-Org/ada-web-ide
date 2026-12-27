@@ -14,7 +14,7 @@ A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-
 - **Offline:** after the first visit the page opens without a network, and after "Make available offline" or the first build it also compiles. It can be installed as an app. Tried in Chromium only.
 - **Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them.
 
-**Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). [This workflow](.github/workflows/pages.yml) tests every push to `main`, proves the Ada units marked `SPARK_Mode`, and then publishes it.
+**Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). This is the last release. The state of `main` is published as **beta** at https://ide.ada-machine.org/beta/, with its own drafts and settings. [This workflow](.github/workflows/pages.yml) tests both and proves the Ada units marked `SPARK_Mode` before it publishes them ([how to make a release](#releases)).
 
 ## Run
 
@@ -27,6 +27,16 @@ PART=1/3 npm run test:browser   # a third of it, to run parts in parallel
 ```
 
 The first Check or Upload loads the compiler, about 16 MB for one board. Drafts are kept in the browser. "Click dummy" at the bottom right resets everything.
+
+## Releases
+
+Versions are named after their day (UTC): `2026.12.27`, and `2026.12.27.2` for a second release on that day. To make one, push a tag with that name on a commit of `main`:
+
+```sh
+git tag 2026.12.27 && git push origin 2026.12.27
+```
+
+When it is tested and proved, a GitHub release with the files of the site appears, and the site shows it. These files are not built again later. Until there is a first release, the start page shows the beta too. The site is published by a run for `main`, so tests and proofs of its newest commit have to pass too. Do not make releases on GitHub's web page: there they start without the files of the site. To go back, mark an older release as "latest" on GitHub and run the workflow for `main` by hand.
 
 ## Try
 

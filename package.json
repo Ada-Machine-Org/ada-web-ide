@@ -1,6 +1,5 @@
 {
   "name": "ada-web-ide",
-  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Click dummy of a browser-only Ada IDE for the Ada Machine platform",
