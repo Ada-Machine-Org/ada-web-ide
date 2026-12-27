@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Dialogs and commands around storing a project: open, commit or save, get changes, conflicts, reconnect.
-import { h, plural } from './dom.js'
+import { h, plural, fitted } from './dom.js'
 import { dialog, toast, offline } from './overlays.js'
 import { unitCase, settingNames } from './app.js'
 import { block } from './code.js'
@@ -181,7 +181,7 @@ function use(app, m, theirs) {
   toast('Your changes and those of others are merged, but they do not fit together. Look at the problems, then store again.', 'error'); return false
 }
 function conflicts(app, list, theirs, then) {
-  const names = app.storage.kind === 'git' ? 'In the repository' : 'In the folder', shown = (t, ada) => t === null || t === '' ? h('small', 'Removed') : h('div.pre', { tabindex: 0 }, ada ? block(t, Math.min(innerWidth - 20, 720) - 117) : t.replace(/^\n+|\s+$/g, ''))
+  const names = app.storage.kind === 'git' ? 'In the repository' : 'In the folder', shown = (t, ada) => t === null || t === '' ? h('small', 'Removed') : h('div.pre', { tabindex: 0 }, ada ? fitted(() => block(t, Math.min(innerWidth - 20, 720) - 117)) : t.replace(/^\n+|\s+$/g, ''))
   let dlg; dlg = dialog('Both versions changed the same places', () => [h('p', `Somebody changed ${where(app.storage)} since you opened it. ${plural(list.length, 'place')} differ${list.length === 1 ? 's' : ''} in both. Choose which version to keep; the other one is dropped there. Everything else is merged.`),
     list.map((c, i) => h('section.conflict', { role: 'radiogroup', 'aria-label': c.name || c.id }, h('b', c.id ? label(c.id) + (c.name ? `: ${c.name}` : '') : c.name), [['ours', 'Yours'], ['theirs', names]].map(([v, l]) => h('label.card', h('input', { type: 'radio', name: `c${i}`, value: v }), h('b', l), shown(c[v], !!c.id)))))],
     [{ label: 'Cancel' }, { label: 'Merge', primary: true, run: inside(async fail => { const choices = {}; for (const [i, c] of list.entries()) { const v = picked(dlg, `c${i}`); if (!v) return fail(`Choose a version for ${c.name || label(c.id)}.`); choices[c.key] = v } await then(choices) }) }], { wide: true })

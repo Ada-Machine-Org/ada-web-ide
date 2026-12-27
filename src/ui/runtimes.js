@@ -15,15 +15,23 @@ const ruledOut = (app, id) => { const by = app.project.targets.map(target).filte
 export function runtimePop(app, facts, { about = null, at = null } = {}) {
   if (about) closeAll()
   const box = h('div'), el = popover($('runtime'), 'Runtime', box); if (!el.isConnected) return       // its button closed it
-  const show = (id, at) => { el.classList.add('about-rt'); el.setAttribute('aria-label', `About the runtime ${id}`); fill(box, description(app, facts, id, { show, back: () => list(id) })); el.scrollTop = 0; const row = at && $('rt-is-' + at); if (row) { row.classList.add('here'); if (row.tagName === 'DETAILS') row.open = true; row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'center' }) } else $('rt-back').focus({ preventScroll: true }) }
+  let draw = null      // what is shown now, made anew
+  const show = (id, at) => { draw = () => fill(box, description(app, facts, id, { show, back: () => list(id) })); el.classList.add('about-rt'); el.setAttribute('aria-label', `About the runtime ${id}`); draw(); el.scrollTop = 0; const row = at && $('rt-is-' + at); if (row) { row.classList.add('here'); if (row.tagName === 'DETAILS') row.open = true; row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'center' }) } else $('rt-back').focus({ preventScroll: true }) }
   const list = from => {
-    el.classList.remove('about-rt'); el.setAttribute('aria-label', 'Runtime'); const lim = profileLimit(app.project.targets)
-    fill(box, h('h2', 'Runtime'), h('div', { role: 'radiogroup', 'aria-label': 'Runtime' }, PROFILES.map((p, i) => { const off = i > lim.max
+    el.classList.remove('about-rt'); el.setAttribute('aria-label', 'Runtime')
+    draw = () => { const lim = profileLimit(app.project.targets); fill(box, h('h2', 'Runtime'), h('div', { role: 'radiogroup', 'aria-label': 'Runtime' }, PROFILES.map((p, i) => { const off = i > lim.max
       return h('div.rt', h('label.opt', { class: off ? 'off' : '' }, h('input', { type: 'radio', name: 'rt', id: 'rt-' + p.id, disabled: off, checked: p.id === app.project.profile, onchange: () => { app.setProfile(p.id); closeAll() } }), h('b', p.name), h('small', p.note), off && h('small.why', ruledOut(app, p.id))),
-        h('button', { id: 'rt-details-' + p.id, 'aria-label': `Details of ${p.name}`, onclick: () => show(p.id) }, 'Details')) })))
-    ;(from ? $('rt-details-' + from) : box.querySelector('input:checked') || box.querySelector('input,button')).focus()
+        h('button', { id: 'rt-details-' + p.id, 'aria-label': `Details of ${p.name}`, onclick: () => show(p.id) }, 'Details')) }))) }
+    draw(); (from ? $('rt-details-' + from) : box.querySelector('input:checked') || box.querySelector('input,button')).focus()
   }
   if (about) show(about, at); else list()
+  // Targets and runtime can change while it is open: Undo, or another person of the session. What is offered here follows.
+  const changed = what => {
+    if (!el.isConnected) return app.listeners.delete(changed); if (what !== 'project') return
+    const back = el.contains(document.activeElement) && document.activeElement.id, y = el.scrollTop; draw(); el.scrollTop = y
+    if (back !== false) ($(back) || $('rt-back') || box.querySelector('input:checked,button')).focus({ preventScroll: true })
+  }
+  app.on(changed)
 }
 
 function description(app, facts, id, { show, back }) {

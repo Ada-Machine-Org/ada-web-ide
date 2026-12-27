@@ -13,7 +13,7 @@ import { formatEdits, applyEdits } from '../ada/format.js'
 import { World, declare } from '../ada/model.js'
 import { parts, declared, comment } from './code.js'
 import { others } from './others.js'
-import { h } from './dom.js'
+import { h, fitted } from './dom.js'
 
 export const reflow = Annotation.define()
 const setNames = StateEffect.define()
@@ -217,7 +217,7 @@ export class Editor {
     const all = [...an.worlds.values()].filter(w => w.refs.has(this.doc)).length
     const options = [...seen.values()].map(({ s, n }) => ({
       label: s.name, type: s.kind, detail: n.size < all ? `${[...n].join(', ')} only` : short(s), boost: s.unit === unit ? 2 : s.kind === 'literal' ? -1 : 0,
-      info: () => { const w = from.get(s); return h('div.about', declared(s, this.app.kinds(s, w), Math.min(innerWidth - 16, 440) - 26), comment(s, 260)) },
+      info: () => { const kinds = this.app.kinds(s, from.get(s)); return h('div.about', fitted(() => declared(s, kinds, Math.min(innerWidth - 16, 440) - 26)), comment(s, 260)) },
     }))
     if (!dot) for (const w of KEYWORDS) if (w.length > 2) options.push({ label: w, type: 'keyword', boost: -3 })
     return { from: at, options, validFor: /^\w*$/ }

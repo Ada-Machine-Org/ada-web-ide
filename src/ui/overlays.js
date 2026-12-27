@@ -24,18 +24,18 @@ function float(el, anchor, { focusBack = true } = {}) {
   const again = closeFloat && openAt === anchor; closeAll(); if (again) return null       // its own button closes it
   const back = document.activeElement; openAt = anchor
   document.body.append(el)
-  const r = anchor.getBoundingClientRect(), m = 8
-  const place = () => { const w = el.offsetWidth, ht = el.offsetHeight
+  const m = 8; let r
+  const place = () => { if (!r || anchor.isConnected !== false) r = anchor.getBoundingClientRect(); const w = el.offsetWidth, ht = el.offsetHeight
   el.style.left = Math.max(m, Math.min(r.left, innerWidth - w - m)) + 'px'
   const top = r.bottom + 6 + ht > innerHeight - m && r.top - ht - 6 > m ? r.top - ht - 6 : Math.min(r.bottom + 6, Math.max(m, innerHeight - ht - m))
   el.style.top = top + 'px' }
-  place(); const ro = new ResizeObserver(place); ro.observe(el)
+  place(); const ro = new ResizeObserver(place); ro.observe(el); const later = () => { place(); setTimeout(place, 150) }; addEventListener('resize', later)      // the editor lays its text out a moment later
   const out = e => { if (!el.contains(e.target) && !anchor.contains?.(e.target)) closeAll() }
   const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeAll() } }
   const left = e => { if (e.relatedTarget && !el.contains(e.relatedTarget) && !anchor.contains?.(e.relatedTarget)) closeAll() }
   setTimeout(() => { if (el.isConnected) addEventListener('pointerdown', out, true) }); addEventListener('keydown', esc, true); el.addEventListener('focusout', left)
   anchor.setAttribute?.('aria-expanded', 'true')
-  closeFloat = () => { ro.disconnect(); removeEventListener('pointerdown', out, true); removeEventListener('keydown', esc, true); el.removeEventListener('focusout', left); const had = el.contains(document.activeElement); el.remove(); anchor.setAttribute?.('aria-expanded', 'false'); if (had && focusBack) goBack(back) }
+  closeFloat = () => { ro.disconnect(); removeEventListener('resize', later); removeEventListener('pointerdown', out, true); removeEventListener('keydown', esc, true); el.removeEventListener('focusout', left); const had = el.contains(document.activeElement); el.remove(); anchor.setAttribute?.('aria-expanded', 'false'); if (had && focusBack) goBack(back) }
   return el
 }
 

@@ -37,6 +37,11 @@ export function icon(name, size = 18) {
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', ICONS[name]); s.append(p); return s
 }
 export const kb = n => n < 1000 ? plural(n, 'byte') : n >= 1024 * 1024 ? `${+(n / 1048576).toFixed(1)} MB` : `${n >= 10240 ? Math.round(n / 1024) : (n / 1024).toFixed(1)} KB`
+/** An element that is made for the width of the window, and made anew when that changes, as long as it is shown. */
+export function fitted(make) {
+  let el = make(); const again = () => { if (!el.isConnected) return removeEventListener('resize', again); const next = make(); el.replaceWith(next); el = next }
+  addEventListener('resize', again); return el
+}
 export const plural = (n, w, ws = w + 's') => `${n} ${n === 1 ? w : ws}`
 export const isMac = /Mac|iP(hone|ad)/.test(navigator.platform)
 export const keyLabel = k => k.split('+').map(x => ({ Mod: isMac ? '⌘' : 'Ctrl', Shift: isMac ? '⇧' : 'Shift', Alt: isMac ? '⌥' : 'Alt', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', ' ': 'Space' })[x] || x.toUpperCase().replace(/^(.{2,})$/, x)).join(isMac ? '' : '+')

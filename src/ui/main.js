@@ -18,6 +18,7 @@ import { program, place, places, merge, misfit, doubtful, tasking } from '../pla
 import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
 import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
 import * as costs from './costs.js'
+import { onBreakdown } from '../core/ada.js'
 import { Shared, fromAddress } from './share.js'
 import * as pico from '../device/pico.js'
 import { espUpload } from './esp-upload.js'
@@ -33,7 +34,7 @@ const app = new App(library); app.onToast = toast
 const START = () => app.load(app.sample('climate_station'), { kind: 'browser' })
 
 // ---- refactorings ------------------------------------------------------------
-const anchor = () => { const c = app.editor.coords(); return { getBoundingClientRect: () => ({ left: c.left, top: c.top, bottom: c.bottom }) } }
+const anchor = () => { const pos = app.editor.pos; return { getBoundingClientRect: () => { const c = app.editor.coords(Math.min(pos, app.editor.text.length)); return { left: c.left, top: c.top, bottom: c.bottom } } } }
 /** Position in the text -> kind of symbol. The text has the tokens of the analysed one. */
 const namesIn = (an, doc, text) => { const T = lex(text).toks; return new Map([...an ? kindsIn(an, doc) : []].filter(([k]) => T[k]).map(([k, x]) => [T[k].from, x])) }
 const preview = plan => {
@@ -64,7 +65,7 @@ function rename(sym = null) {
   const s = app.symAt()?.sym; if (!s) return toast('Put the cursor on a name first.')
   const first = R.rename(...proj(), app.doc, app.editor.pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
   ask(anchor(), { title: `Rename ${s.name}`, value: s.name, action: 'Rename', check: { label: 'Also in comments' }, run: r => app.apply(r.plan),
-    compute: same(nameHere, (v, c) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments: c }); return planned(p, p.count && `${p.count} places in ${p.packages} packages`) }) })
+    compute: same(nameHere, (v, c) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments: c }); return planned(p, p.count && `${plural(p.count, 'place')} in ${plural(p.packages, 'package')}`) }) })
 }
 const others = () => [...app.analysis().units.values()].filter(u => u.main?.kind === 'package' && u.part === 'spec' && !u.board).map(u => u.name)
 function move(sym = null) {
@@ -222,7 +223,7 @@ async function make(send) {
   await Promise.all(ids.map(async id => {
     const bad = [...an.problems.values()].flat().filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id))), { kit, prog } = jobs.get(id)
     set(id, { state: 'run', step: 'Start', at: 0, sim: !kit })
-    if (kit ? bad.some(p => !doubtful(p)) : bad.length) { await sleep(250); set(id, { state: 'failed', step: `${bad.length} ${bad.length === 1 ? 'error' : 'errors'}`, action: { label: 'Show', run: () => show(bad[0]) } }); return }
+    if (kit ? bad.some(p => !doubtful(p)) : bad.length) { await sleep(250); set(id, { state: 'failed', step: plural(bad.length, 'error'), action: { label: 'Show', run: () => show(bad[0]) } }); return }
     if (kit && !prog.main) { set(id, { state: 'failed', step: 'No procedure to start with', action: { label: 'Add Main', run: act.addMain } }); return }
     let r
     if (kit) { r = await compile(id, kit, prog, set, alive, () => make(send)); if (!r) return; costs.note(app, id, r, prog, an, alive).then(() => panel.render()) } else for await (const s of build(an, id)) { r = s; if (!set(id, { step: `Simulated: ${s.step}`, at: s.at })) return }
@@ -345,6 +346,7 @@ app.on(what => {
   cancelAnimationFrame(frame); frame = requestAnimationFrame(draw)
 })
 app.mount($('editor'))
+onBreakdown(e => { if (e.again) toast(`${e.message} What you just asked for was not done.`, 'error'); else { const opening = !window.adaIde; setTimeout(() => D.brokenDown(app, e, opening)) } })      // later: the key that is being pressed must not press a button of the dialog
 if (!app.restore()) START()
 S.connect(app); addEventListener('focus', () => S.look(app))
 draw()

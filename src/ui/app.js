@@ -4,19 +4,22 @@
 import { planned, samePlan } from '../platform/alire.js'
 import { lex } from '../ada/syntax.js'
 import { format } from '../ada/format.js'
+import { Breakdown } from '../core/ada.js'
 import { signature, whereIs, declare } from '../ada/model.js'
 import * as R from '../ada/refactor.js'
 import { analyse, docId, docInfo, importProject } from '../platform/project.js'
 import { doubtful } from '../platform/program.js'
 import { target, clampProfile, profileLimit, rank, TARGETS } from '../platform/targets.js'
 import { Editor, undoDepth } from './editor.js'
-import { h, plural } from './dom.js'
+import { h, plural, fitted } from './dom.js'
 import { lines as costLines } from './costs.js'
 import { declared, comment } from './code.js'
 
 export const STORE = 'ada-web-ide/1'
 /** All of a draft that another tab must not lose: everything but its mark and the shown document */
 const content = ({ project, wanted, storage, base, settings }) => JSON.stringify({ project, wanted, storage, base, settings })
+/** format(), but if the part of the IDE for that has broken down, the text as it is: a draft is saved in any case. */
+const laidOut = text => { try { return format(text) } catch (e) { if (e instanceof Breakdown) return text; throw e } }
 export const unitCase = n => n.replace(/(^|[._])([a-z])/g, (m, a, b) => a + b.toUpperCase())
 export const NAMES = { climate_station: 'Climate_Station', blink: 'Blink', two_tasks: 'Two_Tasks', spike1_pico: 'Spike1_Pico' }
 export const DEFAULTS = {
@@ -34,7 +37,7 @@ export class App {
     this.library = library; this.listeners = new Set()
     this.states = new Map(); this.nav = []; this.navAt = -1; this.undoStack = []; this.redoStack = []
     this.session = null                          // while the project is shared: Shared in share.js
-    this.stale = false; this.builds = new Map(); this.costs = new Map(); this.devices = new Map(); this.paused = false
+    this.stale = false; this.builds = new Map(); this.costs = new Map(); this.reading = new Map(); this.devices = new Map(); this.paused = false
   }
   on(f) { this.listeners.add(f) }
   emit(what) { for (const f of this.listeners) f(what) }
@@ -58,7 +61,7 @@ export class App {
   /** base: what the repository or folder holds; settings likewise, null for a project stored nowhere yet. */
   load(project, storage, base = project.docs, settings = this.settingsOf(project)) {
     if (settings && !settings.lock) settings = { ...settings, lock: planned(project) }        // a draft from before crates had sources
-    this.emit('load'); this.stale = false; this.builds.clear(); this.costs.clear(); this.live = new Map(); this.hold = false
+    this.emit('load'); this.stale = false; this.builds.clear(); this.costs.clear(); this.reading.clear(); this.live = new Map(); this.hold = false
     this.project = { ...project, docs: { ...project.docs } }; this.wanted = project.profile
     this.storage = storage; this.base = { ...base }; this.baseSettings = settings
     this.states.clear(); this.nav = []; this.navAt = -1; this.undoStack = []; this.redoStack = []; this.builds.clear(); this.refs = null
@@ -90,7 +93,8 @@ export class App {
       return true
     } catch (e) {                                // never overwrite work because this version cannot show it
       clearTimeout(this.saving); this.saving = null; console.error(e)
-      try { localStorage.setItem(`${STORE}/rescued`, raw) } catch { /* storage full */ }
+      // If this draft is what a part of the IDE broke down at, the next start must not meet it again.
+      try { if (e instanceof Breakdown) localStorage.removeItem(STORE); localStorage.setItem(`${STORE}/rescued`, raw) } catch { try { if (e instanceof Breakdown) localStorage.setItem(STORE, raw) } catch { /* storage full */ } }
       this.onToast?.('The draft in this browser could not be opened. A copy of it is kept.', 'error'); return false
     }
   }
@@ -120,7 +124,7 @@ export class App {
   takeOther() { this.apart = false; return this.restore() }
   keepMine() { this.mark = this.draft()?.mark; this.save(); this.flush() }
   /** Width never reaches storage: what is kept is always laid out at 79 columns. */
-  canonicalProject() { return { ...this.project, docs: Object.fromEntries(Object.entries(this.project.docs).map(([id, t]) => [id, format(t)])) } }
+  canonicalProject() { return { ...this.project, docs: Object.fromEntries(Object.entries(this.project.docs).map(([id, t]) => [id, laidOut(t)])) } }
   mainDoc() { return ['main', this.project.name.toLowerCase()].map(n => docId(n, 'body')).find(d => this.project.docs[d]) || null }
   isMain(id) { return id === this.mainDoc() }
   readOnly(id) { return !!id?.startsWith('crate:') }
@@ -288,9 +292,9 @@ export class App {
   }
   describe(pos) {
     const at = this.symAt(pos); if (!at || at.sym.opaque) return null
-    const { w, k } = at, s = w.canonical(at.sym), t = lex(this.editor.text).toks[k], from = s.scope?.owner || s.unit.main
+    const { w, k } = at, s = w.canonical(at.sym), t = lex(this.editor.text).toks[k], from = s.scope?.owner || s.unit.main, kinds = this.kinds(s, w)
     const others = this.worlds().map(x => this.refsIn(x, this.doc)?.get(k)).filter(Boolean)
-    return { from: t.from, to: t.to, dom: h('div.hover', declared(s, this.kinds(s, w), Math.min(innerWidth - 16, 620) - 36), comment(s, 320), h('p.dim', `${from && from !== s ? `in ${s.unit.main === from ? s.unit.name : from.name}` : 'unit'}${s.unit.crate ? `, crate ${s.unit.crate}` : ''}${others.length < this.project.targets.length && !docInfoSafe(this.doc)?.board ? `, not on every target` : ''}`), costLines(this, k)) }
+    return { from: t.from, to: t.to, dom: h('div.hover', fitted(() => declared(s, kinds, Math.min(innerWidth - 16, 620) - 36)), comment(s, 320), h('p.dim', `${from && from !== s ? `in ${s.unit.main === from ? s.unit.name : from.name}` : 'unit'}${s.unit.crate ? `, crate ${s.unit.crate}` : ''}${others.length < this.project.targets.length && !docInfoSafe(this.doc)?.board ? `, not on every target` : ''}`), costLines(this, k)) }
   }
 
   // ---- changing the project as a whole -----------------------------------

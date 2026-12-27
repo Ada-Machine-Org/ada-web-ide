@@ -57,7 +57,16 @@ export const about = (app, reset) => dialog('What is real here', () => h('div.pr
 export function pickDevice(t, go) {
   dialog(`Connect ${t.name}`, () => [h('p', t.link.hint), cards('device', [{ value: 'x', label: t.link.device, note: `USB ${t.link.usb}` }]), h('p.dim.fine', `Simulated. In the product this is Chrome's own ${t.link.api} dialog. Chrome asks once per device and remembers devices that report a serial number; others have to be picked again.${t.link.again ? ` ${t.link.again}` : ''}`)], [{ label: 'Connect', primary: true, run: () => { setTimeout(go) } }])
 }
+/** A part of the IDE that remembers things has stopped: only a reload helps. opening: it happened while the page was opening the draft, see restore() in app.js. */
+export function brokenDown(app, e, opening) {
+  if (!opening) try { app.save(); app.flush() } catch { /* the views cannot be drawn any more */ }
+  return dialog('A part of the IDE broke down', () => [h('p', `The part “${e.module}” cannot go on. ${e.module === 'language' ? 'Until you load the page again, you cannot edit, and much of the IDE does not work' : 'What needs it does not work until you load the page again'}.`),
+    h('p', opening ? 'It happened while the page opened your draft. The draft stays in this browser as a copy, and the next time the page begins with a sample project.' : app.session?.guest ? 'Your own draft in this browser is not affected. To come back to the shared project, open its link again.' : app.saved ? 'Your source is saved as a draft in this browser, as it stands in the editor.' : 'Your source could not be saved as a draft. Copy what you need out of the editor first.'),
+    !opening && h('p.dim.fine', 'Undo starts anew, and the results of the last build are gone.')], [{ label: 'Not yet' }, { label: 'Load the page again', primary: true, run: () => { try { app.flush() } catch { /* as above */ } location.reload(); return false } }])
+}
 export function crateSpec(app, c) {
   const an = app.analysis(), units = [...new Set([...an.worlds.values()].flatMap(w => w.units.filter(u => u.crate === c.name)))]
-  return units.map(u => ({ label: u.name, run: () => app.open(`crate:${u.crate}/${u.file}`), note: u.main ? null : signature(u.main) }))
+  // The name is there already: the note is for what is more than a package, such as a generic one. A file that cannot be read has no main.
+  const note = u => { const s = u.main && signature(u.main); return s && s !== `package ${u.name}` ? s : null }
+  return units.map(u => ({ label: u.name, run: () => app.open(`crate:${u.crate}/${u.file}`), note: note(u) }))
 }
