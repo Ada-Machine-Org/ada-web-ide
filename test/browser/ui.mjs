@@ -537,7 +537,10 @@ const scenes = [
     await p.unroute('**/compiler/*'); await p.locator('text=Try again').first().click(); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /Pico\s+Compiled[^]*Uno R3\s+Compiled/)
   }],
   ['Upload is still an upload after the download was repeated', { quiet: /ERR_FAILED|could not|Failed to fetch/ }, async (t, p) => {
-    await p.route('**/compiler/*.gz', r => r.abort()); await t.key('Control+u'); await t.wait(60); await t.built(); await p.unroute('**/compiler/*.gz'); await p.locator('text=Try again').first().click(); await t.wait(60); await t.built(); assert.equal(await p.locator('text=/^Connect (Pico|Uno)/').count(), 2)
+    let stopped = 0, passed = 0; p.on('requestfinished', r => { if (/compiler\/.*\.gz$/.test(r.url())) passed++ }); await p.route('**/compiler/*.gz', r => { stopped++; return r.abort() }); await t.key('Control+u'); await t.wait(60); await t.built()
+    // Has failed now and then on a busy machine; this tells what happened.
+    assert.deepEqual(await t.app(() => [...adaIde.app.builds.values()].map(b => b.step)), Array(2).fill('The compiler could not be loaded'), `requests stopped: ${stopped}, passed: ${passed}`)
+    await p.unroute('**/compiler/*.gz'); await p.locator('text=Try again').first().click(); await t.wait(60); await t.built(); assert.equal(await p.locator('text=/^Connect (Pico|Uno)/').count(), 2)
   }],
   ['workers that do not load are no dead end', { quiet: /ERR_FAILED|did not load|Failed to load/ }, async (t, p) => {
     await p.route('**/worker.js', r => r.abort()); await p.route('**/*.pack.gz', async r => { await new Promise(ok => setTimeout(ok, 2500)); await r.continue() }); await t.key('Control+r'); await t.wait(60); await t.built(); assert.match(await p.locator('#panel-body').innerText(), /could not be loaded/)
@@ -981,7 +984,7 @@ const scenes = [
       await open(p, ''); await typeOn(t, p); await t.wait(700); assert.ok(await typed(t)); await p.click('#about'); assert.match(await p.locator('#version').innerText(), /^Version: 2026\.12\.27\. Try the beta/); await t.shot('version')
       assert.equal(await p.locator('dialog a', { hasText: 'Source code' }).getAttribute('href'), `https://github.com/Ada-Machine-Org/ada-web-ide/tree/${commit}`); const url = await p.locator('#version a').getAttribute('href'); assert.equal(url, site.url + 'beta/'); await t.key('Escape')
       // The service worker of the release is in charge when the beta opens for the first time.
-      const q = await p.context().newPage(); t.watch(q); await open(q, 'beta/'); const has = x => x.evaluate(() => Object.values(adaIde.app.project.docs).some(d => d.includes('typed later')))
+      site.asked.length = 0; const q = await p.context().newPage(); t.watch(q); await open(q, 'beta/'); assert.deepEqual(site.asked.filter(u => u.startsWith('/files/')), [], 'what the release has brought is not loaded again'); const has = x => x.evaluate(() => Object.values(adaIde.app.project.docs).some(d => d.includes('typed later')))
       assert.equal(await has(q), false, 'the beta does not take the draft of the release'); assert.equal(await q.locator('#about').innerText(), 'Click dummy, beta'); await q.click('#about'); assert.match(await q.locator('#version').innerText(), /^Version: Beta 2026\.12\.28 \(ccccccc\)\. It has the newest[^]*Go to the release/); if (shots) await q.screenshot({ path: `${shots}/version-beta.png` }); await q.keyboard.press('Escape')
       await q.evaluate(() => { const a = adaIde.app; a.project.name = 'Tried_Out'; a.save(); a.flush() }); assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('ada-web-ide/1')).project.name), 'Climate_Station'); assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('ada-web-ide-beta/1')).project.name), 'Tried_Out')
       // Both open without a network, each from its own copy.
@@ -991,10 +994,22 @@ const scenes = [
       assert.deepEqual(await p.evaluate(() => caches.keys()), ['ada-web-ide offline /']); await p.reload(); await p.waitForFunction(() => window.adaIde); assert.ok(await typed(t)); await q.close()
     } finally { await p.context().setOffline(false); await site.down(); fs.rmSync(dir, { recursive: true }) }
   }],
+  ['a file that failed once is asked for again, and a page from before an update says so', { quiet: /Failed to load resource/ }, async (t, p) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pages-')), at = n => path.join(dir, n), v = n => ({ channel: 'release', name: n, commit: 'c'.repeat(40) }), site = new Folder(at('one')), ctx = await browser.newContext(), q = await ctx.newPage(); try {
+      write(at('one'), v('2026.12.27')); await site.up(); site.fail = /library\.json$/; await q.addInitScript(() => localStorage.setItem('ada-web-ide/no-offline', '1')); const runs = () => q.waitForFunction(() => window.adaIde)
+      // Kept by the browser with an age, as a server between it and us might send it
+      await q.goto(site.url); await q.waitForTimeout(500); assert.equal(await q.evaluate(() => !!window.adaIde), true, 'the second try, at once, brings it'); assert.equal(site.asked.filter(u => /library\.json/.test(u)).length, 2); await q.reload(); await runs()
+      // Another release takes the place of this one, with another compiler.
+      write(at('two'), v('2026.12.28')); const l = JSON.parse(fs.readFileSync(path.join(at('two'), 'files.json'))), gnat = 'compiler/gnat1.wasm.gz', [, , was] = l.files[gnat], now = was.replace(/[0-9a-f]{16}/, '0'.repeat(16)), edit = (f, g) => fs.writeFileSync(path.join(at('two'), f), g(fs.readFileSync(path.join(at('two'), f), 'utf8')))
+      fs.mkdirSync(path.dirname(path.join(at('two'), now))); fs.renameSync(path.join(at('two'), was), path.join(at('two'), now)); for (const f of ['files.json', 'src/core/version.js']) edit(f, x => x.replace(was, now)); site.dir = at('two')
+      await q.evaluate(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await q.keyboard.press('Control+r'); await q.locator('.builds', { hasText: 'The IDE has been updated on the server. Load the page again to go on.' }).waitFor()
+      await q.reload(); await runs(); await q.click('#about'); assert.match(await q.locator('#version').innerText(), /2026\.12\.28/); await q.keyboard.press('Escape'); await q.keyboard.press('Control+r'); await q.waitForFunction(() => [...adaIde.app.builds.values()].some(b => b.state === 'done'))
+    } finally { await ctx.close(); await site.down(); fs.rmSync(dir, { recursive: true }) }
+  }],
   ['offline: files of two versions never mix, and what is deleted stays deleted', OFFLINE, async (t, p) => {
     const site = await published(t, p); try {
       const uno = 'compiler/uno.pack.gz', other = b => gzipSync(gunzipSync(b), { level: 1 }), two = { 'index.html': b => String(b).replace('<title>Ada Machine IDE', '<title>Second'), [uno]: other }, three = { ...two, 'styles.css': b => b + '\n' }, title = () => p.evaluate(() => document.title), old = await site.version()
-      const load = () => t.app(async u => { await (await adaIde.offline.open(new URL(u, location.href))).arrayBuffer() }, uno), whose = () => t.app(async u => { const { listed, bytes } = { listed: adaIde.offline.server.files[u][0], bytes: await (await adaIde.offline.open(new URL(u, location.href))).arrayBuffer() }; return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('') === listed }, uno), kept = () => t.app(async u => { const o = adaIde.offline; return (await o.keeper.kept(await o.keeper.current(), [u])).length }, uno)
+      const load = () => t.app(async u => { await (await adaIde.offline.open(u)).arrayBuffer() }, uno), whose = () => t.app(async u => { const { listed, bytes } = { listed: adaIde.offline.server.files[u][0], bytes: await (await adaIde.offline.open(u)).arrayBuffer() }; return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('') === listed }, uno), kept = () => t.app(async u => { const o = adaIde.offline; return (await o.keeper.kept(await o.keeper.current(), [u])).length }, uno)
       // The server is ahead: the build says why it cannot go on, and offers the update.
       site.publish(two); await t.app(() => { const a = adaIde.app, P = a.sample('blink'); P.targets = ['uno']; a.load(P, { kind: 'browser' }) }); await t.key('Control+r'); await t.wait(100); await t.built(); assert.match(await p.locator('.builds').innerText(), /The server has another version of the IDE than this copy\. Update the IDE first/); await p.locator('#update').waitFor(); assert.equal(await site.version(), old)
       // The library is kept only after the new version was loaded: the update brings it along.
@@ -1008,7 +1023,7 @@ const scenes = [
       await site.off(); await p.goto(site.url + '?fresh'); await p.waitForFunction(() => window.adaIde); assert.equal(await title(), 'Second'); assert.equal(await t.app(() => location.search), ''); await site.on(); await p.goto(site.url + '?fresh'); await p.waitForFunction(() => window.adaIde); assert.equal(await title(), 'Ada Machine IDE'); await site.ready()
       // Deleted while a file is on its way, and while another tab waits to look for a version.
       const left = () => t.app(async () => [(await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length]), copy = () => t.app(async () => (await adaIde.offline.stored()).some(x => x.name === 'Copy of the IDE'))
-      await t.app(async u => { const o = adaIde.offline, k = o.keeper; await k.remove(o.at, [u]); const r = await o.open(new URL(u, location.href)); await (await o.stored()).find(x => x.name === 'Copy of the IDE').drop(); await r.arrayBuffer() }, uno); assert.deepEqual(await left(), [0, 0])
+      await t.app(async u => { const o = adaIde.offline, k = o.keeper; await k.remove(o.at, [u]); const r = await o.open(u); await (await o.stored()).find(x => x.name === 'Copy of the IDE').drop(); await r.arrayBuffer() }, uno); assert.deepEqual(await left(), [0, 0])
       await t.app(async () => { const o = adaIde.offline, no = 'ada-web-ide/no-offline'; localStorage.removeItem(no); const gone = o.locked(async () => { localStorage.setItem(no, '1'); await o.remove() }), look = o.check(); await gone; await look }); assert.deepEqual(await left(), [0, 0])
       // A copy that is not complete is shown too.
       await t.app(async () => { localStorage.removeItem('ada-web-ide/no-offline'); await adaIde.offline.check(); await (await adaIde.offline.keeper.store()).delete(adaIde.offline.keeper.at('current')) }); assert.ok(await copy())

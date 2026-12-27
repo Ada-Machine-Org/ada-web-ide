@@ -5,6 +5,7 @@ import { h, $, fill, plural, keepFocus } from './dom.js'
 import { dialog, toast } from './overlays.js'
 import { STORE } from './app.js'
 import { SPACE } from '../core/edition.js'
+import { get, Outdated } from '../core/files.js'
 import { forgetCrates, keptCrates } from './crates.js'
 import * as folder from '../storage/folder.js'
 import { Keeper, Changed, core, size } from '../offline/keeper.js'
@@ -76,12 +77,12 @@ export class Offline {
 
   // ---- the large files -------------------------------------------------------------
   /** For the compiler: one of its files, from the copy or from the server. */
-  async open(url) {
-    const path = String(url).startsWith(ROOT.href) ? String(url).slice(ROOT.href.length) : '', mine = this.controller && !this.doubt && this.at, strict = !!mine, list = mine || this.server      // a page that came from the server gets the server's files
+  async open(path) {
+    const mine = this.controller && !this.doubt && this.at, strict = !!mine, list = mine || this.server      // a page that came from the server gets the server's files
     this.missed = null
-    try { if (!this.can || this.refused || !list?.files[path]) return await fetch(url) } catch (e) { throw this.missed = this.absent(e) }
+    try { if (!this.can || this.refused || !list?.files[path]) return await get(path) } catch (e) { throw this.missed = e instanceof Outdated ? e : this.absent(e) }
     try { const r = await this.keeper.open(list, path, strict, { wanted: () => !this.refused, changed: () => { this.missed = new Error(why(new Changed())); this.check() } }); if (!strict || r.status !== 404) return r; throw new Changed() }
-    catch (e) { if (e instanceof Changed) { this.check(); throw this.missed = new Error(why(e)) } if (e instanceof TypeError) throw this.missed = this.absent(e); return fetch(url) }       // the browser's storage failed, not the server
+    catch (e) { if (e instanceof Changed) { this.check(); throw this.missed = new Error(why(e)) } if (e instanceof TypeError) throw this.missed = this.absent(e); return get(path) }       // the browser's storage failed, not the server
   }
   absent(e) { return new Error('The server cannot be reached, and this part of the compiler is not kept in this browser yet. Connect to a network once and press Check, or choose "Offline and storage" in the menu.', { cause: e }) }
 

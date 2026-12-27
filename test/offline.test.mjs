@@ -18,6 +18,7 @@ class Caches {
   async open(n) { if (this.broken) throw new Error('storage is broken'); if (!this.all.has(n)) this.all.set(n, new Map()); const m = this.all.get(n), url = q => typeof q === 'string' ? q : q.url, self = this
     return { async match(q) { const x = m.get(url(q)); return x && new Response(x.bytes, { headers: x.headers }) }, async put(q, r) { const bytes = new Uint8Array(await r.arrayBuffer()); if (self.full) throw new DOMException('full', 'QuotaExceededError'); m.set(url(q), { bytes, headers: [...r.headers] }) }, async delete(q) { return m.delete(url(q)) }, async keys() { return [...m.keys()].map(url => ({ url })) } } }
   async has(n) { return this.all.has(n) }
+  async keys() { return [...this.all.keys()] }
   async delete(n) { return this.all.delete(n) }
   async match(q, { cacheName }) { if (this.broken) throw new Error('storage is broken'); return this.all.has(cacheName) ? (await this.open(cacheName)).match(q) : undefined }
 }
@@ -89,6 +90,20 @@ test('only requests for files of the IDE are answered from the copy; nothing els
 test('two sites at one origin keep separate copies', async () => {
   const a = await setup(), b = await setup({ ...V2 }, 'https://someone.github.io/fork/', a.caches); assert.equal(a.caches.all.size, 2); await b.keeper.drop(); assert.equal(await a.sw.open(), 'page 1')
 })
+test('files with their checksum in the address are shared by release and beta: loaded once, kept by each', async () => {
+  const root = 'https://ide.ada-machine.org/', big = 'compiler/big.gz', name = (p, t) => `files/${sha(t).slice(0, 16)}/${path.basename(p)}`
+  const site = (page, files, up) => { const l = { 'index.html': [sha(page), page.length] }; for (const [p, t] of Object.entries(files)) l[p] = [sha(t), t.length, up + name(p, t)]; return { format: 2, version: sha(JSON.stringify(l)).slice(0, 12), files: l, later: [big] } }
+  const R = { 'wasm/a.wasm': 'same', 'wasm/b.wasm': 'old', [big]: 'big' }, B = { ...R, 'wasm/b.wasm': 'new' }, all = { 'index.html': 'release', 'beta/index.html': 'beta' }; for (const s of [R, B]) for (const [p, t] of Object.entries(s)) all[name(p, t)] = t
+  const server = new Server(root, all), caches = new Caches(), get = server.fetch
+  const open = async (base, list) => { const keeper = new Keeper(base, { caches, fetch: async (u, o) => String(u) === base + 'files.json' ? new Response(JSON.stringify(list)) : get(u, o) }), sw = worker(base, caches, server), l = await keeper.published(); server.asked = []; await keeper.fill(l, core(l)); await keeper.use(l); return { keeper, sw, l, asked: server.asked.map(u => u.slice(root.length)) } }
+  const r = await open(root, site('release', R, '')); assert.deepEqual(r.asked.sort(), ['index.html', name('wasm/a.wasm', 'same'), name('wasm/b.wasm', 'old')].sort()); await (await r.keeper.open(r.l, big, true)).text()
+  const b = await open(root + 'beta/', site('beta', B, '../')); assert.deepEqual(b.asked.sort(), ['beta/index.html', name('wasm/b.wasm', 'new')].sort(), 'only what differs is loaded')
+  server.asked = []; assert.equal(await (await b.keeper.open(b.l, big, true)).text(), 'big'); assert.deepEqual(server.asked, []); assert.deepEqual(await b.keeper.kept(b.l, [big]), [big])
+  // Each answers from its own copy, also when the other one is gone.
+  server.down = true; await r.keeper.drop(); b.sw.restart(); assert.equal(await b.sw.open(), 'beta'); for (const [p, t] of Object.entries(B)) assert.equal(await b.sw.get('../' + name(p, t)), t); assert.equal(await b.sw.get('../index.html'), null, 'the page of the release is none of its business')
+  // A file of the other version that was damaged is not taken over.
+  server.down = false; await b.keeper.put(b.l, 'wasm/a.wasm', enc.encode('damaged')); const again = await open(root, site('release', R, '')); assert.ok(again.asked.includes(name('wasm/a.wasm', 'same'))); assert.equal(await again.sw.get(name('wasm/a.wasm', 'same')), 'same')
+})
 test('an update lies complete next to the old version before it is used, and shares what is the same', async () => {
   const { server, sw, keeper, list } = await setup(); server.publish(V2); const next = await keeper.published(); assert.notEqual(next.version, list.version)
   await assert.rejects(keeper.use(next), /not complete/); assert.equal((await keeper.current()).version, list.version)
@@ -128,8 +143,8 @@ test('opening the page with ?fresh drops the copy', async () => {
 })
 test('what the server says about its version is only believed if it makes sense', async () => {
   const { server, keeper } = await setup(); server.list = null; assert.equal(await keeper.published(), null); server.list = NONE; assert.equal(await keeper.published(), null)
-  server.list = { format: 2, whatever: 1 }; assert.equal(await keeper.published(), null, 'a later format: the way out is to drop the copy')
-  for (const bad of ['<html>Sign in to this network</html>', { format: 1, version: 'x' }, { format: 1, version: 'x', later: [], files: { a: ['no', 1] } }]) { server.list = bad; await assert.rejects(keeper.published()) }
+  server.list = { format: 3, whatever: 1 }; assert.equal(await keeper.published(), null, 'a later format: the way out is to drop the copy')
+  for (const bad of ['<html>Sign in to this network</html>', { format: 1, version: 'x' }, { format: 1, version: 'x', later: [], files: { a: ['no', 1] } }, { format: 1, version: 'x', later: [], files: { a: ['0'.repeat(64), 1, 'https://elsewhere.example/a'] } }]) { server.list = bad; await assert.rejects(keeper.published()) }
   server.down = true; await assert.rejects(keeper.published(), TypeError)
 })
 test('a large file is kept once it was used, unless it belongs to another version', async () => {

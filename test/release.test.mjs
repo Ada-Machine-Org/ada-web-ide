@@ -22,14 +22,25 @@ test('a release is named after a day that exists and is not to come', () => {
 test('the release stays as it was made, and the beta next to it is an app of its own', () => inside((from, to) => {
   write(from, RELEASE); assemble(to, from, BETA)
   assert.deepEqual(version(to), RELEASE); assert.deepEqual(version(path.join(to, 'beta')), BETA)
-  assert.deepEqual(json(to, 'files.json'), json(from, 'files.json')); checked(path.join(to, 'beta'))
+  assert.deepEqual(json(to, 'files.json'), json(from, 'files.json'))
   assert.ok(!Object.keys(json(to, 'files.json').files).some(p => p.startsWith('beta/')), 'the copy of the release leaves the beta alone')
   assert.equal(json(to, 'manifest.webmanifest').name, 'Ada Machine IDE'); assert.equal(json(to, 'beta/manifest.webmanifest').name, 'Ada Machine IDE Beta'); assert.equal(json(to, 'beta/manifest.webmanifest').start_url, './')
   assert.throws(() => assemble(to, from, BETA))
+  // What is the same in both is there once, and every address a page uses leads to a file.
+  const a = json(to, 'files.json'), b = json(to, 'beta/files.json'), shared = l => Object.entries(l.files).filter(([, f]) => f[2]); assert.ok(shared(a).length > 25)
+  for (const [p, [hash, , at]] of shared(a)) { assert.equal(at, `files/${hash.slice(0, 16)}/${path.basename(p)}`); assert.equal(b.files[p][2], '../' + at); assert.ok(!fs.existsSync(path.join(to, p)) && !fs.existsSync(path.join(to, 'beta', p)), p) }
+  assert.ok(!fs.existsSync(path.join(to, 'beta/files')))
+  for (const d of ['', 'beta']) {
+    const text = p => fs.readFileSync(path.join(to, d, p), 'utf8'), links = [...text('styles.css').matchAll(/url\(([^)]+)\)/g)].map(m => [m[1], '.']), table = JSON.parse(text('src/core/version.js').match(/^export const FILES = (.*)$/m)[1])
+    for (const p of Object.keys(json(to, d, 'files.json').files).filter(p => /^src\/.*\.js$/.test(p))) for (const m of text(p).matchAll(/(?:from |import\()'(\.[^']+)'/g)) links.push([m[1], path.dirname(p)])
+    assert.ok(links.length > 100); for (const [u, base] of links) assert.ok(fs.existsSync(path.join(to, d, base, u)), `${d}: ${u}`); for (const u of Object.values(table)) assert.ok(fs.existsSync(path.join(to, d, u)), u)
+    // Nothing else names a shared file by its path; that would not be found.
+    for (const p of Object.keys(json(to, d, 'files.json').files).filter(p => /^(src\/.*\.js|styles\.css|index\.html|manifest\.webmanifest)$/.test(p))) for (const m of text(p).matchAll(/["'(](?:\.\.\/)*((?:compiler|wasm|data|vendor|fonts)\/[^"'()]+)["')]/g)) assert.ok(!table[m[1]] || /^src\/(ui\/(offline|crates)|core\/version)\.js$/.test(p), `${p}: ${m[1]}`)
+  }
 }))
 test('without a release the beta is at the root too', () => inside((_, to) => {
   assemble(to, null, BETA); for (const d of [to, path.join(to, 'beta')]) assert.deepEqual(version(d), BETA)
-  checked(path.join(to, 'beta')); fs.rmSync(path.join(to, 'beta'), { recursive: true }); checked(to); assert.equal(json(to, 'manifest.webmanifest').name, 'Ada Machine IDE')
+  fs.rmSync(path.join(to, 'beta'), { recursive: true }); checked(to); assert.equal(json(to, 'manifest.webmanifest').name, 'Ada Machine IDE')
 }))
 test('a release whose files do not fit its list is not published', () => inside(from => {
   const l = write(from, RELEASE), file = path.join(from, 'styles.css'), was = fs.readFileSync(file); checked(from)

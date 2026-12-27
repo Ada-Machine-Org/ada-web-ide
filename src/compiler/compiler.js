@@ -2,18 +2,19 @@
 // The compiler for a page: loads it once, keeps a few workers and one library per kit. Builds may overlap.
 import { build } from './driver.js'
 import { unpack } from './tools.js'
+import { get } from '../core/files.js'
 
 /** The caller no longer wants the result. */
 export class Cancelled extends Error {}
 const TOOLS = ['gnat1', 'gnatbind']
 
 export class Compiler {
-  /** Gets a file; the page puts its offline copy in here. */
-  get = url => fetch(url)
-  constructor(base, workers = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2))) { this.base = base; this.count = workers; this.packs = {}; this.idle = []; this.queue = []; this.units = {}; this.bytes = {} }
+  /** Gets a file by its path; the page puts its offline copy in here. */
+  get = get
+  constructor(workers = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2))) { this.count = workers; this.packs = {}; this.idle = []; this.queue = []; this.units = {}; this.bytes = {} }
   /** All files are gzipped by us, so that their size does not depend on the server. */
   async fetch(name) {
-    const r = await this.get(new URL(name + '.gz', this.base)); if (!r.ok) throw new Error(`${name}.gz: the server answered ${r.status}`)
+    const r = await this.get(`compiler/${name}.gz`); if (!r.ok) throw new Error(`${name}.gz: the server answered ${r.status}`)
     const c = this.bytes[name] = { got: 0, total: +r.headers.get('content-length') || 0 }
     return r.body.pipeThrough(new TransformStream({ transform: (x, o) => { c.got += x.length; o.enqueue(x) } })).pipeThrough(new DecompressionStream('gzip'))
   }

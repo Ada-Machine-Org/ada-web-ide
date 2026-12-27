@@ -7,6 +7,8 @@
 // successful, let the network answer first until the page has made a new copy. Opening the page with ?fresh drops the copy,
 // once the server has answered: without a network the copy is all there is.
 const ROOT = new URL(registration.scope), NAME = `ada-web-ide offline ${ROOT.pathname}`, at = name => new URL('.kept/' + name, ROOT).href
+// Files whose address has a checksum: next to a release, and one level up from the beta, because both share them.
+const SHARED = new URL(ROOT.pathname.endsWith('/beta/') ? '../files/' : 'files/', ROOT).pathname
 const FAILURES = 2, APART = 5000                   // ms: tabs that open together count as one start
 let state = null                                   // of the copy: a promise of { list, doubt }
 
@@ -18,11 +20,13 @@ async function look(opening) {
   const there = new Set((await (await caches.open(NAME)).keys()).map(k => k.url)), whole = Object.entries(list.files).every(([p, [hash]]) => list.later.includes(p) || there.has(at(`${hash}/${p}`)))
   let s = await read('starts'); if (s?.version !== list.version) s = { version: list.version, n: 0, when: 0 }
   if (opening && Date.now() - s.when > APART) { s.n++; s.when = Date.now(); await write('starts', s).catch(() => {}) }
-  return { list, doubt: !whole || s.n > FAILURES }
+  return { list, paths: new Map(Object.entries(list.files).map(([p, [, , address]]) => [new URL(address ?? p, ROOT).pathname, p])), doubt: !whole || s.n > FAILURES }
 }
+/** path: of the file, or undefined for one of the shared files, which only the list can name */
 async function answer(q, path) {
   const opening = q.mode === 'navigate' && path === 'index.html'
-  const { list, doubt } = await (opening ? state = look(true) : state ||= look(false)), hash = list && Object.hasOwn(list.files, path) && list.files[path][0]
+  const { list, paths, doubt } = await (opening ? state = look(true) : state ||= look(false)); path ??= paths?.get(new URL(q.url).pathname)
+  const hash = list && Object.hasOwn(list.files, path) && list.files[path][0]
   if (!hash) return fetch(q)
   const kept = () => caches.match(at(`${hash}/${path}`), { cacheName: NAME })
   if (!doubt) return await kept() || fetch(q)
@@ -38,7 +42,8 @@ addEventListener('install', () => skipWaiting())   // safe at any time: which ve
 addEventListener('fetch', e => {
   const q = e.request, u = new URL(q.url)
   // Only files of the IDE itself. Git hosts, tokens and anything that is sent never pass through here. "?v=" is the page fetching a file for a copy.
-  if (q.method !== 'GET' || u.origin !== ROOT.origin || !u.pathname.startsWith(ROOT.pathname) || u.searchParams.has('v') || q.headers.has('range') || q.headers.has('authorization')) return
+  if (q.method !== 'GET' || u.origin !== ROOT.origin || ![ROOT.pathname, SHARED].some(p => u.pathname.startsWith(p)) || u.searchParams.has('v') || q.headers.has('range') || q.headers.has('authorization')) return
+  if (u.pathname.startsWith(SHARED)) { e.respondWith(answer(q).catch(() => { state = null; return fetch(q) })); return }
   let path; try { path = decodeURIComponent(u.pathname.slice(ROOT.pathname.length)) || 'index.html' } catch { return }
   // The beta next to a release is an app of its own, but until it has its own service worker its requests come here.
   if (path === 'sw.js' || path === 'files.json' || path.startsWith('beta/')) return

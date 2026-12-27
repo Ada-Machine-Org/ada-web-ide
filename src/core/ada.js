@@ -3,13 +3,14 @@
 // const project = await load('project'); project.call('solve', { … }) -> value; project.exchange('image', { … }, bytes) -> { value, data }
 
 import { decode, encode } from './cbor.js'
+import { at, get } from './files.js'
 
 const enc = new TextEncoder(), dec = new TextDecoder(), loaded = new Map(), NOSYS = 52
 
 async function binary(name) {
-  const url = new URL(`../../wasm/${name}.wasm`, import.meta.url)
+  const path = `wasm/${name}.wasm`, url = at(path)
   if (url.protocol === 'file:') return (await import('node:fs/promises')).readFile(url)
-  const r = await fetch(url); if (!r.ok) throw new Error(`${name}.wasm could not be loaded (${r.status})`)
+  const r = await get(path); if (!r.ok) throw new Error(`${name}.wasm could not be loaded (${r.status})`)
   return r.arrayBuffer()
 }
 

@@ -6,10 +6,11 @@ import { INDEX, target } from '../platform/targets.js'
 import { Alire, AlireError, Store, planned, loaded, isOf, samePlan, hostOf } from '../platform/alire.js'
 import { clashes, docInfo } from '../platform/project.js'
 import { unitCase } from './app.js'
+import { get } from '../core/files.js'
 
 let service = null, busy = null                  // the crate being loaded, one at a time
 const alire = app => service ||= new Alire({
-  catalogue: async () => { const r = await fetch(new URL('../../data/crates.json', import.meta.url)); if (!r.ok) throw new Error('The list of crates could not be loaded. Check the connection and try again.'); return r.json() },
+  catalogue: async () => { const r = await get('data/crates.json'); if (!r.ok) throw new Error('The list of crates could not be loaded. Check the connection and try again.'); return r.json() },
   own: Object.fromEntries(app.library.crates.filter(c => !c.index).map(c => [c.name, '0.1.0-dev'])),
 })
 const reserved = app => Object.fromEntries(app.library.crates.filter(c => !c.index).flatMap(c => Object.keys(c.specs).map(f => [f, c.name])))

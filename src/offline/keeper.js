@@ -8,14 +8,16 @@
 export class Changed extends Error { constructor() { super('The server has another version of the IDE.') } }
 const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('')
 const join = l => { const b = new Uint8Array(l.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of l) { b.set(x, o); o += x.length } return b }
-const fits = l => l && typeof l === 'object' && typeof l.version === 'string' && l.files && Array.isArray(l.later) && Object.values(l.files).every(f => Array.isArray(f) && /^[0-9a-f]{64}$/.test(f[0]) && f[1] >= 0)
+const fits = l => l && typeof l === 'object' && typeof l.version === 'string' && l.files && Array.isArray(l.later) && Object.values(l.files).every(f => Array.isArray(f) && /^[0-9a-f]{64}$/.test(f[0]) && f[1] >= 0 && (f[2] === undefined || /^(\.\.\/)?files\/[0-9a-f]+\/[^/]+$/.test(f[2])))
 export const size = (list, paths) => paths.reduce((n, p) => n + list.files[p][1], 0)
 /** What is kept without asking */
 export const core = list => Object.keys(list.files).filter(p => !list.later.includes(p))
 
+const KIND = 'ada-web-ide offline '
+
 export class Keeper {
   /** root: address of the folder with index.html. Several sites can share one origin on GitHub Pages, so the path is part of the name. */
-  constructor(root, { caches = globalThis.caches, fetch = (...a) => globalThis.fetch(...a) } = {}) { this.root = new URL(root); this.caches = caches; this.fetch = fetch; this.name = `ada-web-ide offline ${this.root.pathname}` }
+  constructor(root, { caches = globalThis.caches, fetch = (...a) => globalThis.fetch(...a) } = {}) { this.root = new URL(root); this.caches = caches; this.fetch = fetch; this.name = KIND + this.root.pathname }
   at(name) { return new URL('.kept/' + name, this.root).href }
   key(list, path) { return this.at(`${list.files[path][0]}/${path}`) }
   store() { return this.caches.open(this.name) }
@@ -25,7 +27,7 @@ export class Keeper {
   async published() {
     const r = await this.fetch(new URL('files.json', this.root).href, { cache: 'no-store' }); if (r.status === 404 || r.status === 410) return null
     if (!r.ok) throw new Error(`files.json: the server answered ${r.status}`)
-    const l = await r.json(); if (l?.format === 1 && l.version !== null && !fits(l)) throw new Error('files.json is damaged'); return l?.format === 1 && l.version ? l : null
+    const l = await r.json(); const known = [1, 2].includes(l?.format); if (known && l.version !== null && !fits(l)) throw new Error('files.json is damaged'); return known && l.version ? l : null
   }
   /** Those of the paths that are kept as this version has them */
   async kept(list, paths = Object.keys(list.files)) { const there = await this.keys(); return paths.filter(p => there.has(this.key(list, p))) }
@@ -33,14 +35,25 @@ export class Keeper {
 
   async right(list, path, bytes) { return hex(await crypto.subtle.digest('SHA-256', bytes)) === list.files[path][0] }
   async put(list, path, bytes, type) { await (await this.store()).put(this.key(list, path), new Response(bytes, { headers: { 'content-type': type || 'application/octet-stream', 'content-length': String(bytes.length) } })) }
+  /** Where the server has it. Files whose address has a checksum are shared by all versions, the others lie under their path. */
+  address(list, path) { return new URL(list.files[path][2] ?? path, this.root).href }
   /** An address that no cache on the way has an older file for, and that sw.js leaves alone */
-  fresh(list, path) { return new URL(`${path}?v=${list.files[path][0].slice(0, 16)}`, this.root).href }
+  fresh(list, path) { return `${this.address(list, path)}?v=${list.files[path][0].slice(0, 16)}` }
+  /** The same file from the copy of another version at this origin, such as the release for the beta: { bytes, type }, or null */
+  async borrow(list, path) {
+    for (const n of await this.caches.keys()) if (n.startsWith(KIND) && n !== this.name) {
+      const r = await (await this.caches.open(n)).match(new URL(`.kept/${list.files[path][0]}/${path}`, new URL(n.slice(KIND.length), this.root)).href), bytes = r && new Uint8Array(await r.arrayBuffer())
+      if (bytes && await this.right(list, path, bytes)) return { bytes, type: r.headers.get('content-type') }
+    }
+    return null
+  }
   /** Loads what is missing of these files. note(bytes so far, of) */
   async fill(list, paths, { note = () => {}, signal } = {}) {
     const there = await this.keys(), need = paths.filter(p => !there.has(this.key(list, p))), all = size(list, need); let got = 0, failed = false
     const one = async path => {
+      const b = await this.borrow(list, path); if (b) { await this.put(list, path, b.bytes, b.type); got += b.bytes.length; note(got, all); return }
       // What the browser has at hand is tried first, except for the large files.
-      for (const [url, o] of [...(list.later.includes(path) ? [] : [[new URL(path, this.root).href, {}]]), [this.fresh(list, path), { cache: 'no-store' }]]) {
+      for (const [url, o] of [...(list.later.includes(path) ? [] : [[this.address(list, path), {}]]), [this.fresh(list, path), { cache: 'no-store' }]]) {
         let r; try { r = await this.fetch(url, { ...o, signal }) } catch (e) { if (o.cache || signal?.aborted) throw e; continue }
         if (!r.ok) { if (o.cache) throw r.status === 404 ? new Changed() : new Error(`${path}: the server answered ${r.status}`); await r.body?.cancel(); continue }
         const parts = []; let n = 0
@@ -77,6 +90,7 @@ export class Keeper {
    */
   async open(list, path, strict, { wanted = () => true, changed = () => {} } = {}) {
     const hit = await (await this.store()).match(this.key(list, path)); if (hit) return hit
+    const b = await this.borrow(list, path); if (b) { if (wanted()) await this.put(list, path, b.bytes, b.type).catch(e => console.info('not kept', e)); return new Response(b.bytes, { headers: { 'content-length': String(b.bytes.length) } }) }
     const r = await this.fetch(this.fresh(list, path), { cache: 'no-store' }); if (!r.ok) return r
     const parts = [], self = this
     return new Response(r.body.pipeThrough(new TransformStream({

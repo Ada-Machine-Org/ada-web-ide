@@ -20,6 +20,7 @@ import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
 import * as costs from './costs.js'
 import { onBreakdown } from '../core/ada.js'
 import { SPACE } from '../core/edition.js'
+import { get } from '../core/files.js'
 import { VERSION } from '../core/version.js'
 import { Shared, fromAddress } from './share.js'
 import * as pico from '../device/pico.js'
@@ -31,7 +32,7 @@ import { runtimePop } from './runtimes.js'
 import { behind } from '../platform/runtimes.js'
 import { Offline } from './offline.js'
 
-const [library, runtimes] = await Promise.all(['library', 'runtimes'].map(async n => (await fetch(new URL(`../../data/${n}.json`, import.meta.url))).json()))
+const [library, runtimes] = await Promise.all(['library', 'runtimes'].map(async n => (await get(`data/${n}.json`)).json()))
 const app = new App(library); app.onToast = toast
 const START = () => app.load(app.sample('climate_station'), { kind: 'browser' })
 
@@ -142,7 +143,7 @@ const whyNot = p => { const at = behind(runtimes, app.project, p); return at && 
 
 // ---- build, upload, monitor --------------------------------------------------------
 let runNo = 0
-const gnat = new Compiler(new URL('../../compiler/', import.meta.url))
+const gnat = new Compiler()
 // The ESP32-C3 has a real runtime only for programs without tasks.
 const kitOf = (id, prog) => kitFor(id, target(id).bare && !tasking(prog) ? 'light' : effective(target(id), app.project.profile))
 const mb = n => (n / 1e6).toFixed(1)
@@ -253,7 +254,7 @@ const shared = new Shared(app), share = () => shared.start()
 const working = () => writing() ? 'A board is being written.' : [...app.builds.values()].some(b => b.state === 'run') ? 'A build is running.' : boards.reading ? 'The monitor is reading.' : ''
 const kits = () => app.project.targets.map(id => kitFor(id, effective(target(id), app.project.profile)) || (target(id).bare && kitFor(id, 'light'))).filter(Boolean)
 const offline = new Offline(app, { busy: working, kits, reset: () => { app.devices.clear(); START() } }), storage = () => offline.show()
-gnat.get = url => offline.open(url)
+gnat.get = path => offline.open(path)
 
 // ---- commands ------------------------------------------------------------------------
 const save = () => { if (app.session?.refuses('store')) return; app.editor.layout(); app.save(); S.save(app) }
