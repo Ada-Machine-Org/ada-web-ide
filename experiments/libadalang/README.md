@@ -14,6 +14,8 @@ One figure is over the limit: resolving **all** 5,220 names of 77 units again af
 
 ## Recommendation
 
+**Not followed:** it was decided on 2026-12-29 to do without Libadalang, see [the plan](../../PLAN.md#parser). The rest of this section is the recommendation as it was.
+
 **Use it for navigation, rename and the other refactorings, in its own worker.** Keep the own parser for editing and layout, and GNAT for errors.
 
 - Load it after the page is usable, for example with the compiler. Until then, and if it fails, the symbol model answers.
@@ -58,7 +60,7 @@ After a declaration is renamed in its own unit only, an edited context gives the
 | Only the model has an answer | 0 | 6: the model is wrong |
 | Neither (names of aspects, attributes and pragmas) | 68 | 1,107 |
 
-- **They differ** where two enumeration types of one package share a literal, for example `Machine.I2C.Ok`. The model takes the first one, so renaming `Ok` would change the wrong names.
+- **They differ** where two enumeration types of one package share a literal, for example `Machine.I2C.Ok`. The model takes the first one, so renaming `Ok` would change the wrong names. Since 2026-12-29 it chooses by the expected type, see [the plan](../../PLAN.md#known-limits-of-the-analysis); the numbers above are from before that.
 - **Only Libadalang** knows predefined names such as `Boolean`, and `Ada.Real_Time`, `Interfaces` and `System`. The model does not contain these. In the crates it also misses SPARK's abstract states and some record components after an index.
 - **Only the model:** it takes the word `Input` in `Global => (Input => ...)` for an enumeration literal.
 - GNAT's references seem to contradict in 104 places of the crates. 75 are formal parameters of generics, which GNAT lists under their unit; 29 are `System'To_Address`, where GNAT names the type. Libadalang's answer is right in those I looked at.

@@ -45,6 +45,7 @@ export function resolutions(a, b, i, f, g) {
   if (g.problems.some(p => !was.has(key(p)) && inUse(T, p.tok))) return null // then what that clause opened up is missing too
   for (const [k, s] of f.refs) {
     const t = g.refs.get(k); if (A(s) === B(t) || free(k) || fresh(t) || s.handler) continue // the names of occurrences ended too late
+    if (shared(s, t)) continue
     if (over(s) && over(t) && s.lower === t.lower && s.unit.name === t.unit.name) continue // overloads whose bodies have no declaration of their own
     return `meaning of ${T[k].s} in ${at(k)}\n${A(s)}\n${B(t)}`
   }
@@ -55,6 +56,8 @@ export function resolutions(a, b, i, f, g) {
 }
 /** Does a text of the project have a syntax error? What the others see of it then hangs on details of either version. */
 export const broken = l => l.some(u => u.origin !== 'crate' && u.tree.errors.length)
+/** A literal that several types have: the JavaScript version took the first one, the Ada version looks at the expected type (literals.test.mjs). */
+export const shared = (s, t) => s && t && !s.opaque && !t.opaque && s.lower === t.lower && [s, t].some(x => x.kind === 'literal') && [s, t].every(x => x.kind === 'literal' || x.function)
 /** Is there a declaration with the name of a unit? The unit is meant even with a use clause for the package that holds the declaration. */
 export function hidden(l) {
   const units = new Set(l.flatMap(u => u.withs.flatMap(w => w.name.toLowerCase().split('.')).concat(u.origin === 'crate' || !u.name ? [] : u.name.toLowerCase().split('.'))))

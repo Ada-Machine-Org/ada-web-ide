@@ -22,7 +22,7 @@ export function compareWorlds(Old, New, a, b, { next, queries = 0, resolve = 0, 
   check('completions', () => [links(v.completion, A), links(v.canon, A)].map(l => l.map(x => x.join())), () => [links(w.completion, B), links(w.canon, B)].map(l => l.map(x => x.join())), (x, y) => !exact && x.every((l, i) => more(l, y[i])))
   v.opaqueUnits = w.opaqueUnits = new Set(['pico_sdk', 'pico.sdk'])
   const name = (r, f) => [r.parts.map(p => [p.tok, p.syms?.map(f) ?? null, f(p.sym), f(p.from)]), f(r.last), r.end, r.skipped.map(([x, y, s]) => [x, y, f(s)])]
-  const found = (r, f) => [links(r.refs, s => typeof s === 'number' ? s : f(s)), r.problems.map(p => ({ from: p.from, to: p.to, tok: p.tok, msg: p.msg, code: p.code, name: p.name, owner: f(p.owner), near: p.near })), [...r.known].sort((x, y) => x - y)]
+  const found = (r, f) => [links(r.refs, s => typeof s === 'number' ? s : s.kind === 'literal' ? s.lower : f(s)), r.problems.map(p => ({ from: p.from, to: p.to, tok: p.tok, msg: p.msg, code: p.code, name: p.name, owner: f(p.owner), near: p.near })), [...r.known].sort((x, y) => x - y)]
   const unsure = (l, x) => { const m = new Map(l.flatMap((u, i) => u.tree.toks.map((t, k) => [t, `${i}:${k}`]))); return [...x.unsure].map(t => m.get(t)).sort() }
   for (let i = 0; i < a.length && !error; i++) if (all || i < resolve) {
     const what = `resolve ${a[i].doc || a[i].file}`; texts++

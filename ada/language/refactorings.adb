@@ -98,6 +98,27 @@ package body Refactorings is
              and then (Meaning (A.Worlds.Data (T).all, Doc, K) /= Nothing
                          or else A.Worlds.Data (T).Meant.Data (Doc).Known.Data (K) = 1));
 
+      --  A doubtful token: is R among those that it can mean? Asked only for a literal, else True.
+      function Can_Be_It (Doc, K : Natural) return Boolean is
+         U    : constant Unit_Access := A.Docs.Data (Doc).U;
+         From : Ref;
+      begin
+         if Sym (R).Kind /= Literal then
+            return True;
+         end if;
+         for T in 0 .. A.Worlds.Count - 1 loop
+            if Sees (A.Worlds.Data (T).all, Doc) then
+               From := (if V (U, K - 1) = Dot then Meaning (A.Worlds.Data (T).all, Doc, K - 2) else Nothing);
+               if (V (U, K - 1) = Dot and then not Is_Symbol (From))
+                    or else Can_Mean (A.Worlds.Data (T).W.all, U, K, From, R)
+               then
+                  return True;
+               end if;
+            end if;
+         end loop;
+         return False;
+      end Can_Be_It;
+
       --  Does the text know the package in which R is declared?
       function Is_Near (Doc : Natural) return Boolean is
          U : constant Unit_Access := A.Docs.Data (Doc).U;
@@ -124,7 +145,7 @@ package body Refactorings is
 
       U : Unit_Access;
    begin
-      if Sym (R).Kind = Subprogram_Symbol then
+      if Sym (R).Kind in Subprogram_Symbol | Literal then
          for I in 0 .. List.Count - 1 loop
             if Is_Doubtful (A, A.Docs.Data (List.Data (I).Doc).U, List.Data (I).Tok) then
                return Is_Overloaded (List.Data (I).Doc, List.Data (I).Tok);
@@ -133,7 +154,7 @@ package body Refactorings is
          for D in 0 .. A.Docs.Count - 1 loop
             U := A.Docs.Data (D).U;
             for K in 0 .. Size (U) - 1 loop
-               if Value (U, K) = Sym (R).Lower and then Is_Doubtful (A, U, K) then
+               if Value (U, K) = Sym (R).Lower and then Is_Doubtful (A, U, K) and then Can_Be_It (D, K) then
                   return Is_Overloaded (D, K);
                end if;
             end loop;

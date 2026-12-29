@@ -104,7 +104,7 @@ GNATprove shows that the lexer (`Tokens`, with `Unicode_Text` and `Unicode_Table
 [experiments/native-compiler](experiments/native-compiler/README.md): real Ada Machine programs, built with GNAT-LLVM and run in emulators.
 [experiments/browser-compiler](experiments/browser-compiler/README.md): how the compiler in `compiler/` is built and checked.
 [experiments/serial](experiments/serial/README.md): upload to the Uno with its real bootloaders, and the monitor, in emulators.
-[experiments/libadalang](experiments/libadalang/README.md): Libadalang as WebAssembly, measured for name resolution and refactoring; not used by the page yet.
+[experiments/libadalang](experiments/libadalang/README.md): Libadalang as WebAssembly, measured for name resolution and refactoring; not used by the page.
 `node test/random-boards.mjs FOLDER` lets boards answer at random and compares the modules `esp` and `devices` with those of another checkout, call by call. `npm test` does it with recorded results; `node test/random-boards.mjs write` renews them after a change that is meant.
 `node test/disasm/check.mjs` compares the disassembly with `llvm-objdump` 18.1, for all codes and for every instruction of the images and libraries. After a change of its lists, `node test/disasm/check.mjs write` renews what the unit test expects.
 

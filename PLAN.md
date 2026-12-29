@@ -174,7 +174,9 @@ The analysis after a keystroke is the same within the spread of the measurement:
 
 ### Parser
 
-**Decided on 2026-12-25: our own parser is ported to Ada. Libadalang is tried separately for name resolution and refactoring.** [Experiment 5](experiments/libadalang/README.md) recommends it for these; whether to load another 2.4 MB is not decided.
+**Decided on 2026-12-25: our own parser is ported to Ada. Libadalang is tried separately for name resolution and refactoring.**
+
+**Decided on 2026-12-29: Libadalang is not used, unless it brings something useful that our own code cannot do.** The compiler in the page does not contain it, so it would be another 2.4 MB. In [experiment 5](experiments/libadalang/README.md) it found the right declaration where two types share a literal and the symbol model did not. The model now looks at the expected type there, as the compiler does ([limits](#known-limits-of-the-analysis)). What Libadalang still knows and the model does not are the declarations of predefined names, SPARK's abstract states and some record components behind an index.
 
 | Option | For | Against |
 |---|---|---|
@@ -183,7 +185,7 @@ The analysis after a keystroke is the same within the spread of the measurement:
 | [AdaDesigner](https://gitlab.com/adalabs/adadesigner) (GPL-3.0-or-later) | A model for a diagram of package dependencies | Has no parser: it calls Libadalang. Refactoring is a goal, not built yet |
 
 - **Editing and layout** run on every keystroke, so they use the own parser in any case.
-- **The experiment** succeeded: after an edit, all references of a name take at most 22 ms and all names of the edited unit at most 54 ms. In the crates Libadalang and the symbol model differ in 78 names, and Libadalang is right each time. Proposal: it takes over navigation and refactoring in its own worker, and the symbol model answers until it is loaded.
+- **The experiment** succeeded: after an edit, all references of a name take at most 22 ms and all names of the edited unit at most 54 ms. In the crates Libadalang and the symbol model of that time differed in 78 names, and Libadalang was right each time.
 - **State:** parser, formatter, symbol model, project analysis and refactorings are ported. The JavaScript version is kept in `test/reference/` and compared with the Ada version by `test/language.test.mjs`: when it was ported, there was no difference on 2,853 Ada files and several hundred thousand changed or random texts. Since then the Ada version knows more of Ada; `test/reference/differences.mjs` lists what may differ, one error of the JavaScript version is corrected in place, and `test/reference/programs.mjs` holds correct programs in which nothing may be called an error. Text nested deeper than 200 levels is an error.
 - **Speed**, measured in Node: laying out a file of 3,064 lines takes about 4 ms (JavaScript: 30 ms), analysing the project after a typed letter: see [below](#projects-and-refactorings-in-ada).
 - **Errors:** GNAT in the browser has the last word either way.
@@ -404,7 +406,7 @@ Decided on 2026-12-27: versions are named after their date, and the site publish
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts. **Works; reading was checked against the real hosts, committing only against imitations. Next: a commit to a real test repository, and a real folder on Windows, macOS and Linux** |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates. **Done**, except for a try against the live GitHub API. Crates on gitlab.com work: two were loaded from the real host with Node, and one of them by the page in Chromium. Open: codeberg.org and other origins |
 | 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
-| 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use Libadalang if [the proposal](#parser) is accepted, else the symbol model |
+| 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use [our own symbol model](#parser) |
 | 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for all three boards**, with the stack of each task on the Pico |
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([details](#offline-web-app)). **Done in Chromium, except for an upload with the network off and a try on the published site** |
 | 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([more](#descriptions-of-the-runtimes)). **Done for the runtimes the IDE contains** |
@@ -425,6 +427,8 @@ Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-e
 - It covers names, arguments, literal ranges, missing bodies and runtime limits. It does not check types in full, so the compiler can find problems that the IDE does not.
 - What is selected from an object of a tagged type is never reported as undeclared if it could be an operation. The same holds for a type that extends one whose package is not in the project, such as `Ada.Finalization.Controlled`: its components and operations are not known.
 - Overloads are chosen by number and names of arguments, and by type where that is plain. Where it is not, Rename refuses instead of guessing.
+- A literal that several types have, such as `Ok`, is chosen by the type that its place expects: that of a variable, parameter, component, index, result or of the other operand. In the crates of the Pico and the Uno this agrees with GNAT's cross references for all 570 uses of literals for which GNAT has one. Where the expected type is not found, the literal counts as unclear, and Rename refuses for a literal that could be meant there. In random programs made to confuse it, 4 of about 29,000 uses still got the wrong one, mostly next to the next limit.
+- A declaration counts in its whole scope, also ahead of its place. So `X : A := Ok; Ok : Integer;` takes the `Ok` of the first declaration for the variable behind it.
 - On ada-machine's own 231 Ada files, layout changed no token and gave the same result when repeated. On 1,569 files of the GNAT 13 runtime, 64 did not parse (preprocessor lines and rare syntax), and 12 checks of repeated or back-and-forth layout found a difference in white space. No token changed.
 
 ## Open questions for Ada Machine
