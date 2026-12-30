@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+with JSON.Files;
 with Long_Texts;
 with Texts;
 
@@ -10,10 +11,19 @@ package body Kits is
 
    function Name (K : Kit) return String is
      (case K is
-         when Pico         => "pico",
-         when Pico_Tasking => "pico-tasking",
-         when Uno          => "uno",
-         when Esp32c3      => "esp32c3");
+         when Pico             => "pico",
+         when Pico_Tasking     => "pico-tasking",
+         when Pico_Embedded    => "pico-embedded",
+         when Uno              => "uno",
+         when Esp32c3          => "esp32c3",
+         when Esp32c3_Tasking  => "esp32c3-tasking",
+         when Esp32c3_Embedded => "esp32c3-embedded");
+
+   function Profile (K : Kit) return String is
+     (case K is
+         when Pico | Uno | Esp32c3             => "light",
+         when Pico_Tasking | Esp32c3_Tasking   => "light-tasking",
+         when Pico_Embedded | Esp32c3_Embedded => "embedded");
 
    function Named (Name : String) return Kit is
    begin
@@ -28,9 +38,7 @@ package body Kits is
    function Kit_For (Target, Profile : String) return JSON.Value is
    begin
       for K in Kit loop
-         if Descriptions (K).Str ("board") = Target
-           and then Profile = (if Has_Tasks (K) then "light-tasking" else "light")
-         then
+         if Descriptions (K).Str ("board") = Target and then Profile = Kits.Profile (K) then
             return JSON."+" (Name (K));
          end if;
       end loop;
@@ -86,83 +94,93 @@ package body Kits is
       end return;
    end Compiler_Arguments;
 
+   --  Every kit has the settings that its runtime comes with. Sizes for the linker script are among the options of the
+   --  linker; experiments/runtimes/pack.mjs checks that they are those of the runtime.
    procedure Describe
-     (K : Kit; Board, Triple, CPU, Features, Flags, Runtime_Flags : String; Stack : Natural; Link, Start, Libs : String)
+     (K       : Kit;
+      Board   : String;
+      Runtime : String;
+      Triple  : String;
+      CPU     : String;
+      Options : String;
+      Stack   : Natural;
+      Link    : String)
    is
       D : constant JSON.Value := JSON.New_Object;
    begin
       D.Set ("board", Board);
+      D.Set ("runtime", Runtime);
       if Has_Tasks (K) then
          D.Set ("tasks", True);
       end if;
       D.Set ("triple", Triple);
       D.Set ("cpu", CPU);
-      if Features /= "" then
-         D.Set ("features", List (Features));
+      if Options /= "" then
+         D.Set ("features", List (Options));
       end if;
-      D.Set ("flags", List (Flags));
-      D.Set ("rtsFlags", List (Runtime_Flags));
+      D.Set ("flags", List ("-Os"));
       if Stack > 0 then
          D.Set ("stack", Stack);
       end if;
-      D.Set ("link", List (Link));
-      D.Set ("start", List (Start));
-      D.Set ("libs", List (Libs));
+      D.Set ("link", List ("-L/ld " & Link));
+      D.Set ("libs", List ((if Has_Tasks (K) then "/ld/libgnarl.a " else "") & "/ld/libgnat.a"));
       Descriptions (K) := D;
    end Describe;
 
    --  32-bit loads and stores are atomic on this core, which LLVM assumes only when told so.
-   --  The stack is what common-ROM.ld reserves for the main program. No exceptions are propagated, so nothing calls the
-   --  two symbols that are set to 0.
-   procedure Describe_Pico (K : Kit; More_Link, More_Libs : String) is
+   --  The kernel names its table of threads in assembler only, which the linker sees too late. The runtime expects the
+   --  tables of exception handlers as with "--target2=rel"; else lld makes a table of addresses that nothing loads.
+   procedure Describe_Pico (K : Kit; Runtime : String; Stack : Positive) is
    begin
       Describe
         (K,
-         Board         => "pico",
-         Triple        => "thumbv6m-none-eabi",
-         CPU           => "cortex-m0plus",
-         Features      => "-matomics-32",
-         Flags         => "-Os",
-         Runtime_Flags => "-O2 -gnatp -gnatn2",
-         Stack         => 2048,
-         Link          =>
-           "-L/ld -T/ld/common-ROM.ld --defsym=__aeabi_unwind_cpp_pr0=0 --defsym=__aeabi_unwind_cpp_pr1=0" & More_Link,
-         Start         => "/ld/start-rom.o /ld/boot2-w25qxx.o",
-         Libs          => More_Libs & "/ld/libgnat.a /ld/libgcc.a /ld/libc.a");
+         Board   => "pico",
+         Runtime => Runtime,
+         Triple  => "thumbv6m-none-eabi",
+         CPU     => "cortex-m0plus",
+         Options => "-matomics-32",
+         Stack   => Stack,
+         Link    =>
+           "-T/ld/rp2040.ld --defsym=__stack_size=" & JSON.Files.Image (JSON."+" (Stack))
+           & " --defsym=__heap_reserve=0 --defsym=__flash_size=2048K --defsym=__boot2=__boot2_w25q080_div2"
+           & (if Has_Tasks (K) then " --undefined=first_thread_table --undefined=__gnat_running_thread_table" else "")
+           & (if Profile (K) = "embedded" then " --target2=rel" else ""));
    end Describe_Pico;
 
+   --  The boot ROM loads the whole program into RAM (experiments/esp32c3). The core has no atomic instructions; the
+   --  runtime has routines instead.
+   procedure Describe_ESP32C3 (K : Kit; Runtime : String; Stack : Positive; More_Link : String := "") is
+   begin
+      Describe
+        (K,
+         Board   => "esp32c3",
+         Runtime => Runtime,
+         Triple  => "riscv32-none-elf",
+         CPU     => "generic-rv32",
+         Options => "-march=rv32imc_zicsr -mabi=ilp32 -mforced-atomics",
+         Stack   => Stack,
+         Link    =>
+           "-T/ld/esp32c3-ram.ld --defsym=__stack_size=" & JSON.Files.Image (JSON."+" (Stack))
+           & " --defsym=__heap_reserve=0 --defsym=__flash_size=4M" & More_Link);
+   end Describe_ESP32C3;
+
 begin
-   Describe_Pico (Pico, "", "");
+   Describe_Pico (Pico, "light_rp2040", 4096);
+   Describe_Pico (Pico_Tasking, "light_tasking_rp2040", 4096);
+   Describe_Pico (Pico_Embedded, "embedded_rp2040", 8192);
 
-   --  The library for tasks comes first, because it replaces a few parts of the plain one.
-   Describe_Pico
-     (Pico_Tasking, " --undefined=first_thread_table --undefined=__gnat_running_thread_table", "/ld/libgnarl.a ");
-
+   --  The stack gets what is left of the RAM, at least a quarter of it.
    Describe
      (Uno,
-      Board         => "uno",
-      Triple        => "avr",
-      CPU           => "atmega328p",
-      Features      => "",
-      Flags         => "-Os -gnatp -gnatec=/rts/gnat.adc",
-      Runtime_Flags => "-Os -gnatp -gnatVn -gnatn2 -gnateDMCU=atmega328p -gnatec=/rts/gnat.adc",
-      Stack         => 0,
-      Link          => "-T/ld/avr5.ld",
-      Start         => "/ld/crtatmega328p.o /ld/ada_u32_img.o /ld/sei.o",
-      Libs          => "/ld/libgnat.a /ld/libgcc.a /ld/libc.a /ld/libm.a /ld/libatmega328p.a");
+      Board   => "uno",
+      Runtime => "light_avr",
+      Triple  => "avr",
+      CPU     => "atmega328p",
+      Options => "",
+      Stack   => 0,
+      Link    => "-T/ld/avr.ld --defsym=__stack_size=0 --defsym=__heap_reserve=0");
 
-   --  The boot ROM loads the whole program into RAM (experiments/esp32c3). The core has no atomic instructions; plain
-   --  loads and stores are atomic there.
-   Describe
-     (Esp32c3,
-      Board         => "esp32c3",
-      Triple        => "riscv32-unknown-none-elf",
-      CPU           => "generic-rv32",
-      Features      => "-mm -mc -mforced-atomics",
-      Flags         => "-Os",
-      Runtime_Flags => "-O2 -gnatp -gnatn2",
-      Stack         => 8192,
-      Link          => "-T/ld/esp32c3-ram.ld",
-      Start         => "/ld/start.o",
-      Libs          => "/ld/libgnat.a /ld/libgcc.a");
+   Describe_ESP32C3 (Esp32c3, "light_esp32c3", 4096);
+   Describe_ESP32C3 (Esp32c3_Tasking, "light_tasking_esp32c3", 4096);
+   Describe_ESP32C3 (Esp32c3_Embedded, "embedded_esp32c3", 8192, " --eh-frame-hdr -T/ld/eh-frame-symbols.ld");
 end Kits;

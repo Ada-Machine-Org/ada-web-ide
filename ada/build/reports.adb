@@ -609,6 +609,17 @@ package body Reports is
            & " than there are.");
    end Overflow;
 
+   --  What the linker scripts of the runtimes check on their own, in their words; in which case there is no number.
+   function Too_Large (Output : String) return String is
+     (if Overflow (Output) /= "" then Overflow (Output)
+      elsif Find (Output, "not enough memory: reduce the stacks", Output'First) > 0
+      then "The variables and stacks of the program need more RAM than there is."
+      elsif Find (Output, "too large for Memory=ram", Output'First) > 0
+      then "The program needs more RAM than the board can load a program into."
+      elsif Find (Output, "the program is larger than the", Output'First) > 0
+      then "The program needs more flash than there is."
+      else "");
+
    --  Symbols that no library has, each once
    function Undefined (Output : String) return String_Vectors.Vector is
       Start : constant String := "undefined symbol: ";
@@ -658,8 +669,8 @@ package body Reports is
       Names       : String_Vectors.Vector;
       Unavailable : constant String := "Not available on this board";
    begin
-      if Overflow (Output) /= "" then
-         return Said ("Too large", Overflow (Output));
+      if Too_Large (Output) /= "" then
+         return Said ("Too large", Too_Large (Output));
       elsif Missing.Is_Empty then
          return JSON.Null_Value;
       elsif (for some S of Missing => Is_At (S, "__sync_", S'First) or else Is_At (S, "__atomic_", S'First)) then

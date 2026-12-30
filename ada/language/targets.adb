@@ -25,8 +25,7 @@ package body Targets is
                 Title => Name_Of (T.Str ("name")),
                 Short => Name_Of (T.Str ("short")),
                 Hal   => Name_Of (T.Str ("hal")),
-                Max   => Rank_In (T, "max"),
-                Fixed => Rank_In (T, "fixed")));
+                Max   => Rank_In (T, "max")));
          end;
       end loop;
       List := Data.Get ("index");
@@ -81,7 +80,7 @@ package body Targets is
       Name_Lists.Append (Crates, Name_Of ("machine_blocking"));
       Name_Lists.Append (Crates, Name_Of ("machine_async"));
       Name_Lists.Append (Crates, Name_Of ("machine_regmap"));
-      if (for some I in 0 .. Selected.Count - 1 => Effective (Selected.Data (I), Rank) >= Tasking_Rank) then
+      if Selected.Count > 0 and then Rank >= Tasking_Rank then
          Name_Lists.Append (Crates, Name_Of (Tasking_Crate));
       end if;
       for I in 0 .. Selected.Count - 1 loop

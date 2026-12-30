@@ -23,7 +23,7 @@ test('a shared crate at the root, and one crate for each target', async () => {
   }
 })
 test('the compiler is the one the IDE names', async () => {
-  const f = await files(project('blink', ['pico', 'uno'])); for (const id of ['pico', 'uno']) { const [c, v] = TARGETS.find(t => t.id === id).compiler.split(' '); assert.ok(f[`boards/${id}/alire.toml`].includes(`${c} = "=${v}"`), id) }
+  const f = await files(project('blink', ['pico', 'uno'])); for (const id of ['pico', 'uno']) { const [c, v] = TARGETS.find(t => t.id === id).alire.compiler.split(' '); assert.ok(f[`boards/${id}/alire.toml`].includes(`${c} = "=${v}"`), id) }
 })
 test('crates go to the targets that support them, in a fixed version', async () => {
   const p = project('blink', ['pico', 'uno']); p.crates = ['cortex_m', 'littlefs']; const f = await files(p)

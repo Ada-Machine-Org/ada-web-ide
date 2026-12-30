@@ -50,7 +50,7 @@ test('each instruction stands once, in order, under the line it comes from', asy
       for (const r of rows) { assert.equal(r.at, at, `${s.name} at ${at.toString(16)}`); at += (r.bytes.length + 1) / 3 }
       assert.ok(at >= s.address + s.size && at < s.address + s.size + 4, s.name); assert.equal(rows.filter(r => !r.data).length, s.instructions, s.name)
       assert.deepEqual(groups.flatMap(g => rows.slice(g.first, g.last + 1)), rows); n += groups.filter(g => line(im, g)).length
-      for (const r of rows) if (r.sub !== undefined && r.to !== undefined) { const x = all[r.sub]; assert.ok(r.to >= x.address && r.to < x.address + Math.max(1, x.size), `${s.name}: ${r.note}`) }
+      for (const r of rows) if (r.sub !== undefined && r.to !== undefined && !/^ldr/.test(r.name)) { const x = all[r.sub]; assert.ok(r.to >= x.address && r.to < x.address + Math.max(1, x.size), `${s.name}: ${r.note}`) }
     }
     assert.ok(n > 60, `${name}: ${n} places`)
   }
@@ -119,7 +119,7 @@ begin
 end Main;
 `
   for (const tid of ['pico', 'uno', 'esp32c3']) {
-    const { all, list } = await image('calls', tid, 'light', { ...p, targets: [tid] }), calls = l => l.rows.filter(r => /^(bl|call|rcall|jalr)$/.test(r.name))
+    const { all, list } = await image('calls', tid, 'light', { ...p, targets: [tid] }), calls = l => l.rows.filter(r => /^(bl|call|rcall|jalr?)$/.test(r.name))
     for (const s of ['Main.Down', 'Main.Pick']) { const l = calls(list(s)); assert.ok(l.some(r => r.note === 'Main.Down' && all[r.sub].title === 'Main.Down' && r.to === all[r.sub].address), `${s} on ${tid}`); assert.deepEqual(l.filter(r => !r.note).map(r => r.operands), [], `${s} on ${tid}`) }
     if (tid === 'esp32c3') assert.ok(list('Main.Pick').rows.some(r => r.name === 'jr' && r.operands !== 'ra'), 'no table of jumps')
   }

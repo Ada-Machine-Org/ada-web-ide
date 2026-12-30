@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Stands in for the Ada compiler while GPRbuild runs for prepare.py: writes down what it is asked to compile, and fails.
+# Everything else goes to the real one, GNAT_LLVM/bin/llvm-gcc.
+case " $* " in
+  *" -c "*) line=$(pwd; printf '\t%s' "$@"); printf '%s\n' "$line" | tr -d '\n' | { cat; echo; } | flock "$ADA_LOG" tee -a "$ADA_LOG" > /dev/null; exit 1;;
+esac
+exec "$GNAT_LLVM/bin/llvm-gcc" "$@"

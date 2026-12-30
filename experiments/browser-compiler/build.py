@@ -16,7 +16,7 @@ os.makedirs(OUT, exist_ok=True); os.makedirs(DIST, exist_ok=True)
 def must(cmd, cwd=OUT):
     p = sp.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
     if p.returncode:
-        sys.exit(f'{" ".join(cmd)[:400]}\n{(p.stdout + p.stderr)[:4000]}')
+        sys.exit(f'{cmd[0]} ... {" ".join(cmd[-3:])[:400]}\n{(p.stdout + p.stderr)[:4000]}')
     return p.stdout + p.stderr
 
 
@@ -38,7 +38,8 @@ gnat = ['llvm-gcc', '--target=wasm32-wasip1', '--RTS=' + RTS, '-c'] + ['-I' + d 
 def unit(f):
     base = f'{OUT}/{f[:-4]}'
     if not (os.path.exists(base + '.o') and os.path.getmtime(base + '.o') > os.path.getmtime(f'{where[f]}/{f}')):
-        must(gnat + ['-O1', '-gnatg', '-gnatws', '-gnatpn', f'-gnatep={L}/prep.control', '-gnateDLLVM_Version_Major=21', f'-gnatec={L}/gnat.adc', f'{where[f]}/{f}', '-o', base + '.o'])
+        inline = '-gnatp' if f.startswith('ccg') else '-gnatpn'     # with n the released compiler takes the name CCG in Options for the package; we never generate C
+        must(gnat + ['-O1', '-gnatg', '-gnatws', inline, f'-gnatep={L}/prep.control', '-gnateDLLVM_Version_Major=21', f'-gnatec={L}/gnat.adc', f'{where[f]}/{f}', '-o', base + '.o'])
     return re.findall(r'^[WZ] \S+\s+(\S+\.ad[sb])\s', open(base + '.ali').read(), re.M)
 
 

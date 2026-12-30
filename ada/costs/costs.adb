@@ -31,7 +31,7 @@ package body Costs is
    --  See Settle
    type Phases is (Untouched, Open, Done);
 
-   --  With and without calls to the handler that ends the program when a check fails
+   --  Usual leaves out what runs only once a check fails or an exception is raised.
    type Views is (Usual, Failing);
 
    type Bound is record
@@ -55,8 +55,20 @@ package body Costs is
    --  the return address: AVR's call pushes it, Thumb's and RISC-V's leave it in a register
    function Lead return Natural is (if Program_Image."=" (Program_Image.Processor, Program_Image.AVR) then 2 else 0);
 
-   function Ends_Program (I : Natural) return Boolean
-     is (To_String (Program_Image.Subprograms (I).Name) = "__gnat_last_chance_handler");
+   --  Whether subprogram I runs only because of an exception. In the light runtimes it is the handler that ends the
+   --  program. The embedded ones raise exceptions, look for a handler, and are called at its begin and end.
+   function Is_Exceptional (I : Natural) return Boolean is
+      Name : constant String := To_String (Program_Image.Subprograms (I).Name);
+
+      function Starts (Prefix : String) return Boolean
+        is (Name'Length >= Prefix'Length and then Name (Name'First .. Name'First + Prefix'Length - 1) = Prefix);
+   begin
+      return Name = "__gnat_last_chance_handler"
+        or else Starts ("__gnat_rcheck_") or else Starts ("__gnat_raise_") or else Starts ("__gnat_reraise_")
+        or else Starts ("ada__exceptions__raise_") or else Starts ("ada__exceptions__reraise_")
+        or else Starts ("__gnat_begin_handler") or else Starts ("__gnat_end_handler")
+        or else Starts ("_Unwind_");
+   end Is_Exceptional;
 
    --  What a callee whose own bound is known adds to its caller's
    procedure Include (B : in out Bound; Callee : Natural; Of_Callee : Bound; C : Stack_Flow.Call) is
@@ -105,7 +117,7 @@ package body Costs is
                   if Whole (V).Why (Calls) = None then
                      Whole (V).Why (Calls) := I;
                   end if;
-               elsif V = Usual and then Ends_Program (Callee) then
+               elsif V = Usual and then Is_Exceptional (Callee) then
                   null;
                elsif All_Costs (Callee).Phase = Open then
                   if not C.Jump then                        --  jumps back and forth need no stack
@@ -154,10 +166,11 @@ package body Costs is
 
    --  Tasks -----------------------------------------------------------------------------------------------------------
 
-   --  A task's stack holds more than its body needs: the body is called by the runtime's Task_Wrapper, and an interrupt
-   --  or a change of tasks saves eight registers on the stack of the task that runs, and one word more where the stack
-   --  pointer is no multiple of 8. Interrupt handlers have a stack of their own.
-   Saved : constant := 36;
+   --  A task's stack holds more than its body needs: the body is called by the runtime's Task_Wrapper, and on Thumb an
+   --  interrupt or a change of tasks saves eight registers on the stack of the task that runs, and one word more where the
+   --  stack pointer is no multiple of 8. RISC-V does not do that, and the runtime saves them on the stack of the interrupt
+   --  handlers, which they have for themselves on both.
+   function Saved return Natural is (if Program_Image."=" (Program_Image.Processor, Program_Image.Thumb) then 36 else 0);
 
    function Find_Subprogram (Name : String) return Integer is
    begin

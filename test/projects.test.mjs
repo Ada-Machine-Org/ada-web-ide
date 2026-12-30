@@ -58,7 +58,6 @@ test('the rules about boards, profiles and crates are the same', () => {
   for (const ids of [...CHOICES, ['uno'], ['uno', 'esp32c3'], ['esp32c3', 'pico']]) for (const profile of PROFILES) {
     assert.deepEqual(Targets.presetCrates(ids, profile), OldTargets.presetCrates(ids, profile)); assert.equal(Targets.clampProfile(profile, ids), OldTargets.clampProfile(profile, ids))
     const a = Targets.profileLimit(ids), b = OldTargets.profileLimit(ids); assert.deepEqual([a.max, a.by?.id], [b.max, b.by?.id])
-    for (const t of Targets.TARGETS) assert.equal(Targets.effective(t, profile), OldTargets.effective(OldTargets.target(t.id), profile))
   }
   assert.deepEqual(Targets.TARGETS, OldTargets.TARGETS, 'the data did not change')
   for (const p of all) for (const crates of [[], library.crates.map(c => ({ files: Object.fromEntries(Object.keys(c.specs).map(f => [f, 'text'])), ...c }))]) { assert.equal(difference(OldProject.clashes(p, crates), Project.clashes(p, crates)), null) }

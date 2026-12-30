@@ -169,7 +169,7 @@ package body Manifests is
       Runtime  : constant String := Fact (P, B, "runtime");
       Compiler : constant String := Fact (P, B, "compiler");
       HAL      : constant String := Fact (P, B, "hal");
-      Atomic, Cortex, Tasks_Here : Boolean := False;
+      Atomic, Cortex : Boolean := False;
       Missing  : Text;
 
       --  Looks at the crates before anything is written: which of them need a setting, and which this board cannot
@@ -200,12 +200,11 @@ package body Manifests is
       end Pin_Here;
    begin
       For_Crates (P, Note'Access);
-      Tasks_Here := B = ESP32C3 and then not Tasking (P);             --  its runtime always has tasks
       Head (T, Crate (P, B), Title (P) & " on " & Fact (P, B, "name"));
       if Has_Image (P, B) then
          Line (T, "executables = [""" & Crate (P) & ".elf""]");
       else
-         Line (T, "# No image: " & (if B = ESP32C3 then "Ada Machine cannot link programs for this board yet. The compiler of your computer checks the sources."
+         Line (T, "# No image: " & (if B = ESP32C3 then "no compiler in Alire has a runtime for this board yet. That of your computer checks the sources."
                                     else "the project has no procedure to start with."));
       end if;
       No_Configuration (T);
@@ -243,9 +242,6 @@ package body Manifests is
       Line (T, "[[depends-on]]");
       Depends (T, Crate (P), "*");
       Depends (T, HAL, Range_Own);
-      if Tasks_Here then
-         Depends (T, "machine_tasking", Range_Own);
-      end if;
       case B is
          when Pico    => Depends (T, Fact_Name (Runtime), "=" & Fact_Version (Runtime));
          when Uno     => Depends (T, "avrada_rts", AVR_RTS);
@@ -262,9 +258,6 @@ package body Manifests is
       Line (T, "[[pins]]");
       Line (T, Crate (P) & " = { path = ""../.."" }");
       Pin (T, HAL, "../../");
-      if Tasks_Here then
-         Pin (T, "machine_tasking", "../../");
-      end if;
       if B = Uno then
          Pin (T, "avrada_rts", "../../");
       end if;
@@ -290,14 +283,11 @@ package body Manifests is
    begin
       Line (T, "--  Written by the Ada Machine IDE. Once edited by hand it stays as it is.");
       if B = ESP32C3 then
-         Line (T, "--  Ada Machine cannot link programs for the ESP32-C3 yet. The compiler of your computer stands in for the");
+         Line (T, "--  No compiler in Alire has a runtime for the ESP32-C3 yet. The compiler of your computer stands in for the");
          Line (T, "--  board's: it checks all sources against the same crates, but there is no image and no board's runtime.");
       end if;
       Line (T, "with """ & Crate (P) & ".gpr"";");
       Line (T, "with """ & Fact (P, B, "hal") & ".gpr"";");
-      if B = ESP32C3 and then not Tasking (P) then
-         Line (T, "with ""machine_tasking.gpr"";");
-      end if;
       case B is
          when Pico =>
             Line (T, "with ""runtime_build.gpr"";");

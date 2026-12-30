@@ -10,7 +10,7 @@ import { planner } from '../compiler/planner.js'
 export const PURPOSE = {
   light: 'For programs that do one thing after another. The smallest runtime, and the only one that every target can run.',
   'light-tasking': 'For programs that do several things at once, or have to do something at fixed times.',
-  embedded: 'Meant for programs that handle exceptions in a calling subprogram, or clean up with controlled types.',
+  embedded: 'For programs that handle exceptions in a calling subprogram, clean up with controlled types, or use Ada.Containers. By far the largest runtime.',
 }
 /** In the order they are shown. yes and no may depend on the facts of the runtime. */
 export const STATEMENTS = [
@@ -21,22 +21,21 @@ export const STATEMENTS = [
   { id: 'interrupts', title: 'Interrupt handlers in protected objects', yes: 'A protected procedure with the aspect Attach_Handler.', no: '' },
   { id: 'rendezvous', title: 'Entries of tasks, select, abort', yes: '', no: 'Where there are tasks, they work together through protected objects.' },
   { id: 'dynamic', title: 'Tasks in subprograms or made with new', yes: '', no: 'Where there are tasks, they are declared in packages.' },
-  { id: 'handler', title: 'Exceptions handled where they are raised', yes: 'The raise and its handler have to be in the same subprogram.', no: '' },
-  { id: 'propagation', title: 'Exceptions that reach the caller', yes: '', no: 'A handler in a calling subprogram is never entered. The compiler warns about it.' },
-  { id: 'checks', title: 'Checks while the program runs', yes: 'A value outside its range ends the program, see below.', no: 'Left out to save flash: a value outside its range goes unnoticed.' },
-  { id: 'finalization', title: 'Ada.Finalization', code: true, yes: '', no: 'Nothing is cleaned up on its own when an object goes away.' },
+  { id: 'handler', title: 'Exceptions handled where they are raised', yes: f => f.works.propagation === true ? '' : 'The raise and its handler have to be in the same subprogram.', no: '' },
+  { id: 'propagation', title: 'Exceptions that reach the caller', yes: 'A handler can be in any calling subprogram.', no: 'A handler in a calling subprogram is never entered. The compiler warns about it.' },
+  { id: 'checks', title: 'Checks while the program runs', yes: 'A value outside its range ends the program, see below.', no: 'A value outside its range goes unnoticed.' },
+  { id: 'finalization', title: 'Ada.Finalization', code: true, yes: 'Controlled types clean up when an object goes away.', no: 'Nothing is cleaned up on its own when an object goes away.' },
   { id: 'heap', title: 'Memory with new', yes: f => f.frees ? 'Unchecked_Deallocation gives it back.' : 'It is never given back: Unchecked_Deallocation has no effect.', no: '' },
   { id: 'results', title: 'Functions that return a String of any length', yes: f => `On a secondary stack of ${bytes(f.stacks.secondary)}.`, no: '' },
   { id: 'tagged', title: 'Tagged types and interfaces', yes: 'With calls that depend on the type of the object.', no: '' },
-  { id: 'image', title: "'Image and 'Value", code: true, yes: 'For numbers and enumerations.', no: 'Neither for numbers nor for enumerations.' },
+  { id: 'image', title: "'Image and 'Value", code: true, yes: 'For numbers and enumerations.', no: '' },
   { id: 'float', title: 'Float and Long_Float', code: true, yes: 'Worked out in software, which takes time and flash.', no: '' },
   { id: 'maths', title: 'Ada.Numerics.Elementary_Functions', code: true, yes: 'Square root, sine and others, worked out in software.', no: '' },
   { id: 'strings', title: 'Ada.Strings.Fixed, Ada.Strings.Bounded', code: true, yes: '', no: '' },
-  { id: 'text', title: 'Ada.Text_IO', code: true, yes: f => REPORT[f.failure.report], no: '' },
+  { id: 'text', title: 'Ada.Text_IO', code: true, yes: f => `Goes into ${bytes(f.console)} of memory, not to the serial monitor. ${f.probe ? 'A debug probe can read it there (SEGGER RTT), or the program' : 'The program can read it there'} with the package Console_FIFO. What does not fit is dropped.`, no: '' },
   { id: 'containers', title: 'Ada.Containers.Vectors, Bounded_Vectors', code: true, yes: '', no: '' },
   { id: 'wide', title: 'Wide_Character', code: true, yes: '', no: '' },
 ]
-const REPORT = { probe: 'Goes to a debug probe, not to the serial monitor. Without a probe the program stops there.', uart: 'Goes to UART0.' }
 export const statement = id => STATEMENTS.find(s => s.id === id)
 export const words = (s, f) => { const w = s[works(f, s.id) ? 'yes' : 'no']; return typeof w === 'function' ? w(f) : w }
 export const works = (f, id) => f.works[id] === true
@@ -45,15 +44,13 @@ export const reasons = (f, id) => planner.call('reasons', { why: f.works[id].why
 const bytes = n => `${n.toLocaleString('en')} bytes`
 
 /** What happens when a check fails or nobody handles an exception. Read from the runtime's source, see failure() in the tool. */
-export const failure = ({ failure: { report, then }, works: w }) => [
-  { probe: 'The runtime reports the place in the source to a debug probe', uart: 'The runtime sends the place in the source to UART0', null: 'Nothing is reported' }[report],
-  { restart: 'and restarts the board. Without a probe the report itself stops the processor, until the next reset.', stop: 'and stops, until the next reset.', sleep: 'and the processor sleeps with interrupts off, until the next reset.' }[then],
-].join(report ? ' ' : ', ') + (w.checks === true ? '' : ' A value outside its range does not lead here, because checks are left out.')
+export const failure = ({ console, probe, failure: { report, then } }) => `The runtime writes ${{ place: 'the place in the source', name: 'the name of the exception and its message' }[report]} into the ${bytes(console)} where the output of Ada.Text_IO goes, ${
+  { restart: 'and restarts the board.', stop: 'and stops with interrupts off, until the next reset.' }[then]} ${probe ? 'You can see it only with a debug probe.' : 'No tool shows it for this board.'}`
 
 /** What the runtime takes for itself. */
 export const takes = f => [
   f.clock ? `Sets the processor to ${f.clock} MHz before the program starts.` : 'Leaves the clock as it is.',
-  f.alarm === null ? 'Uses no timer and no interrupt.' : `Uses ALARM${f.alarm} of the timer with its interrupt TIMER_IRQ_${f.alarm}, and PendSV to change between tasks.`,
+  f.alarm === null ? 'Uses no timer and no interrupt.' : f.alarm === 'SYSTIMER' ? 'Uses target 0 of the timer SYSTIMER with its interrupt.' : `Uses ALARM${f.alarm} of the timer with its interrupt TIMER_IRQ_${f.alarm}.`,
   f.cores === 1 ? 'Uses one core.' : `Uses ${f.cores} cores.`]
 export const stacks = ({ stacks: s }) => [s.main ? `${bytes(s.main)} for Main` : 'Main has what the variables leave free', s.task && `${bytes(s.task)} for a task that names no size`, s.interrupt && `${bytes(s.interrupt)} for interrupts`].filter(Boolean).join(', ') + '.'
 
@@ -63,7 +60,7 @@ function ask(facts, name, args) {
   if (known !== facts) { planner.call('runtimes', { profiles: PROFILES.map(p => p.id), targets: TARGETS.map(({ id, max }) => ({ id, max })), statements: STATEMENTS.map(s => s.id), facts }); known = facts }
   return planner.call(name, args)
 }
-/** The runtime `profile` on one target -> { t, state, facts, kit, why }. state: built, simulated or none (the target cannot have it). */
+/** The runtime `profile` on one target -> { t, state, facts, kit, why }. state: built, or none if the target cannot have it. */
 export function on(facts, tid, profile) {
   const t = target(tid), { state, kit } = ask(facts, 'state', { target: tid, profile })
   return { t, state, facts: facts[kit] || null, ...(kit && { kit }), ...(state === 'none' && { why: t.why }) }

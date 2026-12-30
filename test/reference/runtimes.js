@@ -63,7 +63,7 @@ export const stacks = ({ stacks: s }) => [s.main ? `${bytes(s.main)} for Main` :
 export function on(facts, tid, profile) {
   const t = target(tid), kit = kitFor(tid, profile)
   if (rank(profile) > rank(t.max)) return { t, state: 'none', facts: null, why: t.why }
-  return kit ? { t, state: 'built', kit, facts: facts[kit] } : { t, state: 'simulated', facts: null }
+  return kit ? { t, state: 'built', kit, facts: facts[kit] } : { t, state: 'none', facts: null, why: t.why }
 }
 /** Targets with facts about this runtime: of the selected ones, or else any the IDE ships it for (`other`). */
 export function described(facts, tids, profile) {
@@ -103,7 +103,7 @@ export function behind(facts, project, p) {
   if (p.code === 'runtime') return { runtime: project.profile, id: p.about }
   if (!p.rule) return null
   for (const tid of p.targets) {
-    const runtime = kitFor(tid, project.profile) ? project.profile : 'light', f = on(facts, tid, runtime).facts; if (!f) continue       // the ESP32-C3 without tasks
+    const runtime = project.profile, f = on(facts, tid, runtime).facts; if (!f) continue
     const is = x => x.toLowerCase() === p.rule.toLowerCase(), s = STATEMENTS.find(s => f.works[s.id].why?.some(is)); if (s) return { runtime, id: s.id }
     if (/^(ada|gnat|interfaces|system)\b(?!-)/i.test(p.rule)) return { runtime, id: 'packages' }
     if (f.restrictions.some(r => is(r.split(' ')[0]))) return { runtime, id: 'restrictions' }

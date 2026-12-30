@@ -6,7 +6,7 @@ This document covers what the click dummy shows, how the product would be built,
 
 ## Recommendation
 
-Build it in the order below. The largest risk is settled: **GNAT compiles, binds and links Ada Machine programs in Chrome** ([experiment 2](experiments/browser-compiler/README.md)). Blink and Two Tasks from the browser run on a real Raspberry Pi Pico, the other images so far only in emulators. Editing, refactoring, storage and flashing have known solutions, and the click dummy already contains working code for the first two.
+Build it in the order below. The largest risk is settled: **GNAT compiles, binds and links Ada Machine programs in Chrome** ([experiment 2](experiments/browser-compiler/README.md)). Blink and Two Tasks from the browser ran on a real Raspberry Pi Pico, with the compiler and the runtimes used until 2026-12-30. The new ones, both from Ada Machine, have only been tried in emulators. Editing, refactoring, storage and flashing have known solutions, and the click dummy already contains working code for the first two.
 
 ## Requirements and decisions
 
@@ -15,7 +15,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Simple like Arduino IDE | One window, one source view, no tabs. Check, Upload, Targets, Runtime. Results open below only when needed | Works |
 | Opinionated presets | A template sets targets, runtime and crates. Adapters and HALs follow from targets and runtime. `alire.toml`, project files and file names are derived and need no editing | Works |
 | Alire | Search the index, add a crate, reject crates that do not fit a selected target. `alire.toml` is derived: one shared crate and one per target | **Mostly.** Search over the whole community index, a solver, and the sources of crates written in Ada alone and hosted on GitHub or gitlab.com, compiled with the project. The solver agrees with alr 2.1.0 on 772 of 799 crates. The derived crates build every sample with alr 2.1.0 for the Pico and the Uno; for the ESP32-C3 they only check the sources. To be tried: file lists from the live GitHub API |
-| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico (light, light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks, so far only in an emulator); its messages appear among the problems. ESP32-C3 with tasks and embedded are simulated |
+| Compiler in the browser | GNAT-LLVM in WebAssembly behind a `CompilerBackend` interface | **Works** for the Pico and the ESP32-C3 (light, light-tasking, embedded) and the Uno (light); its messages appear among the problems. The ESP32-C3 has only been tried in an emulator |
 | Git or disk | Git over the REST APIs of github.com and gitlab.com, without a proxy; folders over the File System Access API | **Works.** Committing has only been tried against imitations of both hosts |
 | WebUSB, Web Serial | One flasher per target, one device dialog per device | **Works for the Pico** (WebUSB). **Uno** (Web Serial): upload works on a real board. ESP32-C3 and the monitor work in emulators, not yet tried on boards |
 | Packages instead of files | The tree shows packages, child packages and symbols. Spec and body are two sides of one package | Works |
@@ -23,7 +23,7 @@ Build it in the order below. The largest risk is settled: **GNAT compiles, binds
 | Layout follows the width of the view | The source is laid out again whenever the width changes. Stored text is always laid out for 79 columns | Works |
 | Several targets at once | Each selected target is analysed, built and flashed separately. Problems say where they occur | Works |
 | Runtime limited by the targets | The highest profile that all selected targets support. Higher ones are disabled and name the target that rules them out | Works |
-| Runtimes explained on request | Each runtime in the menu keeps its one line; "Details" opens a description of what works, what does not and what it costs ([more](#descriptions-of-the-runtimes)) | Works; no facts for runtimes the IDE does not contain |
+| Runtimes explained on request | Each runtime in the menu keeps its one line; "Details" opens a description of what works, what does not and what it costs ([more](#descriptions-of-the-runtimes)) | Works |
 | Refactoring | Rename, move, extract procedure, extract constant, named arguments, organize with clauses, create bodies, quick fixes | Works |
 | Keyboard and symbol navigation | Every command has a name in the palette, the frequent ones a key | Works |
 | Costs of each subprogram on hover | Own stack, deepest stack with calls, instructions and bytes for each target, from the last build ([details](#costs-of-each-subprogram)) | Works for the Pico, the Uno and the ESP32-C3, and compares tasks on the Pico with their stacks; compared with emulators, not with a board |
@@ -45,10 +45,10 @@ Decided on 2026-12-25: a project has exactly one start procedure, package `Board
 | Target | light | light-tasking | embedded | Why it stops |
 |---|---|---|---|---|
 | Raspberry Pi Pico (RP2040) | yes | yes | yes | |
-| ESP32-C3 | experimental | experimental | no | Programs without tasks use light-rv32im on the bare chip. With tasks: Jorvik on ESP-IDF, still simulated |
-| Arduino Uno R3 | yes | no | no | AVR has no tasking runtime |
+| ESP32-C3 | experimental | experimental | experimental | |
+| Arduino Uno R3 | yes | no | no | It has 2 KB of memory, and tasks need 4 KB |
 
-For the ESP32-C3 the IDE links programs without tasks, and they run in Espressif's QEMU ([experiment 4](experiments/esp32c3/README.md)). The entry for tasking is an intention.
+All runtimes come from [ada-machine's branch `rts`](https://github.com/Ada-Machine-Org/ada-machine/tree/rts/runtimes) ([how](experiments/runtimes/README.md)). None of them has run on a real board yet. For the ESP32-C3 programs run without ESP-IDF, so far in Espressif's QEMU ([experiment 4](experiments/esp32c3/README.md)).
 
 A runtime that was lowered because of a target returns when that target is deselected.
 
@@ -64,7 +64,7 @@ A runtime that was lowered because of a target returns when that target is desel
 - **Projects:** only package `Board`, with one variant per target.
 - **Product:** each upload protocol needs its own flasher (PICOBOOT, STK500v1, the ESP32's ROM loader), and each architecture its compiler back end and runtime. These stay behind `Flasher` and `CompilerBackend`.
 
-A further board needs an entry in `targets.js`, an entry in `ada/build/kits.adb` with a library that `experiments/browser-compiler/pack.mjs` builds (without it, its builds are simulated), its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
+A further board needs an entry in `targets.js`, an entry in `ada/build/kits.adb` with a library that `experiments/runtimes/pack.mjs` builds from a runtime of ada-machine, its HAL's package specs in `data/`, a `Board` variant for each template and, in the product, a flasher if its protocol is new.
 
 ## Architecture
 
@@ -80,14 +80,13 @@ src/device/    WebUSB and Web Serial for the three boards      real
 src/storage/   folders, GitHub and GitLab                      real
 src/offline/   the copy of the page in the browser            real; with sw.js
 src/session/   protocol, WebRTC, text to tokens and back       real
-src/sim/       builds without a compiler and their uploads     simulated
 src/ui/        editor (CodeMirror 6), tree, panels, dialogs    real
 data/          package specs from ada-machine, sample projects, facts about the runtimes
 ```
 
 The page is plain ES modules without a build step. Its logic in JavaScript is a prototype, which moves to `ada/` step by step. New logic is written in Ada from the start.
 
-**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM to one file in `wasm/`, about 67 KB compressed with the runtime for a small one, 442 KB for `costs` and 318 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error. A module can contain units of another one, which its file `uses` lists: `ada/build/` has the lexer of `ada/language/`.
+**Ada modules.** `tools/build-ada.sh` compiles each folder of `ada/` with GNAT-LLVM (the release 16.1.5 of [ovenpasta/gnat-llvm](https://github.com/ovenpasta/gnat-llvm), which has a runtime for WebAssembly) to one file in `wasm/`, about 67 KB compressed with the runtime for a small one, 442 KB for `costs` and 318 KB for `language`. The files are in the repository, so that the page and its tests need no Ada compiler. A call passes a name, a value as [CBOR](#proof-with-gnatprove) and bytes (`ada/common/bridge.ads`, `src/core/ada.js`). Range and overflow checks stay on, except in units that are [proved](#proof-with-gnatprove); an Ada exception becomes a JavaScript error. A module can contain units of another one, which its file `uses` lists: `ada/build/` has the lexer of `ada/language/`.
 
 **Long texts.** A module has a stack of 1 MB. Copies of texts from a project, a compiler's message, a Git host or a crate were taken off it: they are read in place or lie on the heap (`ada/common/long_texts.ads` has the "&" for it). `test/long-texts.test.mjs` passes texts of 1.3 MB to the modules. Values in a manifest may be nested 100 deep, also by dotted names. Open: messages of the parser such as `missing "begin" for` still copy the name in them, so a single name of about 1 MB in broken source stops `language`; the formatter keeps some lists on the stack, 4 bytes for each element of a construct; `devices` and `esp` have copies that were not changed yet.
 
@@ -108,7 +107,7 @@ The page is plain ES modules without a build step. Its logic in JavaScript is a 
 | Build plan | Ada, WebAssembly; JavaScript only loads files and runs the tools | Done: `ada/build/`, called from `src/compiler/` ([more](#the-build-plan)) |
 | Editor, tree, panels, dialogs, browser interfaces | TypeScript | `src/ui/` |
 
-The JavaScript tests describe the expected behaviour and serve as acceptance tests for the Ada version. The product replaces `src/sim` with three interfaces:
+The JavaScript tests describe the expected behaviour and serve as acceptance tests for the Ada version. The product has three interfaces:
 
 - `CompilerBackend.build(project, target)` reports progress, problems, sizes and an image
 - `Flasher.connect()`, `Flasher.write(image)` and `Flasher.monitor()`, one per link type
@@ -194,21 +193,21 @@ The analysis after a keystroke is the same within the spread of the measurement:
 
 | Option | For | Against |
 |---|---|---|
-| **GNAT-LLVM as WebAssembly** (recommended) | One binary covers ARM, RISC-V and AVR and brings the linker. [ovenpasta/gnat-llvm](https://github.com/ovenpasta/gnat-llvm/releases) 16.1.5 generates code for all three | It ships no Ada runtimes for these targets, but ada-machine's compile with it. The compiler needed five small fixes. The fork appears to have one maintainer |
+| **GNAT-LLVM as WebAssembly** (recommended) | One binary covers ARM, RISC-V and AVR and brings the linker. [Ada Machine's own GNAT-LLVM](https://github.com/Ada-Machine-Org/gnat-llvm) generates code for all three | It ships no Ada runtimes for these targets; ada-machine has them on its branch `rts` |
 | GCC's `gnat1` as WebAssembly | Same compiler as today's native builds | Three compilers to port and load |
 | Build on a server | Works today | Breaks the requirement and sends source code away. Possible only as an explicit fallback |
 
-**State:** it works in Chrome for the Pico, the Uno and, without tasks, the ESP32-C3 ([experiment 2](experiments/browser-compiler/README.md)). Natively, GNAT-LLVM also builds Ada Machine programs for the Pico and the Uno, and they run in emulators ([experiment 1](experiments/native-compiler/README.md)). The Uno needs two compiler errors repaired: interrupt handlers and arrays of dynamic size. A third error concerns every board: GNAT-LLVM numbers its alias tags anew in each unit, so linking units together could lose stores. The link step switches that analysis off (`-enable-tbaa=false`). Not reported upstream yet; images saved before this change should be built again.
+**State:** it works in Chrome for all three boards ([experiment 2](experiments/browser-compiler/README.md)). Until 2026-12-30 it was built from ovenpasta's fork with fixes of our own. Ada Machine's fork contains them all. One more is kept here as a patch: a task whose discriminant sets the size of its stack stopped the compiler. Images saved before the link step got `-enable-tbaa=false` should be built again. Files for Alire and CI still name the GCC compilers and their runtimes, because no index offers a GNAT-LLVM that fits the new ones yet.
 
-Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of it for RISC-V), plus 0.4 to 2.1 MB per board and runtime, once. A program then takes about a second to build and at most 51 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
+Measured download: 14.1 MB compressed for compiler, binder and linker (1.8 MB of it for RISC-V), plus 1.2 to 2.1 MB per board and runtime, or 5.3 to 5.9 MB for embedded, once. A program then takes about a second to build and at most 51 MB of memory per step. WebAssembly cannot start processes, so the IDE has to call compiler, binder and linker itself.
 
 ### The build plan
 
-`ada/build/` decides which tool runs when, on which files and with which options, reads what the tools print, chooses the runtime's start code and makes the image files. `src/compiler/driver.js` only does what it is told:
+`ada/build/` decides which tool runs when, on which files and with which options, reads what the tools print and makes the image files. `src/compiler/driver.js` only does what it is told:
 
 - **Steps:** `start` gets the project's texts and the names of the library's files, and answers with jobs. JavaScript runs them side by side in its workers and passes each result to `next`, which names further jobs, until the answer is an image, a list of errors or a sentence why the program does not fit. The Ada module never waits and holds no files of the library.
 - **Still JavaScript:** workers, the files kept in memory (WASI), loading, the times, and results of library units kept for the next build. The image for the ESP32-C3 comes from `ada/esp/`.
-- **Compared** with the former JavaScript, kept in `test/reference/`, by `test/build.test.mjs`: the same calls of the tools with the same files, and byte for byte the same images, for the samples with each of the four runtimes; the same messages and places for broken programs, for crates with errors and for thousands of changed or random outputs. One difference: if library units are kept from an earlier build, the progress names units in another order.
+- **Compared** with the former JavaScript, kept in `test/reference/`, by `test/build.test.mjs`: the same calls of the tools with the same files, and byte for byte the same images, for the samples with each of the seven runtimes; the same messages and places for broken programs, for crates with errors and for thousands of changed or random outputs. One difference: if library units are kept from an earlier build, the progress names units in another order.
 - **Time:** the plan takes 2 to 13 ms of a build of 0.5 to 1 s, measured in Node; before it was 0.3 to 1.6 ms. Loading the module (253 KB compressed) takes 8 ms there.
 
 ## Alire and several targets
@@ -251,11 +250,11 @@ Pointing at a procedure or function also shows what it costs on each selected ta
 
 - **Source of the figures:** the Ada module `costs` reads the linked ELF file. It decodes the instructions of each subprogram and follows the stack pointer along every path. On AVR the return address is included.
 - **Boards:** the module reads Cortex-M0+, AVR and RISC-V as the ESP32-C3 has it (RV32IMC). An instruction it does not know, or a jump it cannot follow, gives "at least" with the reason.
-- **Tasks:** on the Pico the hover and the list show what each task needs of its Storage_Size, and warn when it is too small; Check warns too. The size is read from the debug information of the program: 4,096 bytes if nothing is given, 512 at least. The needs include the runtime's part around the task body and 36 bytes that an interrupt or a change of tasks saves on the task's stack. Interrupt handlers have a stack of their own, 1,024 bytes, which is not compared. The runtime does not notice an overflow; the task overwrites other variables.
+- **Tasks:** on the Pico and the ESP32-C3 the hover and the list show what each task needs of its Storage_Size, and warn when it is too small; Check warns too. The size is read from the debug information of the program: 4,096 bytes if nothing is given, 512 at least. The needs include the runtime's part around the task body and, on the Pico, 36 bytes that an interrupt or a change of tasks saves on the task's stack; the ESP32-C3 saves them elsewhere. With the embedded runtime there is no upper limit once a check fails, because its exception handling is recursive; the figure without that is given separately. Interrupt handlers have a stack of their own, 2,048 bytes and with the embedded runtime 4,096 or 8,192, which is not compared. The runtime does not notice when the stack of a task overflows; the task overwrites other variables.
 - **Limits:** recursion has no upper limit. Calls through access values, dispatching and frames whose size depends on data give a lower bound, shown as "at least". Interrupts come on top. A failing check is shown separately. The number of instructions says nothing about loops, so it is not a running time.
 - **Names:** the project's units are compiled with `-g`, so that the ELF file says which subprogram comes from which line. The image stays the same.
 - **Inlining:** link-time optimisation merges many small subprograms into their callers. The hover then says "inlined into" and the caller; unused ones are "not in the program".
-- **Check:** `test/costs/check.mjs` compares the figures with objdump, LLVM's notes and the stack measured in rp2040js, simavr and Espressif's QEMU. In no program was the measured stack deeper than a figure without "at least". `test/costs/build.mjs` builds the programs for the ESP32-C3 and with tasks; there the stack of each task is measured in rp2040js.
+- **Check:** `test/costs/check.mjs` compares the figures with objdump, LLVM's notes and the stack measured in rp2040js, simavr and Espressif's QEMU. In no program was the measured stack deeper than a figure without "at least". `test/costs/build.mjs` builds the programs for the ESP32-C3 and with tasks; there the stack of each task is measured in rp2040js. On the ESP32-C3 the figures of programs with tasks were compared with objdump only; no stack of a task was measured there.
 - **Open:** measurements on real boards. The size of a stack that is only known at run time, such as one that depends on a discriminant, is "not known". Tasks in crates are not listed, because crates are compiled without `-g`. The stack for interrupts is not checked.
 
 ## Shared sessions (stretch goal)
@@ -319,13 +318,12 @@ The runtime menu shows one line per runtime. That is enough to choose if you kno
 
 - **On request:** each entry gets a "Details" button that opens the description in the menu, for mouse and keyboard. The short list stays as it is. The command palette has "Describe the runtime" for the selected one. Runtimes that a selected target rules out can be read about too.
 - **What it says:** what the runtime is for; for 21 parts of Ada whether they work (tasks, protected objects, delays, exceptions, checks, finalization, heap, secondary stack and others), with the restriction or the missing package behind a no; all restrictions in force; what happens when a check fails or an exception is not handled; which standard packages exist; the size of an empty program and of one with a task.
-- **For each selected target:** crate, version and licence of the runtime, clock and interrupts it takes for itself, number of cores used, and whether the IDE can build for it or only simulates it.
+- **For each selected target:** crate, version and licence of the runtime, clock and interrupts it takes for itself and number of cores used.
 - **Compared with the current choice:** what the program gains or loses by switching, and which of its packages need the higher runtime, for each construct. If a lower one is enough, it says so. Packages with syntax errors are named, because nothing is known about them.
-- **Where it comes from:** `tools/build-runtimes.mjs` reads restrictions, packages, versions, licence notices, clock, timer and stack sizes from the packs in `compiler/`, compiles the programs of `tools/runtime-programs.mjs` with the compiler of the IDE and writes `data/runtimes.json`. Run it after a pack or the compiler has changed. Only the explanations are written by hand, in `src/platform/runtimes.js`. The version of the ESP32-C3's runtime is not in its pack and comes from `targets.js`. The text is part of the page.
-- **Not in the IDE, so without facts:** the embedded runtime, and light-tasking on the ESP32-C3. The description says that such builds are only simulated.
+- **Where it comes from:** `tools/build-runtimes.mjs` reads restrictions, packages, versions, licence notices, clock, timer and stack sizes from the packs in `compiler/`, compiles the programs of `tools/runtime-programs.mjs` with the compiler of the IDE and writes `data/runtimes.json`. Run it after a pack or the compiler has changed. Only the explanations are written by hand, in `src/platform/runtimes.js`. The text is part of the page.
 - **Links from problems:** a message such as "needs light-tasking" has a button "Why", which opens the description at the restriction that caused it; so does the Refactor menu at that place. Messages of the compiler lead there by the restriction, package or runtime file they name.
-- **Tests:** `test/runtimes.test.mjs` compiles at least one small program for each statement with each of the four runtimes, which has to be accepted or refused as `data/runtimes.json` says, and compares all other facts with the packs. That shows what compiles and links. What happens on the board after a failed check is read from the runtime's source and start code and was not tried on boards.
-- **Found on the way:** under light-tasking, a program without tasks, protected objects or `Ada.Real_Time` crashed as soon as a function returned a `String`, because the kernel's library replaced the secondary stack without being started. Such programs are now linked like those of light. `System.Multiprocessors` alone needs the kernel without starting it, so there the kernel is started. Checked in an emulator (rp2040js), not on a board.
+- **Tests:** `test/runtimes.test.mjs` compiles at least one small program for each statement with each of the seven runtimes, which has to be accepted or refused as `data/runtimes.json` says, and compares all other facts with the packs. That shows what compiles and links. What happens on the board after a failed check is read from the runtime's source and start code and was not tried on boards.
+- **Found on the way:** under light-tasking, a program without tasks, protected objects or `Ada.Real_Time` crashed as soon as a function returned a `String`, because the kernel's library replaced the secondary stack without being started. The runtimes of ada-machine do not have this error.
 - **In Ada** (`ada/build/runtimes.ads`): the comparison, what a switch means for the packages, and which statement explains an error. The words are in `src/platform/runtimes.js`.
 - **Open:** names in the text do not have the editor's colours yet ([code in the mouse-over](#code-in-the-mouse-over)). The mouse-over of a problem has no link; the list of problems has.
 
@@ -401,15 +399,15 @@ Decided on 2026-12-27: versions are named after their date, and the site publish
 | Step | Result that ends it |
 |---|---|
 | 1. Compiler, native | GNAT-LLVM builds one Ada Machine crate for RP2040 and ATmega328P and it runs on the board. **Works in emulators; these native images were not tried on boards** ([results](experiments/native-compiler/README.md)) |
-| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks run on a real Pico, Blink on a real Uno, the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. The build logic is [in Ada](#the-build-plan). Open: UART and I2C on real boards |
+| 2. Compiler, browser | The same program built in Chrome, with measured download, memory and time. **Works: Blink and Two Tasks ran on a real Pico and Blink on a real Uno, before the compiler and the runtimes were replaced on 2026-12-30; the others in emulators** ([results](experiments/browser-compiler/README.md)). It is part of the IDE and published with its notices and the way to its source. The build logic is [in Ada](#the-build-plan). Open: UART and I2C on real boards |
 | 3. Uno and Pico | Upload and monitor from Chrome on Windows, macOS and Linux. **Upload to the Pico and the Uno and the monitor are implemented and tested against the real boot ROM and the real bootloaders in emulators, and the upload also with a real Uno. Open: the older Uno bootloader and the monitor with real boards, and the other operating systems** |
 | 4. Storage | Folder and GitLab or GitHub, including reconnecting and conflicts. **Works; reading was checked against the real hosts, committing only against imitations. Next: a commit to a real test repository, and a real folder on Windows, macOS and Linux** |
 | 5. Alire | Dependency solver and fixed build plan for pure Ada crates. **Done**, except for a try against the live GitHub API. Crates on gitlab.com work: two were loaded from the real host with Node, and one of them by the page in Chromium. Open: codeberg.org and other origins |
-| 6. ESP32-C3 | Upload from Chrome. **Works in an emulator for programs without tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, tasks (needs ESP-IDF) |
+| 6. ESP32-C3 | Upload from Chrome. **Works in an emulator, also with tasks** ([results](experiments/esp32c3/README.md)). Open: a real board, the reset lines, programs that run from the flash |
 | 7. Analysis | Compiler messages replace the built-in checks; navigation and refactoring use [our own symbol model](#parser) |
-| 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for all three boards**, with the stack of each task on the Pico |
+| 8. Costs on hover | Pointing at a subprogram shows its stack use, instruction count and size for each target, from the last build. **Done for all three boards**, with the stack of each task on the Pico and the ESP32-C3 |
 | 9. Web app, offline | The IDE can be installed and, after one visit, opens, edits, builds and uploads without a network ([details](#offline-web-app)). **Done in Chromium, except for an upload with the network off and a try on the published site** |
-| 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([more](#descriptions-of-the-runtimes)). **Done for the runtimes the IDE contains** |
+| 10. Runtimes explained | "Details" shows for each runtime what works, what does not and what it costs on the selected targets, and a program tests each statement ([more](#descriptions-of-the-runtimes)). **Done** |
 | 11. Code in the mouse-over | A declaration in the pop-up has the same colours, fonts and layout as in an editor of that width ([details](#code-in-the-mouse-over)). **Done** |
 | 12. Disassembly view | For each subprogram of the last build, its instructions with addresses, names and source lines, the same as `llvm-objdump` decodes ([details](#disassembly-view)). **Done for all three boards.** Open: comparing with the build before |
 | Stretch goal: shared sessions | Two people in different networks edit the same project from one link, each at their own window width, and both compile it. **Editing together works within one network, tested on one computer; different networks need option A** |
@@ -420,7 +418,7 @@ Decided on 2026-12-25: AGPL for what runs in the browser, Apache-2.0 WITH LLVM-e
 
 - **Compiler:** GNAT is under GPL version 3, which the AGPL version 3 allows to be combined with it (section 13 of both). Its source has to be offered along with the IDE.
 - **Uploader for ESP32-C3:** our own code, no third-party library.
-- **Runtimes:** they are linked into the firmware and keep their own licence. The Uno's `avrada_rts` declares GPL-2.0-or-later WITH GCC-exception-3.1. The exception is meant to leave the user's own firmware free of the GPL; check it for each runtime that is shipped.
+- **Runtimes:** they are linked into the firmware and keep their own licence. Those of Ada Machine are GPL-3.0-or-later WITH GCC-exception-3.1, with parts under Apache-2.0 WITH LLVM-exception and BSD ([list](compiler/README.md)). The exception leaves the user's own firmware free of the GPL.
 
 ## Known limits of the analysis
 

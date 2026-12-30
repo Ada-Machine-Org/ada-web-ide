@@ -67,11 +67,7 @@ package body Runtimes is
       Kit     : constant JSON.Value := Kit_Of (Target, Profile);
    begin
       return R : constant JSON.Value := New_Object do
-         R.Set
-           ("state",
-            (if Rank (Profile) > Rank (Highest (Target)) then "none"
-             elsif Kit.Is_Null then "simulated"
-             else "built"));
+         R.Set ("state", (if Kit.Is_Null then "none" else "built"));
          R.Set ("kit", Kit);
       end return;
    end State_Of;
@@ -341,23 +337,18 @@ package body Runtimes is
       end if;
       for I in 1 .. Targets.Length loop
          declare
-            Target  : constant String := Targets.Item (I).Str;
-
-            --  The ESP32-C3 gets light for programs without tasks, whatever is chosen.
-            Runtime : constant String :=
-              Long_Texts.Choice (Kits.Kit_For (Target, Chosen).Is_Null, "light", Chosen);
-            Facts   : constant JSON.Value := Facts_Of (Target, Runtime);
+            Facts : constant JSON.Value := Facts_Of (Targets.Item (I).Str, Chosen);
          begin
             if not Facts.Is_Null then
                for K in 1 .. Statements.Length loop
                   if Is_Reason (Facts.Get ("works").Get (Statements.Item (K).Str).Get ("why")) then
-                     return Place (Runtime, Statements.Item (K));
+                     return Place (Chosen, Statements.Item (K));
                   end if;
                end loop;
                if Is_Predefined (Rule) then
-                  return Place (Runtime, +"packages");
+                  return Place (Chosen, +"packages");
                elsif not Restriction (Facts.Get ("restrictions"), Rule).Is_Null then
-                  return Place (Runtime, +"restrictions");
+                  return Place (Chosen, +"restrictions");
                end if;
             end if;
          end;

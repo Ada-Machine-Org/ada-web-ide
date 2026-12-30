@@ -34,8 +34,6 @@ package body Build is
          return Programs.Files (Args);
       elsif Name = "places" then
          return Programs.Places (Args, Data);
-      elsif Name = "tasking" then
-         return JSON."+" (Programs.Is_Tasking (Args, Data));
       elsif Name = "merge" then
          return Programs.Merge (Args);
       elsif Name = "doubtful" then

@@ -36,7 +36,7 @@ package body Project_Calls is
 
    function Is_Call (Name : String) return Boolean is
      (Name
-        in "platform" | "limit" | "effective" | "preset" | "library" | "clashes" | "main_names" | "foreign" | "analyse"
+        in "platform" | "limit" | "preset" | "library" | "clashes" | "main_names" | "foreign" | "analyse"
          | "refs" | "symbols" | "occurrences" | "movable" | "fixes" | "plan" | "token" | "signatures" | "comment"
          | "where" | "number");
 
@@ -527,11 +527,6 @@ package body Project_Calls is
          Targets.Set (Args);
       elsif Name = "limit" then
          return Limit (Args);
-      elsif Name = "effective" then
-         return
-           +Targets.Profiles.Data
-              (Targets.Effective
-                 (Targets.Find (Name_Of (Args.Item (1).Str)), Targets.Rank (Name_Of (Args.Item (2).Str))));
       elsif Name = "preset" then
          return Preset (Args);
       elsif Name = "library" then

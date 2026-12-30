@@ -1,0 +1,22 @@
+diff --git a/ada-machine-spikes/bme280/src/bme280.adb b/ada-machine-spikes/bme280/src/bme280.adb
+index 4c28e28..7406c62 100644
+--- a/ada-machine-spikes/bme280/src/bme280.adb
++++ b/ada-machine-spikes/bme280/src/bme280.adb
+@@ -113,7 +113,6 @@ is
+    --  'Base, not the subtype: Hectopascal's own range (300.00 .. 1100.00)
+    --  does not include the 0.01 unit value itself.
+    One_Cent : constant Celsius'Base     := 0.01;
+-   One_Pa   : constant Hectopascal'Base := 0.01;
+    One_RH   : constant Percent_RH'Base  := 0.01;
+ 
+    --  Operations -----------------------------------------------------
+@@ -321,7 +320,8 @@ is
+       H_Cent  := Clamp ((ASR (VH, 12) * 100 + 512) / 1_024, 0, 10_000);
+ 
+       Result.Temperature := Celsius     (One_Cent * Integer (T_Cents));
+-      Result.Pressure    := Hectopascal (One_Pa   * Integer (P_Pa));
++      --  Integer has 16 bits on AVR, too few for a pressure in Pa.
++      Result.Pressure    := Hectopascal (Hectopascal'Base (P_Pa) / 100);
+       Result.Humidity    := Percent_RH  (One_RH   * Integer (H_Cent));
+    end Measure;
+ 

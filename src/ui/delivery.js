@@ -20,7 +20,7 @@ const other = (path, folder, what, run) => dialog('CI of another project', () =>
 
 export function derived(app) {
   document.querySelectorAll('dialog[open]').forEach(d => d.close())
-  const p = app.canonicalProject(), sources = sourceFiles(p), list = h('div.files', h('p.dim', 'One moment…')), bare = p.targets.map(target).filter(t => t.id === 'esp32c3').map(t => t.short)
+  const p = app.canonicalProject(), sources = sourceFiles(p), list = h('div.files', h('p.dim', 'One moment…')), bare = p.targets.map(target).filter(t => !t.alire).map(t => t.short)
   let foreign = {}; const remove = path => { if (app.session?.refuses('settings')) return; if (path in foreign) return other(path, foreign[path], 'Remove the file?', () => { setTimeout(() => drop(path)) }); drop(path) }
   const drop = path => { const was = app.project.ci, { [path]: _, ...rest } = was; setCI(app, rest); derived(app); toast(`${path} is no longer part of the project.`, '', { label: 'Undo', run: () => { setCI(app, was); derived(app) } }) }
   const file = ([path, text], i, edited) => { const ci = !!p.ci?.[path], shown = path.split('/').pop()
@@ -31,7 +31,7 @@ export function derived(app) {
   ready.catch(e => fill(list, h('p.bad', { role: 'alert' }, lost(e))))
   dialog('Derived files', () => [
     h('p', 'You work on packages. These files follow from them and from targets, runtime and crates, so that Alire and CI can build the project too: ', h('code', 'sh ada-machine.sh'), '.'),
-    h('p.dim.fine', `One shared crate, plus one for each target, because Alire cannot make a dependency depend on the board.${bare.length ? ` For the ${bare.join(', ')} they only check the sources: there is no image.` : ''}`), list,
+    h('p.dim.fine', `One shared crate, plus one for each target, because Alire cannot make a dependency depend on the board. They name the compilers and runtimes of Alire, which are based on GCC, so their images are not those of this page.${bare.length ? ` For the ${bare.join(', ')} they only check the sources: there is no image.` : ''}`), list,
     p.lock && planText(app) && h('details.file', h('summary', h('b', 'Crates from Alire')), h('div.pre', { tabindex: 0 }, planText(app)), h('p.dim.fine', 'These versions stay until you add or remove crates. Each file was checked against the checksum in the list of files of its host. Not checked: the crates’ manifests, that the list belongs to the commit, and the checksum of an archive that the index names.'))],
   [{ label: 'Add CI template…', run: () => { setTimeout(() => addCI(app)) } }, { label: 'Download project as .zip', primary: true, run: async fail => { try { const files = await ready, name = p.name.toLowerCase(); save(`${name}.zip`, await zip(name, { ...sources, ...files })) } catch (e) { return fail(lost(e)) } return false } }], { wide: true })
 }

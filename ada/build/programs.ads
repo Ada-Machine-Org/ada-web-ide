@@ -30,9 +30,6 @@ package Programs is
    --                           outside the project the beginning of the main unit
    function Places (Args : JSON.Value; Data : Bridge.Bytes) return JSON.Value;
 
-   --  Does the program need a runtime with tasks? Looks at the words, so that it is known before anything is compiled.
-   function Is_Tasking (Args : JSON.Value; Data : Bridge.Bytes) return Boolean;
-
    --  The same finding for several targets is one problem. Args: list, the problems so far; more, those to add. Of a
    --  problem only doc, tok, msg, severity and targets count. The answer has [index, [target]] for each of more: the
    --  place in the list from 0 on, or -1 if it is to be added at the end, and the targets which that problem lacks.

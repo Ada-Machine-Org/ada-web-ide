@@ -21,19 +21,23 @@ package body Esp_Image with SPARK_Mode is
      (Half_Word (B, Offset) + 2**16 * Half_Word (B, Offset + 2))
    with Pre => B'Length <= Max_Elf and then Has (B, Offset, 4);
 
-   --  RAM that a program may use while the ROM still works in the upper 128 KB,
-   --  by its address for instructions and for data
+   --  RAM that a program may use while the ROM still works above it, by its address for instructions and for data.
+   --  Ada Machine's linker script has the same limit (__load_limit), and so has the bootloader of ESP-IDF.
+   Load_Limit : constant := 16#4_AE00#;                             --  bytes from the start of the RAM
    function In_RAM (Address, Size : Unsigned_32) return Boolean is
-     ((Address in 16#4038_0000# .. 16#403B_FFFF# and then Size <= 16#403C_0000# - Address)
-      or else (Address in 16#3FC8_0000# .. 16#3FCB_FFFF# and then Size <= 16#3FCC_0000# - Address));
+     ((Address in 16#4038_0000# .. 16#4038_0000# + Load_Limit - 1
+       and then Size <= 16#4038_0000# + Load_Limit - Address)
+      or else (Address in 16#3FC8_0000# .. 16#3FC8_0000# + Load_Limit - 1
+               and then Size <= 16#3FC8_0000# + Load_Limit - Address));
 
    -----------
    -- Build --
    -----------
 
    --  An image is a header of 24 bytes; for each segment its address, its length and its data; zeros and a checksum, so
-   --  that the length is a multiple of 16; and the SHA-256 of all that. The segments are the entries of the ELF file's
-   --  program header table with type 1 (PT_LOAD) that have bytes in the file.
+   --  that the length is a multiple of 16; and the SHA-256 of all that. The segments are the sections of the ELF file that
+   --  take up memory (SHF_ALLOC) and have bytes in the file. Its program headers do not count: the chip has the same RAM
+   --  at two addresses, so the linker script leaves gaps, and the linker fills them with zeros, which would land on code.
    procedure Build
      (Elf         : Bytes;
       Image       : out Bytes;
@@ -79,9 +83,9 @@ package body Esp_Image with SPARK_Mode is
          return;
       end if;
       Entry_Point := Word (Elf, 24);
-      Table       := Word (Elf, 28);
-      Entry_Size  := Half_Word (Elf, 42);
-      Entries     := Half_Word (Elf, 44);
+      Table       := Word (Elf, 32);
+      Entry_Size  := Half_Word (Elf, 46);
+      Entries     := Half_Word (Elf, 48);
 
       --  Header; its second byte, the number of segments, follows below. Flash: DIO, 4 MB, 40 MHz
       Put (Magic); Put (0); Put (2); Put (16#20#);
@@ -98,22 +102,22 @@ package body Esp_Image with SPARK_Mode is
          pragma Loop_Invariant (Length in 24 .. Room and then Entries <= 16#FFFF# and then Segments <= Natural (I));
          exit when I = Entries;
          declare
-            --  In an entry: type at 0, place in the file at 4, physical address at 12, size in the file at 16. A place
-            --  beyond 2 ** 32 wraps around; then P itself lies outside the file.
+            --  In an entry: type at 4 (8 is NOBITS, only reserved), flags at 8 (2 is ALLOC), address at 12, place in the
+            --  file at 16, size at 20. A place beyond 2 ** 32 wraps around; then P itself lies outside the file.
             P : constant Unsigned_32 := Table + I * Entry_Size;
             From, Address, Size, Whole : Unsigned_32;
             Start : Positive;                   --  where its bytes begin in Elf
          begin
-            if not (Has (Elf, P, 4) and then Has (Elf, P + 4, 4) and then Has (Elf, P + 12, 4)
-                    and then Has (Elf, P + 16, 4))
+            if not (Has (Elf, P, 4) and then Has (Elf, P + 4, 4) and then Has (Elf, P + 8, 4)
+                    and then Has (Elf, P + 12, 4) and then Has (Elf, P + 16, 4) and then Has (Elf, P + 20, 4))
             then
                Result := Contradictory;
                return;
             end if;
-            From    := Word (Elf, P + 4);
             Address := Word (Elf, P + 12);
-            Size    := Word (Elf, P + 16);
-            if Word (Elf, P) = 1 and then Size > 0 then
+            From    := Word (Elf, P + 16);
+            Size    := Word (Elf, P + 20);
+            if Word (Elf, P + 4) /= 8 and then (Word (Elf, P + 8) and 2) /= 0 and then Size > 0 then
                if not In_RAM (Address, Size) or else Address mod 4 /= 0 then
                   Result := Outside_RAM;
                   return;

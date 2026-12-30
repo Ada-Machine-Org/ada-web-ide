@@ -4,15 +4,14 @@
 
 A browser-only Ada IDE for [Ada Machine](https://github.com/Ada-Machine-Org/ada-machine), as something to try out. [PLAN.md](PLAN.md) has the reasoning, the feasibility of each part and the order of work.
 
-- **Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico (light and light-tasking), the Uno (light) and the ESP32-C3 (programs without tasks). Its images can be saved. Blink and Two Tasks run on a real Raspberry Pi Pico, Blink also on a real Uno; everything else has only been run in emulators so far.
+- **Real:** parsing, layout for the current width, analysis per target, navigation, completion, refactoring. And **the compiler:** GNAT with LLVM runs in the browser, for the Pico and the ESP32-C3 (light, light-tasking and embedded) and the Uno (light), with [Ada Machine's own compiler and runtimes](experiments/runtimes/README.md). Its images can be saved. These runtimes are new and have only been run in emulators so far. With the ones before, Blink and Two Tasks ran on a real Raspberry Pi Pico, and Blink on a real Uno.
 - **Runtimes explained:** "Details" in the runtime menu says what works, what does not and what it costs, as the compiler and the runtimes in the page have it.
 - **Upload** goes to the Pico over WebUSB and to the Uno and the ESP32-C3 over Web Serial, and the **serial monitor** shows what they report, in Chrome and Edge. The upload to a real Uno works. Otherwise Uno, ESP32-C3 and the monitor have been tested with the real bootloaders in emulators, not with boards.
 - **Storage:** folders on this computer (Chrome and Edge) and repositories on github.com and gitlab.com. Committing has only been tried against imitations of these hosts.
 - **Alire:** search over the community index, a solver, and crates in pure Ada hosted on GitHub or gitlab.com, compiled with the project.
-- **Building elsewhere:** derived files that Alire builds, and CI templates for GitHub, GitLab, Forgejo and Gitea, which have not run at a hoster yet.
+- **Building elsewhere:** derived files that Alire builds, still with the GCC compilers and their runtimes, and CI templates for GitHub, GitLab, Forgejo and Gitea, which have not run at a hoster yet.
 - **Shared sessions:** up to four guests edit the same project, browser to browser, within one network. So far only tried on one computer.
 - **Offline:** after the first visit the page opens without a network, and after "Make available offline" or the first build it also compiles. It can be installed as an app. Tried in Chromium only.
-- **Simulated:** builds for the ESP32-C3 with tasks and for the embedded runtime, and uploading them.
 
 **Try it online:** https://ide.ada-machine.org/ (Chrome or Edge recommended; with `https`, or Chrome blocks USB). This is the last release. The state of `main` is published as **beta** at https://ide.ada-machine.org/beta/, with its own drafts and settings. [This workflow](.github/workflows/pages.yml) tests both and proves the Ada units marked `SPARK_Mode` before it publishes them ([how to make a release](#releases)).
 
@@ -57,11 +56,11 @@ When it is tested and proved, a GitHub release with the files of the site appear
 
 ## Offline
 
-The browser keeps a copy of the published site: 8 MB at once, the compiler and the libraries of the boards (0.4 to 14 MB each) when they are used or asked for. A newer version is loaded next to it and taken only after "Update". "Offline and storage" in the menu shows everything the page has stored and deletes it. If the page ever does not open, reload it with Ctrl+Shift+R, or add `?fresh` to its address: once the server answers, that drops the copy but not your draft.
+The browser keeps a copy of the published site: 8 MB at once, the compiler and the libraries of the boards (1.2 to 14 MB each) when they are used or asked for. A newer version is loaded next to it and taken only after "Update". "Offline and storage" in the menu shows everything the page has stored and deletes it. If the page ever does not open, reload it with Ctrl+Shift+R, or add `?fresh` to its address: once the server answers, that drops the copy but not your draft.
 
 ## Upload to the ESP32-C3
 
-Open Blink, choose the target ESP32-C3, press Upload and then Connect ESP32-C3. If the board does not answer, hold BOOT, press and let go of RESET, let go of BOOT, and try again. On Linux your user has to be in the group `dialout` (`uucp` on Arch). Programs with tasks are only simulated.
+Open Blink, choose the target ESP32-C3, press Upload and then Connect ESP32-C3. If the board does not answer, hold BOOT, press and let go of RESET, let go of BOOT, and try again. On Linux your user has to be in the group `dialout` (`uucp` on Arch). Programs are loaded into the RAM: code, constants and variables that have a value together can be up to 299 KB. `Ada.Text_IO` writes into a buffer in memory for a debug probe, not to the serial port.
 
 ## Upload to the Pico
 
@@ -103,6 +102,8 @@ GNATprove shows that the lexer (`Tokens`, with `Unicode_Text` and `Unicode_Table
 
 [experiments/native-compiler](experiments/native-compiler/README.md): real Ada Machine programs, built with GNAT-LLVM and run in emulators.
 [experiments/browser-compiler](experiments/browser-compiler/README.md): how the compiler in `compiler/` is built and checked.
+[experiments/runtimes](experiments/runtimes/README.md): how the runtimes and crates get into `compiler/`, and their tests.
+[experiments/esp32c3](experiments/esp32c3/README.md): programs for the ESP32-C3 and their upload, in Espressif's emulator.
 [experiments/serial](experiments/serial/README.md): upload to the Uno with its real bootloaders, and the monitor, in emulators.
 [experiments/libadalang](experiments/libadalang/README.md): Libadalang as WebAssembly, measured for name resolution and refactoring; not used by the page.
 `node test/random-boards.mjs FOLDER` lets boards answer at random and compares the modules `esp` and `devices` with those of another checkout, call by call. `npm test` does it with recorded results; `node test/random-boards.mjs write` renews them after a change that is meant.

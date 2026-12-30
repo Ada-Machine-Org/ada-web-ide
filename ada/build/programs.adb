@@ -246,26 +246,6 @@ package body Programs is
       end return;
    end Places;
 
-   function Is_Tasking (Args : JSON.Value; Data : Bridge.Bytes) return Boolean is
-   begin
-      for Text of To_Map (Args.Get ("texts"), Data) loop
-         Read (Current, Text);
-         for K in 0 .. Count (Current) - 1 loop
-            if Word_At (Current, K) in K_Task | K_Protected | K_Delay | K_Entry | K_Select
-              or else (Word_At (Current, K + 1) = Dot
-                       and then ((Word (K) = "ada"
-                                  and then Word (K + 2)
-                                           in "real_time" | "interrupts" | "synchronous_task_control"
-                                            | "execution_time" | "task_identification")
-                                 or else (Word (K) = "machine" and then Word (K + 2) = "tasking")))
-            then
-               return True;
-            end if;
-         end loop;
-      end loop;
-      return False;
-   end Is_Tasking;
-
    --------------
    -- Problems --
    --------------

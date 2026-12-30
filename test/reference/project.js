@@ -5,7 +5,7 @@
 import { declare, World, PREDEFINED } from '../../src/ada/model.js'
 import { unitOfFile, fileName } from '../../src/platform/names.js'
 import { loaded } from '../../src/platform/alire.js'
-import { TARGETS, INDEX, target, rank, effective, presetCrates } from './targets.js'
+import { TARGETS, INDEX, target, rank, presetCrates } from './targets.js'
 
 const cache = new Map()
 /** Declaration pass, cached by text: most units do not change between two analyses. */
@@ -70,7 +70,7 @@ export function analyse(project, library) {
 
   const real = library.crates.filter(c => !c.index || here.includes(c)), available = new Set(real.map(c => c.name))
   for (const tid of project.targets) {
-    const t = target(tid), prof = effective(t, project.profile)
+    const t = target(tid), prof = project.profile
     const inWorld = c => wanted.has(c.name) && real.includes(c) && (!/_hal$/.test(c.name) || c.index || c.name === t.hal) && !(c.name === 'machine_tasking' && rank(prof) < 1)
     const list = [...units.values()].filter(u => !u.board || u.board === tid)
     const w = new World([...list, ...crateUnits.filter(x => inWorld(x.c)).flatMap(x => x.units)], t)

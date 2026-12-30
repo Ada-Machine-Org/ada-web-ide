@@ -10,8 +10,8 @@ const num = n => n.toLocaleString('en'), bytes = n => `${num(n)} ${n === 1 ? 'by
 /** Something was edited, or built without success, since the figures were made. */
 export const old = (app, tid) => app.stale || app.costs.get(tid)?.old
 
-/** A new build has begun. Figures stay until there are newer ones, unless this target's build is simulated. */
-export function begin(app, real) { app.reading.clear(); for (const [id, c] of app.costs) if (real(id)) c.old = true; else app.costs.delete(id) }
+/** A new build has begun. Figures stay until there are newer ones. */
+export function begin(app) { app.reading.clear(); for (const c of app.costs.values()) c.old = true }
 /** r: result of the compiler, prog: what it compiled, an: the analysis of the same sources. */
 export async function note(app, tid, r, prog, an, alive) {
   app.reading.set(tid, null)
@@ -86,12 +86,12 @@ function tasks(app, c, all, w) {
   return rows.length ? [h('table.cost', { id: 'stacks' }, h('caption', 'Stack of each task, in bytes'), h('thead', h('tr', ['Task', 'Has', 'Needs', fails && 'If a check fails', 'Result', 'Why not certain'].filter(Boolean).map(x => h(/^(Has|Needs|If)/.test(x) ? 'th.n' : 'th', { scope: 'col' }, x)))),
     h('tbody', rows.map(([name, go, x, k]) => h('tr', h('td', go ? h('button.link', { onclick: go }, name) : name), h('td.n', k ? num(k.size) : 'not known'), h('td.n', depth(x)), fails && h('td.n', x.failing ? depth(x.failing) : ''), h('td', { class: k?.fits === 'no' || k?.fits === 'failing' ? 'short' : '' }, k ? FITS[k.fits] : 'not compared'), h('td.dim', reasons(c, x) || (x.failing ? reasons(c, x.failing) : '')))))),
     rows.some(r => r[3]?.fits === 'no') && h('p.note', 'A stack is too small. The program does not notice that: the task overwrites other variables. Give the task a larger Storage_Size, or make its variables smaller.'),
-    h('p.dim.fine', `The needs include what the runtime adds to each task, and ${bytes(saved)} that an interrupt or a change of tasks saves there. Interrupt handlers are not included; they share a stack of their own, which is not compared. Tasks in crates are not listed.`)] : null
+    h('p.dim.fine', `The needs include what the runtime adds to each task${saved ? `, and ${bytes(saved)} that an interrupt or a change of tasks saves there` : ''}. Interrupt handlers are not included; they share a stack of their own, which is not compared. Tasks in crates are not listed.`)] : null
 }
 
 /** The tab "Costs". panel remembers the target that is shown. */
 export function list(app, panel) {
-  const ids = app.project.targets.filter(t => app.costs.has(t)), late = pending(app); if (!ids.length) return late.length ? late : h('p.empty', 'Press Check. The costs are taken from the compiled program, so there are none for simulated builds.')
+  const ids = app.project.targets.filter(t => app.costs.has(t)), late = pending(app); if (!ids.length) return late.length ? late : h('p.empty', 'Press Check. The costs are taken from the compiled program.')
   const tid = ids.includes(panel.costsOf) ? panel.costsOf : ids[0], c = app.costs.get(tid), w = app.analysis().worlds.get(tid), names = new Map(), rows = [], seen = new Set()
   const all = [...keys(w)].filter(([, k]) => c.of.has(k) && !seen.has(k) && seen.add(k)); for (const [s] of all) { const p = path(s).toLowerCase(); names.set(p, (names.get(p) || 0) + 1) }
   const types = s => `(${(s.params || []).map(p => p.unit.tree.toks.slice(...p.type || [0, 0]).map(t => t.s).join('')).join(', ')})`
@@ -101,12 +101,12 @@ export function list(app, panel) {
   }
   const deep = r => !r.x ? -1 : r.x.total ?? Infinity
   rows.sort((a, b) => (deep(a) === deep(b) ? 0 : deep(b) - deep(a)) || !!b.x - !!a.x || a.name.localeCompare(b.name))
-  const main = c.of.get([...keys(w)].find(([s]) => s === s.unit.main && s.kind === 'subprogram')?.[1])?.own[0], most = main && Math.max(main.total ?? 0, main.failing?.total ?? 0), t = target(tid).short, fails = rows.some(r => r.x?.failing)
+  const main = c.of.get([...keys(w)].find(([s]) => s === s.unit.main && s.kind === 'subprogram')?.[1])?.own[0], most = main && Math.max(main.total ?? 0, main.failing?.total ?? 0), t = target(tid).short, fails = rows.some(r => r.x?.failing), table = c.tasks && tasks(app, c, all, w)       // the embedded runtime has its kernel in every program
   const name = r => h('td', h('button.link', { onclick: r.go }, r.name))
   return [late, ids.length > 1 && h('div.monbar', h('div.seg', { role: 'group', 'aria-label': 'Board' }, ids.map(id => h('button', { 'aria-pressed': String(id === tid), onclick: () => { panel.costsOf = id; panel.render() } }, target(id).short)))),
     old(app, tid) && h('p.note', 'Out of date: the source or the settings have changed since this build. Press Check for new figures.'),
-    c.tasks ? tasks(app, c, all, w) : h('p.dim.fine', `The ${t} has ${bytes(c.free)} for the stack. Interrupts come on top of these figures.`),
-    !c.tasks && most > c.free && h('p.note', `The start procedure may need ${bytes(most)} of stack. That is more than there is.`),
+    table || h('p.dim.fine', `The ${t} has ${bytes(c.free)} for the stack. Interrupts come on top of these figures.`),
+    !table && most > c.free && h('p.note', `The start procedure may need ${bytes(most)} of stack. That is more than there is.`),
     h('table.cost', { id: 'costs' }, h('thead', h('tr', ['Subprogram', 'Stack', 'With calls', fails && 'If a check fails', 'Instructions', 'Bytes', 'Deepest path'].filter(Boolean).map((x, i, l) => h(i && i < l.length - 1 ? 'th.n' : 'th', { scope: 'col' }, x)))),
       h('tbody', rows.map(r => r.x ? h('tr', name(r), h('td.n', (r.x.dynamic ? 'at least ' : '') + num(r.x.stack)), h('td.n', depth(r.x)), fails && h('td.n', r.x.failing ? depth(r.x.failing) : ''), h('td.n', num(r.x.instructions)), h('td.n', num(r.x.size)),
         h('td.dim', [r.x.path.slice(1).map(i => c.all[i].title).join(' › '), reasons(c, r.x)].filter(Boolean).join('; '), r.d.inlined && `${r.x.path.length > 1 || r.x.why.length ? '; ' : ''}also ${into(r.d)}`)) :

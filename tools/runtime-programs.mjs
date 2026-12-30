@@ -10,13 +10,15 @@ export const EMPTY = main('', 'null;')
 /** The smallest program in which a task waits. */
 export const TASK = pack('task T;', 'task body T is begin loop delay 1.0; end loop; end T;')
 
+/** An interrupt of the board that the runtime leaves to programs, as Ada.Interrupts.Names has it. */
+const interrupt = 'UART1_Interrupt'
 export const PROGRAMS = {
   tasks: [pack('task T;', idle), pack('task type T; A, B : T;', idle)],
   protected: [pack('protected P is entry Wait; procedure Set; private Ready : Boolean := False; end P;', 'protected body P is entry Wait when Ready is begin Ready := False; end Wait; procedure Set is begin Ready := True; end Set; end P;', 'W.P.Set; W.P.Wait;'),
     pack('protected P is procedure Set; private Ready : Boolean := False; end P;', 'protected body P is procedure Set is begin Ready := True; end Set; end P;', 'W.P.Set;')],
   delay: [main('', 'delay 0.5;')],
   clock: [main('T : Time := Clock;', 'T := T + Milliseconds (5); delay until T;', 'with Ada.Real_Time; use Ada.Real_Time;')],
-  interrupts: [pack('protected P is procedure Handle with Attach_Handler => Ada.Interrupts.Names.UART1_Interrupt_CPU_1; end P;', 'protected body P is procedure Handle is null; end P;', 'null;', '', 'with Ada.Interrupts.Names;')],
+  interrupts: [pack(`protected P is procedure Handle with Attach_Handler => Ada.Interrupts.Names.${interrupt}; end P;`, 'protected body P is procedure Handle is null; end P;', 'null;', '', 'with Ada.Interrupts.Names;')],
   rendezvous: [pack('task T is entry E; end T;', 'task body T is begin loop accept E; end loop; end T;', 'W.T.E;'), pack('protected P is entry E; private Ready : Boolean := False; end P;', 'protected body P is entry E when Ready is begin null; end E; end P;', 'select W.P.E; else null; end select;'), pack('task T;', idle, 'abort W.T;')],
   dynamic: [main('task T; task body T is begin null; end T;', 'null;'), pack('task type T; type Ref is access T;', idle, 'null;', 'R : W.Ref := new W.T;')],
   handler: [main(`Bad : exception; ${N}`, 'if N = 5 then raise Bad; end if;\nexception when Bad => N := 1;')],

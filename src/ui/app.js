@@ -9,6 +9,7 @@ import { SPACE } from '../core/edition.js'
 import { signature, whereIs, declare } from '../ada/model.js'
 import * as R from '../ada/refactor.js'
 import { analyse, docId, docInfo, importProject } from '../platform/project.js'
+import { renewed } from '../platform/renewal.js'
 import { doubtful } from '../platform/program.js'
 import { target, clampProfile, profileLimit, rank, TARGETS } from '../platform/targets.js'
 import { Editor, undoDepth } from './editor.js'
@@ -38,7 +39,7 @@ export class App {
     this.library = library; this.listeners = new Set()
     this.states = new Map(); this.nav = []; this.navAt = -1; this.undoStack = []; this.redoStack = []
     this.session = null                          // while the project is shared: Shared in share.js
-    this.stale = false; this.builds = new Map(); this.costs = new Map(); this.reading = new Map(); this.devices = new Map(); this.paused = false
+    this.stale = false; this.builds = new Map(); this.costs = new Map(); this.reading = new Map(); this.paused = false
   }
   on(f) { this.listeners.add(f) }
   emit(what) { for (const f of this.listeners) f(what) }
@@ -62,7 +63,7 @@ export class App {
   /** base: what the repository or folder holds; settings likewise, null for a project stored nowhere yet. */
   load(project, storage, base = project.docs, settings = this.settingsOf(project)) {
     if (settings && !settings.lock) settings = { ...settings, lock: planned(project) }        // a draft from before crates had sources
-    this.emit('load'); this.stale = false; this.builds.clear(); this.costs.clear(); this.reading.clear(); this.live = new Map(); this.hold = false
+    this.emit('load'); this.stale = false; this.builds.clear(); this.costs.clear(); this.reading.clear(); this.hold = false
     this.project = { ...project, docs: { ...project.docs } }; this.wanted = project.profile
     this.storage = storage; this.base = { ...base }; this.baseSettings = settings
     this.states.clear(); this.nav = []; this.navAt = -1; this.undoStack = []; this.redoStack = []; this.builds.clear(); this.refs = null
@@ -82,6 +83,11 @@ export class App {
     if (s.settings) s.settings.targets = s.settings.targets.filter(target)
     if (!s.project.targets.length) s.project.targets = [TARGETS[0].id]
   }
+  /** Puts present texts for outdated ones of the sample into a project that was kept. -> what to tell the person, or '' */
+  renew(p) {
+    const { docs, boards } = renewed(p.docs, this.sample('climate_station').docs); p.docs = docs
+    return boards.length ? `The Board for the ${boards.map(b => target(b).short).join(' and the ')} is now the one of today's sample: the runtime has changed, and the old one would not compile.` : ''
+  }
   restore() {
     let raw = null, s = null
     try { raw = localStorage.getItem(STORE); s = JSON.parse(raw) } catch { /* blocked or damaged */ }
@@ -89,8 +95,10 @@ export class App {
     this.mark = s?.mark
     try {
       this.dropUnknown(s); if (!s?.project?.docs || !s.project.targets.length) throw new Error('not a project')
+      const boards = this.renew(s.project)
       this.load(s.project, s.storage, s.base, s.settings); this.wanted = s.wanted || s.project.profile
       if (s.doc && s.project.docs[s.doc] !== undefined) this.open(s.doc, null, { focus: false })
+      if (boards) this.onToast?.(boards)
       return true
     } catch (e) {                                // never overwrite work because this version cannot show it
       clearTimeout(this.saving); this.saving = null; console.error(e)

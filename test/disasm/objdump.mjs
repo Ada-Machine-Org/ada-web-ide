@@ -37,7 +37,7 @@ export function* dump(kind, data) {
     for (let i = 0, j; i < all.length; i = j + 1) {
       j = all.indexOf('\n', i); if (j < 0) j = all.length
       const m = /^ *([0-9a-f]+): ((?:[0-9a-f]{2} |[0-9a-f]{4,8} )+)\s*(.*)$/.exec(all.slice(i, j)); if (!m) continue
-      yield { address: parseInt(m[1], 16), bytes: m[2].replace(/ /g, '').length / 2, text: plain(m[3]), ...(/^\.(word|short|byte)\b/.test(m[3]) || kind === 'avr' && !/\t/.test(all.slice(i, j)) ? { data: true } : {}) }
+      yield { address: parseInt(m[1], 16), bytes: m[2].replace(/ /g, '').length / 2, text: plain(m[3]), ...(/^\.(word|short|byte)\b/.test(m[3]) || !/\t/.test(all.slice(i, j)) ? { data: true } : {}) }
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 }

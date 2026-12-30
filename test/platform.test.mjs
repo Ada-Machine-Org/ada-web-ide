@@ -28,7 +28,7 @@ test('layout waits while the text does not parse, and leaves the gap at the curs
   const s = 'procedure Main is\nbegin\n   null;\n   \nend Main;\n', at = s.indexOf('\n   \n') + 4; assert.ok(applyEdits(s, formatEdits(s, 79, at)).includes('null;\n   \n'))
 })
 test('the runtime is what all selected targets support', () => {
-  assert.equal(clampProfile('embedded', ['pico']), 'embedded'); assert.equal(clampProfile('embedded', ['pico', 'esp32c3']), 'light-tasking'); assert.equal(clampProfile('embedded', ['pico', 'esp32c3', 'uno']), 'light')
+  assert.equal(clampProfile('embedded', ['pico']), 'embedded'); assert.equal(clampProfile('embedded', ['pico', 'esp32c3']), 'embedded'); assert.equal(clampProfile('embedded', ['pico', 'esp32c3', 'uno']), 'light')
   assert.equal(profileLimit(['pico', 'uno']).by.id, 'uno'); assert.equal(profileLimit(['pico']).by, null)
   assert.ok(!presetCrates(['pico', 'uno'], 'light').includes('machine_tasking'))
 })

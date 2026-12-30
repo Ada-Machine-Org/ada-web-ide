@@ -26,8 +26,8 @@ package body Stack_Flow with SPARK_Mode => Off is
    --  What is known about a register. Thumb and RISC-V registers have 32 bits, AVR registers 8.
    --  Stack: the entry value of the stack pointer plus Amount. Low, High: a byte of such a sum. After "subtract low
    --  byte", Low and High disagree until the high byte is done too; Pending is the low byte of what was added.
-   --  Back: the return address. Only on RISC-V: Near is the address Amount plus something unknown, Entry_Of a word
-   --  loaded from such an address, plus Pending. Where Fixed is the sum of an address and an index, Pending is the
+   --  Back: the return address. Near: the address Amount plus something unknown; on Thumb it is still in the subprogram,
+   --  which begins at Amount. Only on RISC-V: Entry_Of is a word loaded from an address that is Near, plus Pending. Where Fixed is the sum of an address and an index, Pending is the
    --  address.
    type Kinds is (Unknown, Fixed, Stack, Low, High, Back, Near, Entry_Of);
    type Value is record
@@ -175,9 +175,14 @@ package body Stack_Flow with SPARK_Mode => Off is
          end if;
       end Note_Depth;
 
-      --  Near the table, for an address in it; else unknown. AVR and Thumb have neither.
+      --  RISC-V: Near the table, for an address in it. Thumb: Near the subprogram, for an address in it: the division
+      --  of the runtime works out where to jump into its own steps. Else unknown, as always on AVR.
       function Table_Of (V : Value) return Value is
-        (if V.Kind = Near then V elsif V.Kind = Fixed and then V.Pending /= 0 then (Near, V.Pending, 0) else (others => <>));
+        (if V.Kind = Near then V
+         elsif Processor = Thumb
+         then (if V.Kind = Fixed and then Inside (To_Word (V.Amount)) then (Near, To_Integer (Self.Address), 0)
+               else (others => <>))
+         elsif V.Kind = Fixed and then V.Pending /= 0 then (Near, V.Pending, 0) else (others => <>));
 
       --  What holds on both paths. Two selectors, known or not, still select from the same table.
       procedure Join (Into : in out State; From : State) is
@@ -320,10 +325,11 @@ package body Stack_Flow with SPARK_Mode => Off is
 
          function Plus (X, Y : Value) return Value is
            (if X.Kind in Fixed | Stack and then Y.Kind = Fixed then (X.Kind, Sum (X.Amount, Y.Amount), 0)
-            elsif X.Kind = Fixed and then Y.Kind = Stack then (Stack, Sum (X.Amount, Y.Amount), 0) else (others => <>));
+            elsif X.Kind = Fixed and then Y.Kind = Stack then (Stack, Sum (X.Amount, Y.Amount), 0)
+            elsif X.Kind = Near and then Y.Kind = Fixed then X else (others => <>));
          function Minus (X, Y : Value) return Value is
            (if X.Kind in Fixed | Stack and then Y.Kind = Fixed then (X.Kind, Difference (X.Amount, Y.Amount), 0)
-            else (others => <>));
+            elsif X.Kind = Near and then Y.Kind = Fixed then X else (others => <>));
          function Number (N : Integer) return Value is ((Fixed, N, 0));
 
          procedure Forget (First, Last : Natural) is
@@ -347,6 +353,7 @@ package body Stack_Flow with SPARK_Mode => Off is
             case V.Kind is
                when Back   => null;
                when Fixed  => Jump (To_Word (V.Amount) and not 1, S);
+               when Near   => Switch (S);
                when others =>
                   if Table then
                      Switch (S);
@@ -919,6 +926,11 @@ package body Stack_Flow with SPARK_Mode => Off is
          procedure Load (Rd, Base, Displacement : Integer) is
             V : constant Value := Table_Of (Get (Base));
          begin
+            --  The kernel's change of tasks: a task saves its stack pointer here and has it again when it goes on. So this
+            --  takes nothing on its stack.
+            if Rd = Pointer and then Named = "__gnat_context_switch" then
+               return;
+            end if;
             Set (Rd, (if V.Kind = Near then (Entry_Of, Sum (V.Amount, Displacement), 0) else (others => <>)));
          end Load;
 

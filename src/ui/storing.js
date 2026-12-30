@@ -55,6 +55,7 @@ function tokenField(host) {
 async function open(app, was, place, root, name, storage, job) {
   const store = new Storage(place, root, name), o = await store.open(); if (!Object.keys(o.project.docs).length) throw new StoreProblem('missing', 'There are no Ada packages here that the IDE can open.')
   o.project.profile = clampProfile(o.project.profile, o.project.targets); job?.stop()
+  const boards = app.renew(o.project); if (boards) o.notes.unshift(boards)
   const show = () => {
     app.load(o.project, { v: 1, root, ...storage }, o.base, o.settings); adopt(app, app.storage, store); if (storage.key) folder.keep(storage.key, place.handle).catch(() => {})
     if (o.notes.length) setTimeout(() => dialog(`${o.project.name} is open`, () => [h('p', 'Some things need your attention:'), h('ul', o.notes.slice(0, 12).map(n => h('li', n)))], [{ label: 'Close', primary: true }])); else toast(`${o.project.name} is open.`)

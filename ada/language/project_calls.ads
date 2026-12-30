@@ -17,7 +17,6 @@ with JSON;
 --    Name         Arguments                      JSON value          Integers
 --    platform     { profiles, targets, index }   null                -
 --    limit        target, ...                    [rank, target]      -
---    effective    target, profile                profile             -
 --    preset       [target, ...], profile         [crate, ...]        -
 --    library      crate, ...                     null                -
 --    clashes      name, [doc, ...], [[crate,     [[doc, crate,       -

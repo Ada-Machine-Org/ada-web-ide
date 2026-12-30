@@ -412,27 +412,23 @@ package body Plans is
       return Files;
    end Used;
 
-   --  Without tasks, protected objects or Ada.Real_Time nothing starts the kernel. Its library would still replace the
-   --  secondary stack by that of a task that does not exist. So such programs get what the kit without tasks has.
-   --
-   --  GNAT LLVM numbers the alias tags of a type anew in every unit. Compared across units they say that a store and a
-   --  load of one object are unrelated, and the store is lost. Hence -enable-tbaa=false.
+   --  -enable-tbaa=false: until December 2026 GNAT LLVM numbered the alias tags of a type anew in every unit. Compared
+   --  across units they said that a store and a load of one object are unrelated, and the store was lost. Now each unit
+   --  has tags of its own. The option stays, because programs have only been tested with it.
    procedure Start_Linking (P : in out Plan; Step : JSON.Value) is
-      K       : constant JSON.Value := Description (P.K);
-      Runtime : constant JSON.Value := Description (if P.Has_Kernel then P.K else Without_Tasks (P.K));
-      Args    : constant JSON.Value := List ("--gc-sections");
-      Files   : constant JSON.Value := New_Array;
+      K     : constant JSON.Value := Description (P.K);
+      Args  : constant JSON.Value := List ("--gc-sections");
+      Files : constant JSON.Value := New_Array;
    begin
       for F of Used (P) loop
          Files.Append (+F);
       end loop;
-      Append_All (Args, Runtime.Get ("link"));
+      Append_All (Args, K.Get ("link"));
       Append_All (Args, List ("--lto-O2 -mllvm -enable-tbaa=false -mllvm -stack-size-section"));
       Args.Append (+("-plugin-opt=mcpu=" & K.Str ("cpu")));
-      Append_All (Args, K.Get ("start"));
       Append_All (Args, Files);
       Append_All (Args, List ("--start-group"));
-      Append_All (Args, Runtime.Get ("libs"));
+      Append_All (Args, K.Get ("libs"));
       Append_All (Args, List ("--end-group -o /main.elf"));
       Say (Step, "Link");
       Step.Set ("phase", "link");

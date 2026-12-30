@@ -13,6 +13,9 @@ package Fixes is
    --  Where the crates of that commit are after ada-machine.sh has fetched them, from the folder of the project
    Folder     : constant String := "ada-machine/ada-machine-spikes/";
 
+   --  To be raised with every change to the patches, so that ada-machine.sh fetches and patches the crates again
+   Revision   : constant String := "2";
+
    Range_Own  : constant String := "~0.1.0-dev";      --  the crates' own version; see Manifests
 
    LF : constant Character := ASCII.LF;
@@ -195,5 +198,112 @@ package Fixes is
      "    procedure Sleep_Idle" & LF &
      "      with Inline_Always,       --  SLEEP (idle); wakes on any IRQ" & LF &
      "           Global => (In_Out => ATmega328P_PAC.Sleep.SMCR);" & LF;
+
+   --  experiments/native-compiler/bme280-pressure.patch: without it the Uno computes wrong air pressures
+   Pressure : constant String :=
+     "diff --git a/ada-machine-spikes/bme280/src/bme280.adb b/ada-machine-spikes/bme280/src/bme280.adb" & LF &
+     "index 4c28e28..7406c62 100644" & LF &
+     "--- a/ada-machine-spikes/bme280/src/bme280.adb" & LF &
+     "+++ b/ada-machine-spikes/bme280/src/bme280.adb" & LF &
+     "@@ -113,7 +113,6 @@ is" & LF &
+     "    --  'Base, not the subtype: Hectopascal's own range (300.00 .. 1100.00)" & LF &
+     "    --  does not include the 0.01 unit value itself." & LF &
+     "    One_Cent : constant Celsius'Base     := 0.01;" & LF &
+     "-   One_Pa   : constant Hectopascal'Base := 0.01;" & LF &
+     "    One_RH   : constant Percent_RH'Base  := 0.01;" & LF &
+     " " & LF &
+     "    --  Operations -----------------------------------------------------" & LF &
+     "@@ -321,7 +320,8 @@ is" & LF &
+     "       H_Cent  := Clamp ((ASR (VH, 12) * 100 + 512) / 1_024, 0, 10_000);" & LF &
+     " " & LF &
+     "       Result.Temperature := Celsius     (One_Cent * Integer (T_Cents));" & LF &
+     "-      Result.Pressure    := Hectopascal (One_Pa   * Integer (P_Pa));" & LF &
+     "+      --  Integer has 16 bits on AVR, too few for a pressure in Pa." & LF &
+     "+      Result.Pressure    := Hectopascal (Hectopascal'Base (P_Pa) / 100);" & LF &
+     "       Result.Humidity    := Percent_RH  (One_RH   * Integer (H_Cent));" & LF &
+     "    end Measure;" & LF &
+     " " & LF;
+
+   --  The files of data/crates/esp32c3_hal: the clock that ada-machine's esp32c3_hal lacks
+   ESP_Clock : constant String :=
+     "diff --git a/ada-machine-spikes/esp32c3_hal/src/esp32c3-clock.adb b/ada-machine-spikes/esp32c3_hal/src/esp32c3-clock.adb" & LF &
+     "new file mode 100644" & LF &
+     "--- /dev/null" & LF &
+     "+++ b/ada-machine-spikes/esp32c3_hal/src/esp32c3-clock.adb" & LF &
+     "@@ -0,0 +1,21 @@" & LF &
+     "+--  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception" & LF &
+     "+with ESP32C3_PAC.SYSTIMER; use ESP32C3_PAC.SYSTIMER;" & LF &
+     "+with Interfaces; use Interfaces;" & LF &
+     "+" & LF &
+     "+package body ESP32C3.Clock" & LF &
+     "+  with SPARK_Mode => Off" & LF &
+     "+is" & LF &
+     "+   function Now return Ticks is" & LF &
+     "+      Op, Hi, Lo : Unsigned_32;" & LF &
+     "+   begin" & LF &
+     "+      --  The timer copies its count when asked to, and says when the copy is complete." & LF &
+     "+      UNIT0_OP := UNIT0_OP_UPDATE;" & LF &
+     "+      loop" & LF &
+     "+         Op := UNIT0_OP;" & LF &
+     "+         exit when (Op and UNIT0_OP_VALUE_VALID) /= 0;" & LF &
+     "+      end loop;" & LF &
+     "+      Hi := UNIT0_VALUE_HI;" & LF &
+     "+      Lo := UNIT0_VALUE_LO;" & LF &
+     "+      return Ticks (Shift_Left (Unsigned_64 (Hi and 16#F_FFFF#), 32) or Unsigned_64 (Lo));" & LF &
+     "+   end Now;" & LF &
+     "+end ESP32C3.Clock;" & LF &
+     "diff --git a/ada-machine-spikes/esp32c3_hal/src/esp32c3-clock.ads b/ada-machine-spikes/esp32c3_hal/src/esp32c3-clock.ads" & LF &
+     "new file mode 100644" & LF &
+     "--- /dev/null" & LF &
+     "+++ b/ada-machine-spikes/esp32c3_hal/src/esp32c3-clock.ads" & LF &
+     "@@ -0,0 +1,19 @@" & LF &
+     "+--  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception" & LF &
+     "+--" & LF &
+     "+--  Reads the system timer, which runs from reset on and is left as it is." & LF &
+     "+--  An addition to ada-machine's esp32c3_hal, which has no clock of its own." & LF &
+     "+with ESP32C3_PAC.SYSTIMER;" & LF &
+     "+" & LF &
+     "+package ESP32C3.Clock" & LF &
+     "+  with Preelaborate, SPARK_Mode" & LF &
+     "+is" & LF &
+     "+   type Ticks is mod 2**52;" & LF &
+     "+   Ticks_Per_Second : constant := 16_000_000;" & LF &
+     "+" & LF &
+     "+   --  Reading takes a write to UNIT0_OP, which only copies the count. SPARK has no way to say that of a function," & LF &
+     "+   --  so the body is outside of it." & LF &
+     "+   function Now return Ticks" & LF &
+     "+     with Volatile_Function," & LF &
+     "+          Global => (Input => (ESP32C3_PAC.SYSTIMER.UNIT0_OP, ESP32C3_PAC.SYSTIMER.UNIT0_VALUE_HI," & LF &
+     "+                               ESP32C3_PAC.SYSTIMER.UNIT0_VALUE_LO));" & LF &
+     "+end ESP32C3.Clock;" & LF &
+     "diff --git a/ada-machine-spikes/esp32c3_pac/src/esp32c3_pac-systimer.ads b/ada-machine-spikes/esp32c3_pac/src/esp32c3_pac-systimer.ads" & LF &
+     "new file mode 100644" & LF &
+     "--- /dev/null" & LF &
+     "+++ b/ada-machine-spikes/esp32c3_pac/src/esp32c3_pac-systimer.ads" & LF &
+     "@@ -0,0 +1,24 @@" & LF &
+     "+--  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception" & LF &
+     "+--" & LF &
+     "+--  ESP32-C3 system timer, base 16#6002_3000#: unit 0, as far as reading the time needs it." & LF &
+     "+--  It counts at 16 MHz from reset on, whatever the processor's clock is" & LF &
+     "+--  (ESP32-C3 Technical Reference Manual, chapter ""System Timer"")." & LF &
+     "+with System;" & LF &
+     "+with System.Storage_Elements; use System.Storage_Elements;" & LF &
+     "+with Interfaces; use Interfaces;" & LF &
+     "+" & LF &
+     "+package ESP32C3_PAC.SYSTIMER" & LF &
+     "+  with Preelaborate, SPARK_Mode" & LF &
+     "+is" & LF &
+     "+   Base : constant System.Address := System'To_Address (16#6002_3000#);" & LF &
+     "+" & LF &
+     "+   UNIT0_OP : Unsigned_32" & LF &
+     "+     with Volatile, Async_Readers, Async_Writers, Volatile_Full_Access, Size => 32, Address => Base + 16#04#;" & LF &
+     "+   UNIT0_OP_VALUE_VALID : constant := 2**29;" & LF &
+     "+   UNIT0_OP_UPDATE      : constant := 2**30;" & LF &
+     "+" & LF &
+     "+   UNIT0_VALUE_HI : Unsigned_32" & LF &
+     "+     with Volatile, Async_Writers, Volatile_Full_Access, Size => 32, Address => Base + 16#40#;" & LF &
+     "+   UNIT0_VALUE_LO : Unsigned_32" & LF &
+     "+     with Volatile, Async_Writers, Volatile_Full_Access, Size => 32, Address => Base + 16#44#;" & LF &
+     "+end ESP32C3_PAC.SYSTIMER;" & LF;
 
 end Fixes;

@@ -6,31 +6,19 @@ import { stackFrames, segments, flat, uf2, hex, checkBoot2 } from './image.js'
 import { fileName } from '../../src/platform/names.js'
 import { load } from '../../src/core/ada.js'
 
-// 32-bit loads and stores are atomic on this core, which LLVM assumes only when told so.
-const PICO = {
-  board: 'pico', triple: 'thumbv6m-none-eabi', cpu: 'cortex-m0plus', features: ['-matomics-32'], flags: ['-Os'], rtsFlags: ['-O2', '-gnatp', '-gnatn2'],
-  stack: 2048,                                     // what common-ROM.ld reserves for the main program
-  link: ['-L/ld', '-T/ld/common-ROM.ld', '--defsym=__aeabi_unwind_cpp_pr0=0', '--defsym=__aeabi_unwind_cpp_pr1=0'],   // no exceptions are propagated
-  start: ['/ld/start-rom.o', '/ld/boot2-w25qxx.o'], libs: ['/ld/libgnat.a', '/ld/libgcc.a', '/ld/libc.a'],
-}
-// Tasking: its library comes first, because it replaces a few parts of the plain one.
+// The kits have changed since: they are those of ada/build/kits.adb, written down a second time.
+const memory = (stack, flash) => [`--defsym=__stack_size=${stack}`, '--defsym=__heap_reserve=0', ...(flash ? [`--defsym=__flash_size=${flash}`] : [])]
+const pico = (runtime, stack, more = {}, link = []) => ({ board: 'pico', runtime, ...more, triple: 'thumbv6m-none-eabi', cpu: 'cortex-m0plus', features: ['-matomics-32'], flags: ['-Os'], stack, link: ['-L/ld', '-T/ld/rp2040.ld', ...memory(stack, '2048K'), '--defsym=__boot2=__boot2_w25q080_div2', ...link], libs: [...(more.tasks ? ['/ld/libgnarl.a'] : []), '/ld/libgnat.a'] })
+const esp32c3 = (runtime, stack, more = {}, link = []) => ({ board: 'esp32c3', runtime, ...more, triple: 'riscv32-none-elf', cpu: 'generic-rv32', features: ['-march=rv32imc_zicsr', '-mabi=ilp32', '-mforced-atomics'], flags: ['-Os'], stack, link: ['-L/ld', '-T/ld/esp32c3-ram.ld', ...memory(stack, '4M'), ...link], libs: [...(more.tasks ? ['/ld/libgnarl.a'] : []), '/ld/libgnat.a'] })
+const tables = ['--undefined=first_thread_table', '--undefined=__gnat_running_thread_table'], tasks = { tasks: true }
 /** What the browser can build for: a board with one runtime. Each has its own library, <name>.pack.gz in compiler/. */
 export const KITS = {
-  pico: PICO,
-  'pico-tasking': { ...PICO, tasks: true, link: [...PICO.link, '--undefined=first_thread_table', '--undefined=__gnat_running_thread_table'], libs: ['/ld/libgnarl.a', ...PICO.libs] },
-  uno: {
-    board: 'uno', triple: 'avr', cpu: 'atmega328p', flags: ['-Os', '-gnatp', '-gnatec=/rts/gnat.adc'],
-    rtsFlags: ['-Os', '-gnatp', '-gnatVn', '-gnatn2', '-gnateDMCU=atmega328p', '-gnatec=/rts/gnat.adc'],
-    link: ['-T/ld/avr5.ld'], start: ['/ld/crtatmega328p.o', '/ld/ada_u32_img.o', '/ld/sei.o'], libs: ['/ld/libgnat.a', '/ld/libgcc.a', '/ld/libc.a', '/ld/libm.a', '/ld/libatmega328p.a'],
-  },
-  // The boot ROM loads the whole program into RAM (experiments/esp32c3). Its core has no atomic instructions; plain loads and stores are atomic there.
-  esp32c3: {
-    board: 'esp32c3', triple: 'riscv32-unknown-none-elf', cpu: 'generic-rv32', features: ['-mm', '-mc', '-mforced-atomics'], flags: ['-Os'], rtsFlags: ['-O2', '-gnatp', '-gnatn2'],
-    stack: 8192, link: ['-T/ld/esp32c3-ram.ld'], start: ['/ld/start.o'], libs: ['/ld/libgnat.a', '/ld/libgcc.a'],
-  },
+  pico: pico('light_rp2040', 4096), 'pico-tasking': pico('light_tasking_rp2040', 4096, tasks, tables), 'pico-embedded': pico('embedded_rp2040', 8192, tasks, [...tables, '--target2=rel']),
+  uno: { board: 'uno', runtime: 'light_avr', triple: 'avr', cpu: 'atmega328p', flags: ['-Os'], link: ['-L/ld', '-T/ld/avr.ld', ...memory(0)], libs: ['/ld/libgnat.a'] },
+  esp32c3: esp32c3('light_esp32c3', 4096), 'esp32c3-tasking': esp32c3('light_tasking_esp32c3', 4096, tasks), 'esp32c3-embedded': esp32c3('embedded_esp32c3', 8192, tasks, ['--eh-frame-hdr', '-T/ld/eh-frame-symbols.ld']),
 }
-/** The kit for a target of the IDE under a runtime profile, or null: the compiler has no runtime for the others yet. */
-export const kitFor = (target, profile) => ({ 'pico/light': 'pico', 'pico/light-tasking': 'pico-tasking', 'uno/light': 'uno', 'esp32c3/light': 'esp32c3' })[`${target}/${profile}`] || null
+/** The kit for a target of the IDE under a runtime profile, or null if the target cannot have it. */
+export const kitFor = (target, profile) => ({ 'pico/light': 'pico', 'pico/light-tasking': 'pico-tasking', 'pico/embedded': 'pico-embedded', 'uno/light': 'uno', 'esp32c3/light': 'esp32c3', 'esp32c3/light-tasking': 'esp32c3-tasking', 'esp32c3/embedded': 'esp32c3-embedded' })[`${target}/${profile}`] || null
 const dec = new TextDecoder()
 export const compileArgs = (b, flags, path, more = []) => [`--target=${b.triple}`, `-mcpu=${b.cpu}`, ...(b.features || []), '-c', '-emit-llvm', ...flags, '-nostdinc', '-I/app', ...more, '-I/lib', '-I/rts', path]
 /** Units an .ali file says are used: names of the files to compile for them. */
@@ -107,8 +95,10 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   if (broken) throw broken
   const blame = p => p.catch(e => {
     const x = e.tool && explain(e.out, app); if (x) { note(x); throw new CompileError(problems) }
+    const own = /not enough memory: reduce the stacks/.test(e.out || '') ? 'The variables and stacks of the program need more RAM than there is.' : /too large for Memory=ram/.test(e.out || '') ? 'The program needs more RAM than the board can load a program into.' : /the program is larger than the/.test(e.out || '') ? 'The program needs more flash than there is.' : ''      // the checks of the linker scripts
     const over = [...(e.out || '').matchAll(/will not fit in region '(\w+)': overflowed by (\d+) bytes/g)].map(m => [/data|ram/.test(m[1]) ? 'RAM' : 'flash', +m[2]])
     if (over.length) { const [what, n] = over.sort((a, b) => b[1] - a[1])[0]; throw new Misfit(`The program needs ${n.toLocaleString('en')} bytes more ${what} than there are.`) }
+    if (own) throw new Misfit(own)
     const missing = [...new Set([...(e.out || '').matchAll(/undefined symbol: (\S+)/g)].map(m => m[1]))]
     if (missing.length) throw new Misfit(missing.some(s => /^__(sync|atomic)_/.test(s)) ? 'The program uses Atomic objects in a way this processor cannot do.' : `The library for this board does not contain ${missing.slice(0, 3).map(s => s.replace(/^_ada_/, '').replace(/(?<=\w)__/g, '.')).join(', ')}, which the program uses.`, 'Not available on this board')
     throw e
@@ -122,17 +112,16 @@ export async function build({ kit, app, library, exec, step = () => {}, main = '
   const bm = await tool('gnat1', compileArgs(b, ['-g', '-gnatA', '-gnatws', ...b.flags.slice(0, 2)], '/b__main.adb'), { ...inputs, ...bound.files }, ['/b__main.bc'])
   objects.set('/b__main.bc', bm.files['/b__main.bc']); times.bind = performance.now() - t1
 
-  // Without tasks, protected objects or Ada.Real_Time nothing starts the kernel. Its library would still replace the secondary stack by that of a task that does not exist.
-  const { link, libs } = b.tasks && !tasks ? PICO : b
+  const { link, libs } = b
   const used = new Set(['/b__main.bc']), use = n => { const base = '/' + n.slice(0, -4); if (used.has(base + '.bc') || !objects.has(base + '.bc')) return; used.add(base + '.bc'); needs(alis[base + '.ali']).forEach(use) }
   use(main + '.adb')
   // Sorted: units finish in any order, and the image must not depend on it.
   step('Link'); const t2 = performance.now()
   // GNAT LLVM numbers the alias tags of a type anew in every unit. Compared across units they say that a store and a load of one object are unrelated, and the store is lost.
-  const elf = (await blame(tool('ld.lld', ['--gc-sections', ...link, '--lto-O2', '-mllvm', '-enable-tbaa=false', '-mllvm', '-stack-size-section', `-plugin-opt=mcpu=${b.cpu}`, ...b.start, ...[...used].sort(), '--start-group', ...libs, '--end-group', '-o', '/main.elf'], Object.fromEntries([...objects].filter(([f]) => used.has(f))), ['/main.elf']))).files['/main.elf']
+  const elf = (await blame(tool('ld.lld', ['--gc-sections', ...link, '--lto-O2', '-mllvm', '-enable-tbaa=false', '-mllvm', '-stack-size-section', `-plugin-opt=mcpu=${b.cpu}`, ...[...used].sort(), '--start-group', ...libs, '--end-group', '-o', '/main.elf'], Object.fromEntries([...objects].filter(([f]) => used.has(f))), ['/main.elf']))).files['/main.elf']
   times.link = performance.now() - t2; times.all = performance.now() - t0
   const segs = segments(elf), done = { elf, frames: stackFrames(elf), stack: b.stack ?? null, tasks, units: used.size, times, memory, problems }
-  if (board === 'esp32c3') { const image = (await load('esp')).exchange('image', null, elf).data; return { ...done, image, file: image, name: 'main.bin', flash: image.length, ram: segs.reduce((s, x) => s + x.memsz, 0) } }
+  if (board === 'esp32c3') { const image = (await load('esp')).exchange('image', null, elf).data; return { ...done, image, file: image, name: 'main.bin', flash: image.length, ram: segs.filter(x => x.vaddr >= 0x3fc80000 && x.vaddr < 0x3fd80000).reduce((s, x) => Math.max(s, x.vaddr - 0x3fc80000 + x.memsz), 0) } }
   const image = flat(segs)
   if (board === 'pico' && !checkBoot2(image)) throw new Error('boot2 checksum is wrong: the Pico would not start this image')
   const flash = segs.reduce((s, x) => s + x.data.length, 0), ram = segs.filter(x => board === 'pico' ? x.vaddr >= 0x20000000 : x.vaddr >= 0x800000).reduce((s, x) => s + x.memsz, 0)

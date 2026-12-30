@@ -59,6 +59,8 @@ package body Images is
       end return;
    end Segments;
 
+   Max_Flash : constant := 2**24;                 --  more than any of the boards has
+
    --  The bytes in flash from the first segment to the last, with zeros between them. The caller frees them.
    function Flat (Elf : Bytes; Parts : Segment_Vectors.Vector) return Bytes_Access is
       First : Unsigned_32 := Unsigned_32'Last;
@@ -73,6 +75,8 @@ package body Images is
       end loop;
       if Last <= First then
          raise Constraint_Error with "the program is empty";
+      elsif Last - First > Max_Flash then
+         raise Constraint_Error with "the linker put a part of the program where nothing loads it";
       end if;
       Image := new Bytes'(1 .. Natural (Last - First) => 0);
       for S of Parts loop
@@ -191,13 +195,19 @@ package body Images is
       Flash, RAM  : JSON.Number := 0.0;
       Image, File : Bytes_Access;
 
-      --  Where the RAM begins in the addresses of the linker. All of a program for the ESP32-C3 lies there.
+      --  Where the RAM begins in the addresses of the linker. All of a program for the ESP32-C3 lies there. That chip has
+      --  the same RAM at two addresses, for data and for instructions. The linker script leaves gaps at one where
+      --  something lies at the other, so what the program takes is the end of its data.
       RAM_At : constant Unsigned_32 :=
-        (if Board = "pico" then 16#2000_0000# elsif Board = "uno" then 16#80_0000# else 0);
+        (if Board = "pico" then 16#2000_0000# elsif Board = "uno" then 16#80_0000# else 16#3FC8_0000#);
    begin
       for S of Parts loop
          Flash := Flash + JSON.Number (S.Size);
-         if S.Address >= RAM_At then
+         if Board = "esp32c3" then
+            if S.Address in RAM_At .. RAM_At + 2**20 then
+               RAM := JSON.Number'Max (RAM, JSON.Number (S.Address - RAM_At + S.Memory));
+            end if;
+         elsif S.Address >= RAM_At then
             RAM := RAM + JSON.Number (S.Memory);
          end if;
       end loop;

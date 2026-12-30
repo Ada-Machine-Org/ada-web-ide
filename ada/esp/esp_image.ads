@@ -17,7 +17,7 @@ package Esp_Image with SPARK_Mode is
    Max_Elf : constant := 2**27;                 --  bytes of an ELF file
 
    --  The bytes that an image may have more than the ELF file: for its header, the heads of up to 16 segments, what
-   --  fills them up, the checksum and the digest. Enough if the segments do not overlap in the file.
+   --  fills them up, the checksum and the digest. Enough if the sections do not overlap in the file.
    More : constant := 1024 + 32;
 
    type Results is
@@ -27,7 +27,7 @@ package Esp_Image with SPARK_Mode is
       Wrong_Count,                              --  no parts, or more than 16
       Contradictory);                           --  the file is cut off, or its parts overlap
 
-   --  Image (1 .. Length) is the image. Each part of the program goes to its physical address. Memory that the file
+   --  Image (1 .. Length) is the image. Each section of the program goes to its address. Memory that the file
    --  only reserves (.bss) is not in the image; the start code of the program has to clear it.
    --  Entry_Point is the address where the program begins, Segments how many parts are loaded; with Wrong_Count too.
    procedure Build

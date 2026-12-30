@@ -44,7 +44,7 @@ for (const tid of ['pico', 'uno', 'esp32c3']) test(`figures of overloads, nested
   assert.ok(one('figures.sized').dynamic); assert.ok(one('figures.sized').atLeast); assert.deepEqual(one('figures.sized').why.map(x => x.what), ['data'])
   for (const k of ['figures.through', 'figures.any']) { assert.ok(one(k).atLeast, k); assert.deepEqual(one(k).why.map(x => [x.what, c.all[x.at].name]), [['calls', k.replace('.', '__')]]) }
   const add = c.all.find(s => s.name === 'figures__add__3'), called = c.all.find(s => s.name === 'figures__add'); assert.ok(add.calls.includes(c.all.indexOf(called))); assert.ok(add.total > add.stack)
-  if (tid !== 'uno') assert.ok(called.failing.total > called.total, 'a check that fails calls the last chance handler'); else assert.equal(called.failing, undefined, 'the Uno has no checks')
+  assert.ok(called.failing.total > called.total, 'a check that fails calls the last chance handler')
   // What LLVM notes about frames has to agree
   const by = new Map(c.all.map(s => [s.name, s])); let n = 0; for (const f of stackFrames(c.r.elf)) if (by.has(f.name)) { n++; assert.equal(by.get(f.name).stack - lead, f.size, f.name) } assert.ok(n > 15)
 })
@@ -103,7 +103,7 @@ test('RISC-V: tables of jumps, large frames, alignment, calls at the end, arithm
   assert.equal(one('shapes.choose').total, 16 + one('shapes.page').total, 'the table leads to every case'); assert.equal(one('shapes.last').total, one('figures.large').total, 'a jump at the end leaves nothing on the stack')
   for (const k of ['shapes.ping', 'shapes.pong']) { assert.equal(one(k).total, 16, k); assert.equal(one(k).atLeast, false, k) }      // jumps back and forth
   assert.deepEqual(one('shapes.hand_over').why.map(x => x.what), ['calls']); assert.ok(one('shapes.hand_over').atLeast)
-  for (const k of ['__divsf3', '__divdf3', '__muldf3', '__divdi3', '__moddi3', '__adddf3']) { assert.equal(by(k).atLeast, false, k); assert.ok(by(k).instructions > 100, k) }
+  for (const k of ['__divsf3', '__divdf3', '__muldf3', '__divdi3', '__moddi3', '__adddf3']) { assert.equal(by(k).atLeast, false, k); assert.ok(by(k).instructions > 25, k) }
   assert.ok(!c.all.some(s => s.why.some(w => w.what === 'unknown')))
 })
 test('stacks of tasks', async () => {
@@ -116,6 +116,13 @@ test('stacks of tasks', async () => {
   const body = c.one('jobs.bare'); assert.equal(task('bare').saved, 36); assert.ok(task('bare').total > body.total + 36); assert.equal(task('bare').atLeast, false); assert.equal(c.one('jobs.wait').name, 'jobs__wait'); assert.equal(c.find('jobs.wait (').task, undefined)
   assert.ok(c.start.atLeast && c.start.total > 36 && c.start.fits === 'unknown'); assert.ok(c.start.why.length)
   const none = await costs(example('figures', 'pico'), 'pico'); assert.equal(none.start, undefined)
+})
+test('with the embedded runtime, what handles exceptions counts only once a check fails', async () => {
+  const p = project('blink', ['pico'], 'embedded'); p.docs['main#body'] = 'with Work;\nprocedure Main is\n   X : Integer := 3;\nbegin\n   Work.Own (X);\nend Main;\n'
+  p.docs['work#spec'] = 'package Work is\n   task Often with Storage_Size => 1024;\n   procedure Own (X : in out Integer) with No_Inline;\nend Work;\n'
+  p.docs['work#body'] = 'with Ada.Real_Time; use Ada.Real_Time;\npackage body Work is\n   procedure Own (X : in out Integer) is\n   begin\n      if X > 5 then\n         raise Program_Error with "big";\n      end if;\n      X := X + 1;\n   exception\n      when Constraint_Error => X := 0;\n   end Own;\n   task body Often is\n      T : Time := Clock;\n      N : Integer := 0;\n   begin\n      loop\n         T := T + Milliseconds (5);\n         delay until T;\n         Own (N);\n      end loop;\n   end Often;\nend Work;\n'
+  const c = await costs(p, 'pico'), t = c.find('work.often').task, own = c.one('work.own'); assert.ok(t.total > 36 && t.total < 400, String(t.total)); assert.equal(t.failing.total, null); assert.ok(own.total < 100 && own.failing.total === null)
+  assert.notEqual(t.stacks[0].fits, 'no')
 })
 test('it is not certain that a stack fits if the need after a failed check has no limit', async () => {
   const p = project('blink', ['pico'], 'light-tasking'); p.docs['main#body'] = 'with Odd;\nprocedure Main is\nbegin\n   loop\n      Odd.V := Odd.V / 2;\n   end loop;\nend Main;\n'

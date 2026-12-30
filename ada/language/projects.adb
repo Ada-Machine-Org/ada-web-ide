@@ -1091,7 +1091,6 @@ package body Projects is
          T         : constant Target_Access := A.Worlds.Data (Number);
          Target    : constant Natural := T.Target;
          Id        : constant Name := Targets.All_Targets.Data (Target).Id;
-         Rank      : constant Integer := Targets.Effective (Target, Profile);
          Elsewhere : Maps.Map;
       begin
          for D in 0 .. A.Docs.Count - 1 loop
@@ -1103,7 +1102,7 @@ package body Projects is
             end if;
          end loop;
          for I in 0 .. Library.Count - 1 loop
-            if Is_Seen (P, Wanted, I, Target, Rank) then
+            if Is_Seen (P, Wanted, I, Target, Profile) then
                Number_Lists.Append (T.Crates, I);
             end if;
             for S in 0 .. Library.Data (I).Specs.Count - 1 loop
@@ -1130,7 +1129,7 @@ package body Projects is
             if Sees (T.all, D) then
                Resolve_Document (A.all, D, Number, Elsewhere);
                Checks.Check_Runtime
-                 (A.all, D, Number, (if A.Docs.Data (D).Board = Nameless then Profile else Rank));
+                 (A.all, D, Number, Profile);
                begin
                   Checks.Check_Bodies (A.all, D, Number);
                   Checks.Check_Duplicates (A.all, D, Number);

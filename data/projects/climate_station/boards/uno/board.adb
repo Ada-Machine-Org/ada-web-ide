@@ -1,10 +1,19 @@
 with ATmega328P.GPIO;
-with System.GCC_Builtins;
+with System.Machine_Code;
 
 package body Board
   with SPARK_Mode
 is
    LED : constant ATmega328P.GPIO.Pin_Id := 5;   --  PB5, digital pin 13
+
+   procedure Enable_Interrupts;
+
+   procedure Enable_Interrupts
+     with SPARK_Mode => Off   --  Assembler is not part of SPARK.
+   is
+   begin
+      System.Machine_Code.Asm ("sei", Volatile => True);
+   end Enable_Interrupts;
 
    procedure Setup is
    begin
@@ -12,7 +21,7 @@ is
       ATmega328P.I2C.Enable ((Baud_Hz => 100_000));
       ATmega328P.USART0.Enable ((Baud_Hz => 9_600));
       ATmega328P.Clock.Enable;
-      System.GCC_Builtins.Sei;   --  interrupts on: the clock needs its tick
+      Enable_Interrupts;   --  The clock needs its tick.
    end Setup;
 
    procedure Set_LED (On : Boolean) is

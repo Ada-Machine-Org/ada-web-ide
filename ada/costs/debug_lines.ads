@@ -15,7 +15,8 @@ package Debug_Lines with SPARK_Mode => Off is
 
    --  One entry about a subprogram. The same subprogram may have several: one for its declaration, one for its code.
    type Entity is record
-      Name      : Unbounded_String;                         --  expanded, as in the symbol table
+      Name      : Unbounded_String;                         --  expanded, as in the symbol table; if not Placed,
+                                                            --  without the number of an overloaded one
       File      : Unbounded_String;                         --  with its folder
       Line      : Natural := 0;
       Placed    : Boolean := False;                         --  it has code of its own, at Address

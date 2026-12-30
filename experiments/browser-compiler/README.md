@@ -2,7 +2,9 @@
 
 Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and build Ada Machine programs, with acceptable download, memory and time?
 
-**Result on 2026-12-25: yes.** GNAT-LLVM's front end, the binder and `lld` run as WebAssembly in a web page and build images for the Pico and the Uno. The images run in emulators, and Blink and Two Tasks also run on a real Raspberry Pi Pico. **The IDE now uses this compiler:** the files are in [`compiler/`](../../compiler/README.md), the code that calls them in `src/compiler/`.
+**Result on 2026-12-25: yes.** GNAT-LLVM's front end, the binder and `lld` run as WebAssembly in a web page and build images for the Pico and the Uno. The images run in emulators, and Blink and Two Tasks also ran on a real Raspberry Pi Pico. **The IDE uses this compiler:** the files are in [`compiler/`](../../compiler/README.md), the code that calls them in `src/compiler/`.
+
+**Since 2026-12-30** the compiler is built from [Ada Machine's GNAT-LLVM](https://github.com/Ada-Machine-Org/gnat-llvm), branch `master`, and the runtimes come from [ada-machine's branch `rts`](../runtimes/README.md). These two have only run in emulators so far.
 
 ## Measurements
 
@@ -10,11 +12,12 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 |---|---|
 | Compiler and linker, ARM, AVR and RISC-V, in one file (44.6 MB unpacked; 35.2 without RISC-V) | 13.9 (12.1) |
 | Binder | 0.2 |
-| Pico: runtime, HAL, crates, C library | 1.8 |
-| Uno: the same | 0.4 |
-| Pico with tasking | 2.1 |
-| ESP32-C3, see [experiment 4](../esp32c3/README.md) | 1.8 |
-| **Everything, once** | **20.2** |
+| Pico: runtime and crates | 1.4 |
+| Pico with tasking, with embedded | 1.7, 5.3 |
+| Uno | 1.2 |
+| ESP32-C3, see [experiment 4](../esp32c3/README.md) | 1.7 |
+| ESP32-C3 with tasking, with embedded | 2.1, 5.9 |
+| **Everything, once** | **33.4** |
 
 - **Time** in headless Chromium on 4 cores, files from this computer: 2.7 s for the first program including loading, then 0.4 to 1.3 s per program. A first visit also needs the time to download.
 - **Memory:** at most 51 MB per step, with up to four steps at once.
@@ -22,18 +25,18 @@ Question from [PLAN.md](../../PLAN.md): can a complete GNAT run in Chrome and bu
 
 | Program | Target | Native LLVM: flash / RAM | WebAssembly: flash / RAM | Runs in the emulator |
 |---|---|---|---|---|
-| BME280 test, I2C | Pico | 14,688 / 2,256 | 9,356 / 2,280 | yes |
-| BME280 test, SPI | Uno | 9,858 / 124 | 5,250 / 398 | yes |
-| BME280 test, I2C | Uno | 10,242 / 60 | 5,250 / 334 | yes |
-| climate_station | Pico | 9,852 / 2,272 | 8,668 / 2,296 | yes, sends the same bytes as the GCC build |
-| climate_station | Uno | 5,556 / 71 | 4,480 / 87 | yes, sends the same bytes as the GCC build |
-| blink | Pico | 1,488 / 2,064 | 1,680 / 2,080 | yes |
-| blink | Uno | 272 / 2 | 288 / 2 | yes |
-| [basics](src/basics/main.adb): Float, heap, Atomic | Pico, both runtimes | not built | 4,640 / 2,224; with tasking 4,656 / 2,232 | yes, results as expected |
-| the same | Uno | not built | 2,162 / 40 | yes, results as expected |
-| two_tasks | Pico, light-tasking | not built | 9,120 / 10,352 | yes, two tasks, the LED changes exactly once a second |
+| BME280 test, I2C | Pico | 14,688 / 2,256 | 11,944 / 5,292 | yes |
+| BME280 test, SPI | Uno | 9,858 / 124 | 12,672 / 685 | yes |
+| BME280 test, I2C | Uno | 10,242 / 60 | 12,288 / 581 | yes |
+| climate_station | Pico | 9,852 / 2,272 | 11,240 / 5,304 | yes, sends the same bytes as the GCC build |
+| climate_station | Uno | 5,556 / 71 | 11,504 / 396 | yes, sends the same bytes as the GCC build |
+| blink | Pico | 1,488 / 2,064 | 4,784 / 5,232 | yes |
+| blink | Uno | 272 / 2 | 628 / 219 | yes, the LED is on for 500.8 ms |
+| [basics](src/basics/main.adb): Float, heap, Atomic | Pico: light, light-tasking, embedded | not built | 7,556 / 5,236; 8,344 / 5,256; 29,856 / 21,720 | yes, results as expected |
+| the same | Uno | not built | 2,622 / 291 | yes, results as expected |
+| two_tasks | Pico, light-tasking | not built | 12,056 / 14,384 | yes, two tasks, the LED changes exactly once a second |
 
-Bytes. The native column is [experiment 1](../native-compiler/README.md), which passed its intermediate code through `clang` and other options. The difference in size was not investigated. For the two sample programs Chromium and Node produced identical images; the BME280 test was built in Node only.
+Bytes. The native column is [experiment 1](../native-compiler/README.md): another compiler, the runtimes used before, which switched checks off on the Uno, and other options. On the Pico the RAM includes the stack of the main program, 4 KB instead of 2 KB, and 1 KB for the console.
 
 ## How it works
 
@@ -45,26 +48,22 @@ WebAssembly cannot start processes, so `src/compiler/driver.js` calls each tool 
 
 ## What had to be changed
 
-| Patch | Why |
+| Change | Why |
 |---|---|
-| `llvm-avr-dynamic-alloca` | Arrays with a size known only at run time started one byte too low on AVR |
-| `gnat-llvm`, interrupt handlers | `pragma Machine_Attribute (…, "signal")` and `"interrupt"` were ignored. The patch sets the function attributes that Clang sets |
-| `gnat-llvm`, size | "Optimise for size" was not passed on to LLVM |
-| `gnat-llvm`, `Add_Ret_Non_Null_Attribute` | Declared with one parameter, defined with two. Harmless natively, a trap in WebAssembly |
-| `gcc-no-east-asian-encodings` | The WASI runtime has only UTF-8 and bracket encoding, so the older source encodings are left out |
+| `patches/gcc-no-east-asian-encodings` | The WASI runtime has only UTF-8 and bracket encoding, so the older source encodings are left out |
+| `patches/gnat-llvm-discriminant-of-task` | A task type whose discriminant gives the size of its stack stopped the compiler when it wrote debug information. Belongs into GNAT-LLVM |
+| `src/main.cc` | One program holds the compiler and the linker, and catches what would end the process |
 
-The first three replace the text repairs of experiment 1. All but the last belong upstream.
+Everything else comes with Ada Machine's GNAT-LLVM: its patches for GCC and LLVM, and corrections that this experiment first made on its own (interrupt handlers and arrays of dynamic size on AVR, "optimise for size", a wrong number of parameters).
 
-GNAT-LLVM numbers the alias tags of a type anew in every unit (`Get_TBAA_Name`). When the linker compares the tags of two units, a store in one and a load in the other look unrelated, and the store can be lost: found with the crate xoshiro, whose `Reset` had no effect. The linker therefore ignores the tags (`-enable-tbaa=false` in `ada/build/plans.adb`), which also covers the prebuilt runtime. This belongs upstream too.
-
-The tasking runtime for the Pico needed three changes in its inline assembler, which `pack.mjs` makes: two instructions in a spelling LLVM does not accept, and one access to a register the Pico does not have, in code that is never called there. The Uno's runtime got the third parameter that GNAT-LLVM passes to the secondary stack; without it, functions returning `String` and tagged types stopped the compiler. The heap was changed on the Uno (`free`) and on the Pico with tasking, which has no compare-and-swap.
+GNAT-LLVM used to number the alias tags of a type anew in every unit. When the linker compared the tags of two units, a store in one and a load in the other looked unrelated, and the store could be lost: found with the crate xoshiro, whose `Reset` had no effect. That is corrected in Ada Machine's version. The linker still ignores the tags (`-enable-tbaa=false` in `ada/build/plans.adb`), because programs have only been tested that way.
 
 ## Not covered
 
-- **Real boards**, except Blink and Two Tasks on the Pico and Blink on the Uno: other programs on the Uno, and UART and I2C on the Pico. On the Uno Blink ran at first 4.75 times too slowly, see [the correction](../native-compiler/README.md#not-covered); the corrected one was measured in simavr only. Browsers other than Chromium.
+- **Real boards:** nothing built with this compiler and these runtimes has run on one. With the ones before, Blink and Two Tasks ran on a Pico and Blink on an Uno. On the Uno Blink ran at first 4.75 times too slowly, see [the correction](../native-compiler/README.md#not-covered); the corrected one was measured in simavr only. Browsers other than Chromium.
 - Interface types on the Uno: the compiler stops on them.
-- Stack use is checked for each subprogram on its own, not for calls together, nor for variables whose size depends on data. The stack of a task is not compared with what the task needs.
-- The embedded runtime, and other crates than the ones used here. The ESP32-C3 has [its own experiment](../esp32c3/README.md).
+- The compiler does not limit the use of the stack. The IDE compares it after a build, see [Costs](../../PLAN.md#costs-of-each-subprogram).
+- Other crates than the ones used here. The ESP32-C3 has [its own experiment](../esp32c3/README.md).
 - `setup.sh` puts together steps that were run one by one. Generating, building, packing and testing were run as scripts; `setup.sh` itself was not run from start to end.
 
 ## Repeat it

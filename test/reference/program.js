@@ -28,11 +28,6 @@ export function place(prog, m, tid) {
   const at = lines.slice(0, m.line - 1).reduce((s, l) => s + l.length + 1, 0) + col, toks = lex(text).toks
   return { ...p, doc: prog.docs[m.file], tok: Math.max(0, toks.findLastIndex(t => t.from <= at)) }
 }
-/** Does the program need a runtime with tasks? Looks at the words, so that it is known before anything is compiled. */
-export const tasking = prog => Object.values(prog.app).some(text => {
-  const w = lex(text).toks.map(t => t.s.toLowerCase())
-  return w.some((x, i) => ['task', 'protected', 'delay', 'entry', 'select'].includes(x) || (w[i + 1] === '.' && ({ ada: ['real_time', 'interrupts', 'synchronous_task_control', 'execution_time', 'task_identification'], machine: ['tasking'] })[x]?.includes(w[i + 2])))
-})
 /** Where the project names a unit of this crate, or of one that needs it. */
 function usedAt(prog, crate) {
   const files = prog.crates.filter(c => c.name === crate || c.requires.includes(crate)).flatMap(c => Object.keys(c.specs))

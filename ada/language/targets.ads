@@ -22,7 +22,6 @@ package Targets is
       Id, Title, Short : Name;
       Hal              : Name;  --  the crate that is only for this target
       Max              : Natural;  --  the highest profile it can run
-      Fixed            : Integer := No_Rank;  --  a profile that it has in any case, whatever the project asks for
    end record;
    package Target_Lists is new Growing (Target);
 
@@ -43,7 +42,7 @@ package Targets is
    Embedded_Rank  : constant := 2;  --  from this one on there is finalization
    Tasking_Crate  : constant String := "machine_tasking";
 
-   --  Data has the members profiles: [id], targets: [{ id, name, short, hal, max, fixed }] and
+   --  Data has the members profiles: [id], targets: [{ id, name, short, hal, max }] and
    --  index: [{ name, only: [id], why }]. Replaces what was there.
    procedure Set (Data : JSON.Value);
 
@@ -52,10 +51,6 @@ package Targets is
 
    --  Constraint_Error if there is no such target
    function Find (Id : Name) return Natural;
-
-   --  The profile that target T has when the project is built for Rank
-   function Effective (T : Natural; Rank : Integer) return Integer is
-     (Integer'Max (All_Targets.Data (T).Fixed, Rank));
 
    --  The highest profile that all of these targets can run, and the first target that allows no more; By is -1 if
    --  they can run every profile.

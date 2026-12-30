@@ -11,7 +11,7 @@ import * as folder from '../storage/folder.js'
 import { Keeper, Changed, core, size } from '../offline/keeper.js'
 
 const ROOT = new URL('../../', import.meta.url), MINE = SPACE + '/', NO_COPY = MINE + 'no-offline', BEFORE = STORE + '/before-session', RESCUED = STORE + '/rescued', PLAIN = MINE + 'plain-symbols'
-const COMPILER = ['compiler/gnat1.wasm.gz', 'compiler/gnatbind.wasm.gz'], KITS = { 'compiler/pico.pack.gz': 'Raspberry Pi Pico, light', 'compiler/pico-tasking.pack.gz': 'Raspberry Pi Pico, light-tasking', 'compiler/uno.pack.gz': 'Arduino Uno R3, light', 'compiler/esp32c3.pack.gz': 'ESP32-C3, light' }
+const COMPILER = ['compiler/gnat1.wasm.gz', 'compiler/gnatbind.wasm.gz'], KITS = { 'compiler/pico.pack.gz': 'Raspberry Pi Pico, light', 'compiler/pico-tasking.pack.gz': 'Raspberry Pi Pico, light-tasking', 'compiler/pico-embedded.pack.gz': 'Raspberry Pi Pico, embedded', 'compiler/uno.pack.gz': 'Arduino Uno R3, light', 'compiler/esp32c3.pack.gz': 'ESP32-C3, light', 'compiler/esp32c3-tasking.pack.gz': 'ESP32-C3, light-tasking', 'compiler/esp32c3-embedded.pack.gz': 'ESP32-C3, embedded' }
 const HOURS = 12, WAIT = 2500, mb = n => n < 50000 ? `${Math.max(0.1, n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`
 const local = { get: k => { try { return localStorage.getItem(k) } catch { return null } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch { /* blocked */ } }, drop: k => { try { localStorage.removeItem(k) } catch { /* blocked */ } }, keys: () => { try { return Object.keys(localStorage).filter(k => k.startsWith(MINE)) } catch { return [] } } }
 const why = e => e instanceof Changed ? 'The server has another version of the IDE than this copy. Update the IDE first.' : e?.name === 'QuotaExceededError' ? 'There is not enough room in this browser.' : navigator.onLine === false || e instanceof TypeError ? 'The server cannot be reached. Check the connection and try again.' : `That did not work: ${e.message}`
@@ -153,7 +153,7 @@ export class Offline {
     }
     const draw = () => keepFocus(top, () => {
       const list = this.at || this.server, can = this.can && !!list, here = p => this.here?.has(p), kits = list ? [...new Set([...Object.keys(KITS), ...list.later])].filter(p => list.later.includes(p) && !COMPILER.includes(p)) : []
-      const compiler = COMPILER.every(here), item = (id, name, paths, on) => { const kept = paths.every(here), n = size(list, paths)
+      const item = (id, name, paths, on) => { const kept = paths.every(here), n = size(list, paths)
         return h('label.keep', h('input', { type: 'checkbox', id: 'keep-' + id, disabled: kept || !!work || id === 'ide' || id === 'compiler', checked: kept || on, onchange: e => { e.target.checked ? chosen.add(paths[0]) : chosen.delete(paths[0]); draw() } }), h('span', name), h('span.dim', mb(n)), h('span.dim', kept ? 'kept' : 'not kept')) }
       const need = list ? [...new Set([...core(list), ...COMPILER, ...chosen].filter(p => list.files[p] && !here(p)))] : [], n = need.length ? size(list, need) : 0
       fill(top, h('p', !this.can ? isSecureContext ? 'This browser cannot keep a copy of the IDE. It needs a network to open.' : 'The browser keeps a copy of the IDE only on pages opened with https.' :

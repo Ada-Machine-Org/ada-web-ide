@@ -60,8 +60,9 @@ package body Scripts is
       Line (T);
       Line (T, "# No Alire index has these crates in a form that can be built, so they come from their repository, in a fixed version.");
       Line (T, "commit=" & Commit);
+      Line (T, "fetched=""$commit " & Revision & """");
       Line (T, "crates() {");
-      Line (T, "   [ ""$(cat ada-machine/.fetched 2>/dev/null)"" != ""$commit"" ] || return 0");
+      Line (T, "   [ ""$(cat ada-machine/.fetched 2>/dev/null)"" != ""$fetched"" ] || return 0");
       Line (T, "   rm -rf ada-machine");
       Line (T, "   git init -q ada-machine");
       Line (T, "   git -C ada-machine fetch -q --depth 1 " & Repository & " ""$commit""");
@@ -74,7 +75,15 @@ package body Scripts is
       Line (T, "   git -C ada-machine apply <<'PATCH'");
       Append (T, Delays);
       Line (T, "PATCH");
-      Line (T, "   echo ""$commit"" > ada-machine/.fetched");
+      Line (T, "   # Without this one the Uno computes wrong air pressures with the BME280.");
+      Line (T, "   git -C ada-machine apply <<'PATCH'");
+      Append (T, Pressure);
+      Line (T, "PATCH");
+      Line (T, "   # The clock that the crate for the ESP32-C3 lacks");
+      Line (T, "   git -C ada-machine apply <<'PATCH'");
+      Append (T, ESP_Clock);
+      Line (T, "PATCH");
+      Line (T, "   echo ""$fetched"" > ada-machine/.fetched");
       Line (T, "}");
       for B in Boards loop
          if Set (B) then

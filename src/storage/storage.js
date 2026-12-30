@@ -20,7 +20,7 @@ let derive = storedFiles
 export const setDerived = (f = storedFiles) => { derive = f }
 
 const words = l => l.map(x => x.split(' ')[0]), HALS = TARGETS.map(t => t.hal)
-const BOARDS = TARGETS.map(t => ({ id: t.id, hal: t.hal })), IGNORE = [...new Set([...HALS, ...PROFILES.flatMap(p => p.adapters), ...presetCrates(TARGETS.map(t => t.id), PROFILES.at(-1).id), ...words(TARGETS.map(t => t.compiler)), ...words(TARGETS.flatMap(t => Object.values(t.runtimes)))])]
+const BOARDS = TARGETS.map(t => ({ id: t.id, hal: t.hal })), IGNORE = [...new Set([...HALS, ...PROFILES.flatMap(p => p.adapters), ...presetCrates(TARGETS.map(t => t.id), PROFILES.at(-1).id), ...words(TARGETS.flatMap(t => [...Object.values(t.runtimes), ...(t.alire ? [t.alire.compiler, ...Object.values(t.alire.runtimes)] : [])]))])]
 const needs = s => [...new Set([...presetCrates(s.targets, s.runtime).filter(c => !HALS.includes(c)), ...s.crates])]
 const canonical = docs => Object.fromEntries(Object.entries(docs).map(([id, t]) => [id, format(t)]))
 const settingsOf = p => ({ targets: [...p.targets], runtime: p.profile, crates: [...p.crates], ci: { ...p.ci }, lock: planned(p) }), facts = s => s && { targets: s.targets, runtime: s.runtime, crates: s.crates }

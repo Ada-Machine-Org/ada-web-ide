@@ -151,13 +151,13 @@ test('messages: real output, and the same cut and mixed', () => {
     assert.deepEqual(plain(now.messages(s)), plain(old.messages(s)), JSON.stringify(s))
   }
 })
-test('places, words for tasks, merging', () => {
+test('places, merging', () => {
   const texts = ['A := "ü𝄞" & B;\nwith High, Low;\n', 'package P is\r\n  X : Integer;\n\n-- end\nend P;', '', 'with\n Low;', "delay 1.0; Ada.Real_Time.Clock", 'Machine . Tasking', 'Machine.Taskings', 'ADA.Interrupts', 'x.ada.text_io', 'é']
   for (let i = 0; i < 3000; i++) {
     const app = {}, docs = {}; for (const n of ['main.adb', 'p.ads', 'q.adb'].slice(0, 1 + random(3))) { app[n] = pick(texts); docs[n] = n.replace(/\.ad/, '#') }
     const prog = { app, docs, main: 'main', absent: random(2) ? [] : ['x', 'yy'], crates: [{ name: 'low', requires: [], specs: { 'low.ads': '' } }, { name: 'high', requires: ['low'], specs: { 'high.ads': '' } }] }
     const l = Array.from({ length: 1 + random(4) }, () => ({ file: pick(['main.adb', 'p.ads', 'q.adb', 'z.ads']), line: 1 + random(6), col: 1 + random(20), severity: pick(['error', 'warning']), msg: pick(['odd', 'file "z.ads" not found', 'file "a b" not found', 'file "" not found']), ...(random(3) ? {} : { rule: 'No_Io' }), ...(random(3) ? {} : { crate: pick(['low', 'high', 'none']) }) }))
-    const a = P.places(prog, l, 'uno'), b = l.map(m => oldP.place(prog, m, 'uno')); assert.deepEqual(plain(a), plain(b), JSON.stringify([app, l])); assert.equal(P.tasking(prog), oldP.tasking(prog), JSON.stringify(app))
+    const a = P.places(prog, l, 'uno'), b = l.map(m => oldP.place(prog, m, 'uno')); assert.deepEqual(plain(a), plain(b), JSON.stringify([app, l]))
     const x = [], y = []; for (const t of ['uno', 'pico', 'uno']) { const more = [...a, ...a].filter(Boolean).filter(() => random(3)).map(p => ({ ...p, targets: [t] })); P.merge(x, ...structuredClone(more)); for (const p of structuredClone(more)) oldP.merge(y, p) } assert.deepEqual(x, y)
   }
   for (const code of ['undefined', 'no-member', 'no-param', 'missing-with', 'range', 'pure', 'duplicate', 'syntax', 'runtime']) assert.equal(P.doubtful({ code }), oldP.doubtful({ code }))
@@ -251,7 +251,7 @@ test('very large files and long lines do not end a module', () => {
   const p = blink({ 'main#body': procedure('procedure Low is null;', '   null;  --  0123456789\n'.repeat(60000) + '   Low;'), 'extra#spec': 'package Extra is\n   procedure Run;\nend Extra;\n' }), w = analyse(p, data).worlds.get('uno'), prog = P.program(p, 'uno')
   assert.ok(prog.app['main.adb'].length > 1.3e6); assert.deepEqual(C.declarations(w, prog), oldC.declarations(w, prog)); assert.equal(C.keys(analyse(project('blink'), data).worlds.get('uno')).size > 0, true)
   const long = `main.adb:1:2: error: violation of restriction No_Io ${'x'.repeat(8e5)}\n`; assert.deepEqual(plain(now.messages(long)), plain(old.messages(long))); assert.equal(now.messages('main.adb:1:2: odd').length, 1)
-  const at = { file: 'main.adb', line: 60000, col: 5, severity: 'error', msg: 'odd' }; assert.deepEqual(plain(P.place(prog, at, 'uno')), plain(oldP.place(prog, at, 'uno'))); assert.equal(P.tasking(prog), false)
+  const at = { file: 'main.adb', line: 60000, col: 5, severity: 'error', msg: 'odd' }; assert.deepEqual(plain(P.place(prog, at, 'uno')), plain(oldP.place(prog, at, 'uno')))
 })
 test('the same findings many times and from several targets: each once, in the order of before', async () => {
   const l = Array.from({ length: 3000 }, (_, i) => ({ file: 'main.adb', line: 1 + random(40), col: 1 + random(9), msg: `odd ${random(5)}` })), out = l.map(m => `main.adb:${m.line}:${m.col}: warning: ${m.msg}\n`).join('') + 'main.adb:1:1: error: end\n'

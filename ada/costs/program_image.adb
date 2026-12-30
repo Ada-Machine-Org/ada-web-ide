@@ -241,11 +241,11 @@ package body Program_Image with SPARK_Mode => Off is
             elsif Info mod 16 = 1 and then (Parts (Home).Flags and Loaded) /= 0 then          --  STT_OBJECT
                Objects.Append (Subprogram'(To_Unbounded_String (Name), Address, Size, True));
 
-               --  There are no marks for data on AVR. A table of the compiler's library has no size: it ends at the next
-               --  symbol.
-               if Kind = AVR and then Holds_Code (Parts (Home)) then
+               --  Data between code, such as the interrupt vectors, has no mark if it stands first in its section. There are
+               --  no marks at all on AVR. A table of the compiler's library has no size there: it ends at the next symbol.
+               if Holds_Code (Parts (Home)) then
                   Marks.Append (Mark'(Address, True));
-                  if Size > 0 then
+                  if Kind = AVR and then Size > 0 then
                      Marks.Append (Mark'(Address + Word (Size), False));
                   end if;
                end if;

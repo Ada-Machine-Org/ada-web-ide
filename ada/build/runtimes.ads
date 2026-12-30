@@ -14,12 +14,11 @@ package Runtimes is
    --  order they are shown; facts, { kit: facts } from data/runtimes.json.
    procedure Set_Up (Args : JSON.Value);
 
-   --  Args: target, profile. The answer: state, "built" if the browser can compile for it, "simulated" if not, "none"
-   --  if the target cannot have this runtime; kit, or null.
+   --  Args: target, profile. The answer: state, "built" if the target can have this runtime, else "none"; kit, or null.
    function State_Of (Args : JSON.Value) return JSON.Value;
 
    --  Args: targets, profile. The targets with facts about this runtime: of the given ones, or else (other is then
-   --  true) the first one that the IDE has it for. The answer: list, [target]; other.
+   --  true) the first one that can have it. The answer: list, [target]; other.
    function Described (Args : JSON.Value) return JSON.Value;
 
    --  What switching between two runtimes means on each target that has facts about both. Args: targets, from, to.

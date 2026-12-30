@@ -1,11 +1,11 @@
 {
  "pico": {
   "crate": "light_rp2040",
-  "version": "16.1.0",
+  "version": "16.1.0-dev",
   "licences": {
-   "GPL-3.0-or-later WITH GCC-exception-3.1": 363,
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 373,
    "from the Ada Reference Manual, free to copy": 16,
-   "without a notice": 12
+   "without a notice": 1
   },
   "profile": null,
   "restrictions": [
@@ -83,8 +83,8 @@
   },
   "frees": false,
   "failure": {
-   "report": "probe",
-   "then": "restart"
+   "report": "place",
+   "then": "stop"
   },
   "packages": [
    "Ada.Assertions",
@@ -117,16 +117,6 @@
    "Interfaces.C.Extensions",
    "Interfaces.C.Pointers",
    "Interfaces.C.Strings",
-   "Interfaces.RP2040",
-   "Interfaces.RP2040.CLOCKS",
-   "Interfaces.RP2040.PLL_SYS",
-   "Interfaces.RP2040.PSM",
-   "Interfaces.RP2040.RESETS",
-   "Interfaces.RP2040.ROSC",
-   "Interfaces.RP2040.SIO",
-   "Interfaces.RP2040.TIMER",
-   "Interfaces.RP2040.WATCHDOG",
-   "Interfaces.RP2040.XOSC",
    "System.Address_To_Access_Conversions",
    "System.Machine_Code",
    "System.Storage_Elements"
@@ -134,24 +124,751 @@
   "clock": 125,
   "alarm": null,
   "cores": 1,
+  "console": 1024,
+  "probe": true,
   "stacks": {
-   "main": 2048,
-   "secondary": 512
+   "main": 4096,
+   "secondary": 1024
   },
   "size": {
    "empty": {
-    "flash": 1448,
-    "ram": 2072
+    "flash": 4520,
+    "ram": 5220
    }
   }
  },
  "pico-tasking": {
   "crate": "light_tasking_rp2040",
-  "version": "16.1.0",
+  "version": "16.1.0-dev",
   "licences": {
-   "GPL-3.0-or-later WITH GCC-exception-3.1": 444,
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 458,
    "from the Ada Reference Manual, free to copy": 20,
-   "without a notice": 13
+   "without a notice": 1
+  },
+  "profile": "Jorvik",
+  "restrictions": [
+   "Max_Asynchronous_Select_Nesting => 0",
+   "Max_Select_Alternatives => 0",
+   "Max_Task_Entries => 0",
+   "No_Abort_Statements",
+   "No_Asynchronous_Control",
+   "No_Dynamic_Attachment",
+   "No_Dynamic_CPU_Assignment",
+   "No_Dynamic_Priorities",
+   "No_Exception_Propagation",
+   "No_Exception_Registration",
+   "No_Finalization",
+   "No_Implicit_Dynamic_Code",
+   "No_Implicit_Protected_Object_Allocations",
+   "No_Implicit_Task_Allocations",
+   "No_Local_Protected_Objects",
+   "No_Local_Timing_Events",
+   "No_Protected_Type_Allocators",
+   "No_Requeue_Statements",
+   "No_Select_Statements",
+   "No_Specific_Termination_Handlers",
+   "No_Task_Allocators",
+   "No_Task_At_Interrupt_Priority",
+   "No_Task_Attributes_Package",
+   "No_Task_Hierarchy",
+   "No_Task_Termination",
+   "No_Terminate_Alternatives",
+   "Pure_Barriers"
+  ],
+  "works": {
+   "tasks": true,
+   "protected": true,
+   "delay": true,
+   "clock": true,
+   "interrupts": true,
+   "rendezvous": {
+    "why": [
+     "Max_Task_Entries",
+     "No_Abort_Statements",
+     "No_Select_Statements",
+     "s-tasren"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Task_Allocators",
+     "No_Task_Hierarchy"
+    ]
+   },
+   "handler": true,
+   "propagation": {
+    "why": [
+     "No_Exception_Propagation"
+    ]
+   },
+   "checks": true,
+   "finalization": {
+    "why": [
+     "Ada.Finalization",
+     "No_Finalization"
+    ]
+   },
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": true,
+   "float": true,
+   "maths": true,
+   "strings": true,
+   "text": true,
+   "containers": {
+    "why": [
+     "Ada.Containers"
+    ]
+   },
+   "wide": true
+  },
+  "frees": false,
+  "failure": {
+   "report": "place",
+   "then": "stop"
+  },
+  "packages": [
+   "Ada.Assertions",
+   "Ada.Characters.Handling",
+   "Ada.Characters.Latin_1",
+   "Ada.Exceptions",
+   "Ada.Execution_Time",
+   "Ada.Execution_Time.Interrupts",
+   "Ada.Interrupts",
+   "Ada.Interrupts.Names",
+   "Ada.Numerics",
+   "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Elementary_Functions",
+   "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Real_Time",
+   "Ada.Real_Time.Delays",
+   "Ada.Real_Time.Timing_Events",
+   "Ada.Strings",
+   "Ada.Strings.Bounded",
+   "Ada.Strings.Fixed",
+   "Ada.Strings.Maps",
+   "Ada.Strings.Maps.Constants",
+   "Ada.Strings.Search",
+   "Ada.Synchronous_Barriers",
+   "Ada.Synchronous_Task_Control",
+   "Ada.Tags",
+   "Ada.Task_Identification",
+   "Ada.Task_Termination",
+   "Ada.Text_IO",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocation",
+   "GNAT.Debug_Utilities",
+   "GNAT.IO",
+   "GNAT.Secondary_Stack_Info",
+   "GNAT.Source_Info",
+   "Interfaces",
+   "Interfaces.C",
+   "Interfaces.C.Extensions",
+   "Interfaces.C.Pointers",
+   "Interfaces.C.Strings",
+   "System.Address_To_Access_Conversions",
+   "System.Machine_Code",
+   "System.Multiprocessors",
+   "System.Storage_Elements"
+  ],
+  "clock": 125,
+  "alarm": 3,
+  "cores": 1,
+  "console": 1024,
+  "probe": true,
+  "stacks": {
+   "main": 4096,
+   "secondary": 1024,
+   "task": 4096,
+   "interrupt": 2048
+  },
+  "size": {
+   "empty": {
+    "flash": 6540,
+    "ram": 5240
+   },
+   "task": {
+    "flash": 11376,
+    "ram": 14360
+   }
+  }
+ },
+ "pico-embedded": {
+  "crate": "embedded_rp2040",
+  "version": "16.1.0-dev",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 864,
+   "from the Ada Reference Manual, free to copy": 72,
+   "without a notice": 1
+  },
+  "profile": "Jorvik",
+  "restrictions": [
+   "Max_Asynchronous_Select_Nesting => 0",
+   "Max_Select_Alternatives => 0",
+   "Max_Task_Entries => 0",
+   "No_Abort_Statements",
+   "No_Asynchronous_Control",
+   "No_Dynamic_Attachment",
+   "No_Dynamic_CPU_Assignment",
+   "No_Dynamic_Priorities",
+   "No_Exception_Registration",
+   "No_Implicit_Protected_Object_Allocations",
+   "No_Implicit_Task_Allocations",
+   "No_Local_Protected_Objects",
+   "No_Local_Timing_Events",
+   "No_Protected_Type_Allocators",
+   "No_Requeue_Statements",
+   "No_Select_Statements",
+   "No_Specific_Termination_Handlers",
+   "No_Task_Allocators",
+   "No_Task_At_Interrupt_Priority",
+   "No_Task_Attributes_Package",
+   "No_Task_Hierarchy",
+   "No_Task_Termination",
+   "No_Terminate_Alternatives",
+   "Pure_Barriers"
+  ],
+  "works": {
+   "tasks": true,
+   "protected": true,
+   "delay": true,
+   "clock": true,
+   "interrupts": true,
+   "rendezvous": {
+    "why": [
+     "Max_Task_Entries",
+     "No_Abort_Statements",
+     "No_Select_Statements",
+     "s-tasren"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Task_Allocators",
+     "No_Task_Hierarchy"
+    ]
+   },
+   "handler": true,
+   "propagation": true,
+   "checks": true,
+   "finalization": true,
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": true,
+   "float": true,
+   "maths": true,
+   "strings": true,
+   "text": true,
+   "containers": true,
+   "wide": true
+  },
+  "frees": true,
+  "failure": {
+   "report": "name",
+   "then": "stop"
+  },
+  "packages": [
+   "Ada.Assertions",
+   "Ada.Calendar",
+   "Ada.Calendar.Control",
+   "Ada.Characters.Conversions",
+   "Ada.Characters.Handling",
+   "Ada.Characters.Latin_1",
+   "Ada.Characters.Latin_9",
+   "Ada.Characters.Wide_Latin_1",
+   "Ada.Characters.Wide_Latin_9",
+   "Ada.Characters.Wide_Wide_Latin_1",
+   "Ada.Characters.Wide_Wide_Latin_9",
+   "Ada.Containers",
+   "Ada.Containers.Bounded_Doubly_Linked_Lists",
+   "Ada.Containers.Bounded_Hashed_Maps",
+   "Ada.Containers.Bounded_Hashed_Sets",
+   "Ada.Containers.Bounded_Holders",
+   "Ada.Containers.Bounded_Multiway_Trees",
+   "Ada.Containers.Bounded_Ordered_Maps",
+   "Ada.Containers.Bounded_Ordered_Sets",
+   "Ada.Containers.Bounded_Vectors",
+   "Ada.Containers.Doubly_Linked_Lists",
+   "Ada.Containers.Generic_Anonymous_Array_Sort",
+   "Ada.Containers.Generic_Array_Sort",
+   "Ada.Containers.Generic_Constrained_Array_Sort",
+   "Ada.Containers.Generic_Sort",
+   "Ada.Containers.Hashed_Maps",
+   "Ada.Containers.Hashed_Sets",
+   "Ada.Containers.Indefinite_Doubly_Linked_Lists",
+   "Ada.Containers.Indefinite_Hashed_Maps",
+   "Ada.Containers.Indefinite_Hashed_Sets",
+   "Ada.Containers.Indefinite_Holders",
+   "Ada.Containers.Indefinite_Multiway_Trees",
+   "Ada.Containers.Indefinite_Ordered_Maps",
+   "Ada.Containers.Indefinite_Ordered_Multisets",
+   "Ada.Containers.Indefinite_Ordered_Sets",
+   "Ada.Containers.Indefinite_Vectors",
+   "Ada.Containers.Multiway_Trees",
+   "Ada.Containers.Ordered_Maps",
+   "Ada.Containers.Ordered_Multisets",
+   "Ada.Containers.Ordered_Sets",
+   "Ada.Containers.Restricted_Doubly_Linked_Lists",
+   "Ada.Containers.Synchronized_Queue_Interfaces",
+   "Ada.Containers.Vectors",
+   "Ada.Decimal",
+   "Ada.Exceptions",
+   "Ada.Exceptions.Traceback",
+   "Ada.Execution_Time",
+   "Ada.Execution_Time.Interrupts",
+   "Ada.Finalization",
+   "Ada.IO_Exceptions",
+   "Ada.Interrupts",
+   "Ada.Interrupts.Names",
+   "Ada.Iterator_Interfaces",
+   "Ada.Numerics",
+   "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Big_Numbers.Big_Integers",
+   "Ada.Numerics.Big_Numbers.Big_Reals",
+   "Ada.Numerics.Complex_Arrays",
+   "Ada.Numerics.Complex_Elementary_Functions",
+   "Ada.Numerics.Complex_Types",
+   "Ada.Numerics.Discrete_Random",
+   "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Float_Random",
+   "Ada.Numerics.Generic_Complex_Arrays",
+   "Ada.Numerics.Generic_Complex_Elementary_Functions",
+   "Ada.Numerics.Generic_Complex_Types",
+   "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Generic_Real_Arrays",
+   "Ada.Numerics.Long_Complex_Arrays",
+   "Ada.Numerics.Long_Complex_Elementary_Functions",
+   "Ada.Numerics.Long_Complex_Types",
+   "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Complex_Arrays",
+   "Ada.Numerics.Long_Long_Complex_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Complex_Types",
+   "Ada.Numerics.Long_Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Real_Arrays",
+   "Ada.Numerics.Long_Real_Arrays",
+   "Ada.Numerics.Real_Arrays",
+   "Ada.Numerics.Short_Complex_Elementary_Functions",
+   "Ada.Numerics.Short_Complex_Types",
+   "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Real_Time",
+   "Ada.Real_Time.Delays",
+   "Ada.Real_Time.Timing_Events",
+   "Ada.Storage_IO",
+   "Ada.Streams",
+   "Ada.Strings",
+   "Ada.Strings.Bounded",
+   "Ada.Strings.Bounded.Equal_Case_Insensitive",
+   "Ada.Strings.Bounded.Hash",
+   "Ada.Strings.Bounded.Hash_Case_Insensitive",
+   "Ada.Strings.Bounded.Less_Case_Insensitive",
+   "Ada.Strings.Equal_Case_Insensitive",
+   "Ada.Strings.Fixed",
+   "Ada.Strings.Fixed.Equal_Case_Insensitive",
+   "Ada.Strings.Fixed.Hash",
+   "Ada.Strings.Fixed.Hash_Case_Insensitive",
+   "Ada.Strings.Fixed.Less_Case_Insensitive",
+   "Ada.Strings.Hash",
+   "Ada.Strings.Hash_Case_Insensitive",
+   "Ada.Strings.Less_Case_Insensitive",
+   "Ada.Strings.Maps",
+   "Ada.Strings.Maps.Constants",
+   "Ada.Strings.Search",
+   "Ada.Strings.Text_Buffers",
+   "Ada.Strings.Text_Buffers.Bounded",
+   "Ada.Strings.Text_Buffers.Unbounded",
+   "Ada.Strings.UTF_Encoding",
+   "Ada.Strings.UTF_Encoding.Conversions",
+   "Ada.Strings.UTF_Encoding.Strings",
+   "Ada.Strings.UTF_Encoding.Wide_Strings",
+   "Ada.Strings.UTF_Encoding.Wide_Wide_Strings",
+   "Ada.Strings.Unbounded",
+   "Ada.Strings.Unbounded.Equal_Case_Insensitive",
+   "Ada.Strings.Unbounded.Hash",
+   "Ada.Strings.Unbounded.Hash_Case_Insensitive",
+   "Ada.Strings.Unbounded.Less_Case_Insensitive",
+   "Ada.Strings.Wide_Bounded",
+   "Ada.Strings.Wide_Bounded.Wide_Hash",
+   "Ada.Strings.Wide_Fixed",
+   "Ada.Strings.Wide_Fixed.Wide_Hash",
+   "Ada.Strings.Wide_Hash",
+   "Ada.Strings.Wide_Maps",
+   "Ada.Strings.Wide_Maps.Wide_Constants",
+   "Ada.Strings.Wide_Unbounded",
+   "Ada.Strings.Wide_Unbounded.Wide_Hash",
+   "Ada.Strings.Wide_Wide_Bounded",
+   "Ada.Strings.Wide_Wide_Bounded.Wide_Wide_Hash",
+   "Ada.Strings.Wide_Wide_Fixed",
+   "Ada.Strings.Wide_Wide_Fixed.Wide_Wide_Hash",
+   "Ada.Strings.Wide_Wide_Hash",
+   "Ada.Strings.Wide_Wide_Maps",
+   "Ada.Strings.Wide_Wide_Maps.Wide_Wide_Constants",
+   "Ada.Strings.Wide_Wide_Unbounded",
+   "Ada.Strings.Wide_Wide_Unbounded.Wide_Wide_Hash",
+   "Ada.Synchronous_Barriers",
+   "Ada.Synchronous_Task_Control",
+   "Ada.Tags",
+   "Ada.Task_Identification",
+   "Ada.Task_Termination",
+   "Ada.Text_IO",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocate_Subpool",
+   "Ada.Unchecked_Deallocation",
+   "Ada.Wide_Characters.Handling",
+   "Ada.Wide_Characters.Unicode",
+   "Ada.Wide_Wide_Characters.Handling",
+   "Ada.Wide_Wide_Characters.Unicode",
+   "GNAT.Array_Split",
+   "GNAT.Bounded_Buffers",
+   "GNAT.Bounded_Mailboxes",
+   "GNAT.Bubble_Sort",
+   "GNAT.Bubble_Sort_A",
+   "GNAT.Bubble_Sort_G",
+   "GNAT.Byte_Swapping",
+   "GNAT.CRC32",
+   "GNAT.Compiler_Version",
+   "GNAT.Debug_Utilities",
+   "GNAT.Dynamic_Tables",
+   "GNAT.Exceptions",
+   "GNAT.HTable",
+   "GNAT.Heap_Sort",
+   "GNAT.Heap_Sort_A",
+   "GNAT.Heap_Sort_G",
+   "GNAT.IO",
+   "GNAT.MD5",
+   "GNAT.Most_Recent_Exception",
+   "GNAT.SHA1",
+   "GNAT.SHA224",
+   "GNAT.SHA256",
+   "GNAT.SHA384",
+   "GNAT.SHA512",
+   "GNAT.Secondary_Stack_Info",
+   "GNAT.Semaphores",
+   "GNAT.Source_Info",
+   "GNAT.String_Split",
+   "GNAT.Table",
+   "GNAT.Wide_String_Split",
+   "Interfaces",
+   "Interfaces.C",
+   "Interfaces.C.Extensions",
+   "Interfaces.C.Pointers",
+   "Interfaces.C.Strings",
+   "Interfaces.COBOL",
+   "Interfaces.Fortran",
+   "Interfaces.Packed_Decimal",
+   "System.Address_To_Access_Conversions",
+   "System.Machine_Code",
+   "System.Multiprocessors",
+   "System.Storage_Elements"
+  ],
+  "clock": 125,
+  "alarm": 3,
+  "cores": 1,
+  "console": 1024,
+  "probe": true,
+  "stacks": {
+   "main": 8192,
+   "secondary": 1024,
+   "task": 8192,
+   "interrupt": 4096
+  },
+  "size": {
+   "empty": {
+    "flash": 27844,
+    "ram": 21680
+   },
+   "task": {
+    "flash": 29852,
+    "ram": 31576
+   }
+  }
+ },
+ "uno": {
+  "crate": "light_avr",
+  "version": "16.1.0-dev",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 345,
+   "from the Ada Reference Manual, free to copy": 15,
+   "without a notice": 1
+  },
+  "profile": null,
+  "restrictions": [
+   "No_Exception_Propagation",
+   "No_Exception_Registration",
+   "No_Finalization",
+   "No_Implicit_Dynamic_Code",
+   "No_Tasking"
+  ],
+  "works": {
+   "tasks": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "protected": {
+    "why": [
+     "s-taprob",
+     "s-tpoben"
+    ]
+   },
+   "delay": {
+    "why": [
+     "s-reldel"
+    ]
+   },
+   "clock": {
+    "why": [
+     "Ada.Real_Time"
+    ]
+   },
+   "interrupts": {
+    "why": [
+     "Ada.Interrupts"
+    ]
+   },
+   "rendezvous": {
+    "why": [
+     "No_Tasking",
+     "s-tpoben"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "handler": true,
+   "propagation": {
+    "why": [
+     "No_Exception_Propagation"
+    ]
+   },
+   "checks": true,
+   "finalization": {
+    "why": [
+     "Ada.Finalization",
+     "No_Finalization"
+    ]
+   },
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": true,
+   "float": true,
+   "maths": true,
+   "strings": true,
+   "text": true,
+   "containers": {
+    "why": [
+     "Ada.Containers"
+    ]
+   },
+   "wide": true
+  },
+  "frees": false,
+  "failure": {
+   "report": "place",
+   "then": "stop"
+  },
+  "packages": [
+   "Ada.Assertions",
+   "Ada.Characters.Handling",
+   "Ada.Characters.Latin_1",
+   "Ada.Exceptions",
+   "Ada.Numerics",
+   "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Strings",
+   "Ada.Strings.Bounded",
+   "Ada.Strings.Fixed",
+   "Ada.Strings.Maps",
+   "Ada.Strings.Maps.Constants",
+   "Ada.Strings.Search",
+   "Ada.Tags",
+   "Ada.Text_IO",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocation",
+   "GNAT.Debug_Utilities",
+   "GNAT.IO",
+   "GNAT.Secondary_Stack_Info",
+   "GNAT.Source_Info",
+   "Interfaces",
+   "Interfaces.C",
+   "Interfaces.C.Extensions",
+   "Interfaces.C.Pointers",
+   "Interfaces.C.Strings",
+   "System.Address_To_Access_Conversions",
+   "System.Machine_Code",
+   "System.Storage_Elements"
+  ],
+  "clock": null,
+  "alarm": null,
+  "cores": 1,
+  "console": 128,
+  "probe": false,
+  "stacks": {
+   "main": null,
+   "secondary": 128
+  },
+  "size": {
+   "empty": {
+    "flash": 490,
+    "ram": 217
+   }
+  }
+ },
+ "esp32c3": {
+  "crate": "light_esp32c3",
+  "version": "16.1.0-dev",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 375,
+   "from the Ada Reference Manual, free to copy": 16,
+   "without a notice": 1
+  },
+  "profile": null,
+  "restrictions": [
+   "No_Exception_Propagation",
+   "No_Exception_Registration",
+   "No_Finalization",
+   "No_Implicit_Dynamic_Code",
+   "No_Tasking"
+  ],
+  "works": {
+   "tasks": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "protected": {
+    "why": [
+     "s-taprob",
+     "s-tpoben"
+    ]
+   },
+   "delay": {
+    "why": [
+     "s-reldel"
+    ]
+   },
+   "clock": {
+    "why": [
+     "Ada.Real_Time"
+    ]
+   },
+   "interrupts": {
+    "why": [
+     "Ada.Interrupts"
+    ]
+   },
+   "rendezvous": {
+    "why": [
+     "No_Tasking",
+     "s-tpoben"
+    ]
+   },
+   "dynamic": {
+    "why": [
+     "No_Tasking"
+    ]
+   },
+   "handler": true,
+   "propagation": {
+    "why": [
+     "No_Exception_Propagation"
+    ]
+   },
+   "checks": true,
+   "finalization": {
+    "why": [
+     "Ada.Finalization",
+     "No_Finalization"
+    ]
+   },
+   "heap": true,
+   "results": true,
+   "tagged": true,
+   "image": true,
+   "float": true,
+   "maths": true,
+   "strings": true,
+   "text": true,
+   "containers": {
+    "why": [
+     "Ada.Containers"
+    ]
+   },
+   "wide": true
+  },
+  "frees": false,
+  "failure": {
+   "report": "place",
+   "then": "stop"
+  },
+  "packages": [
+   "Ada.Assertions",
+   "Ada.Characters.Handling",
+   "Ada.Characters.Latin_1",
+   "Ada.Exceptions",
+   "Ada.Numerics",
+   "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Elementary_Functions",
+   "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Strings",
+   "Ada.Strings.Bounded",
+   "Ada.Strings.Fixed",
+   "Ada.Strings.Maps",
+   "Ada.Strings.Maps.Constants",
+   "Ada.Strings.Search",
+   "Ada.Tags",
+   "Ada.Text_IO",
+   "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocation",
+   "GNAT.Debug_Utilities",
+   "GNAT.IO",
+   "GNAT.Secondary_Stack_Info",
+   "GNAT.Source_Info",
+   "Interfaces",
+   "Interfaces.C",
+   "Interfaces.C.Extensions",
+   "Interfaces.C.Pointers",
+   "Interfaces.C.Strings",
+   "System.Address_To_Access_Conversions",
+   "System.Machine_Code",
+   "System.Storage_Elements"
+  ],
+  "clock": 160,
+  "alarm": null,
+  "cores": 1,
+  "console": 1024,
+  "probe": true,
+  "stacks": {
+   "main": 4096,
+   "secondary": 1024
+  },
+  "size": {
+   "empty": {
+    "flash": 2960,
+    "ram": 8000
+   }
+  }
+ },
+ "esp32c3-tasking": {
+  "crate": "light_tasking_esp32c3",
+  "version": "16.1.0-dev",
+  "licences": {
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 461,
+   "from the Ada Reference Manual, free to copy": 20,
+   "without a notice": 1
   },
   "profile": "Jorvik",
   "restrictions": [
@@ -232,8 +949,8 @@
   },
   "frees": false,
   "failure": {
-   "report": "probe",
-   "then": "restart"
+   "report": "place",
+   "then": "stop"
   },
   "packages": [
    "Ada.Assertions",
@@ -277,269 +994,91 @@
    "Interfaces.C.Extensions",
    "Interfaces.C.Pointers",
    "Interfaces.C.Strings",
-   "Interfaces.RP2040",
-   "Interfaces.RP2040.CLOCKS",
-   "Interfaces.RP2040.PLL_SYS",
-   "Interfaces.RP2040.PSM",
-   "Interfaces.RP2040.RESETS",
-   "Interfaces.RP2040.ROSC",
-   "Interfaces.RP2040.SIO",
-   "Interfaces.RP2040.TIMER",
-   "Interfaces.RP2040.WATCHDOG",
-   "Interfaces.RP2040.XOSC",
    "System.Address_To_Access_Conversions",
    "System.Machine_Code",
    "System.Multiprocessors",
    "System.Storage_Elements"
   ],
-  "clock": 125,
-  "alarm": 3,
+  "clock": 160,
+  "alarm": "SYSTIMER",
   "cores": 1,
+  "console": 1024,
+  "probe": true,
   "stacks": {
-   "main": 2048,
-   "secondary": 512,
+   "main": 4096,
+   "secondary": 1024,
    "task": 4096,
-   "interrupt": 1024
+   "interrupt": 2048
   },
   "size": {
    "empty": {
-    "flash": 1448,
-    "ram": 2072
+    "flash": 5392,
+    "ram": 10448
    },
    "task": {
-    "flash": 8448,
-    "ram": 10320
+    "flash": 11296,
+    "ram": 25760
    }
   }
  },
- "uno": {
-  "crate": "avrada_rts",
-  "version": "2.0.1",
+ "esp32c3-embedded": {
+  "crate": "embedded_esp32c3",
+  "version": "16.1.0-dev",
   "licences": {
-   "GPL-3.0-or-later WITH GCC-exception-3.1": 26,
-   "from the Ada Reference Manual, free to copy": 13,
-   "GPL-2.0-or-later with the older GNAT exception": 8,
-   "without a notice": 2
+   "GPL-3.0-or-later WITH GCC-exception-3.1": 867,
+   "from the Ada Reference Manual, free to copy": 72,
+   "without a notice": 1
   },
-  "profile": null,
+  "profile": "Jorvik",
   "restrictions": [
-   "Immediate_Reclamation",
-   "Max_Entry_Queue_Length => 1",
+   "Max_Asynchronous_Select_Nesting => 0",
+   "Max_Select_Alternatives => 0",
+   "Max_Task_Entries => 0",
+   "No_Abort_Statements",
+   "No_Asynchronous_Control",
    "No_Dynamic_Attachment",
-   "No_Entry_Calls_In_Elaboration_Code",
-   "No_Enumeration_Maps",
-   "No_Exception_Propagation",
+   "No_Dynamic_CPU_Assignment",
+   "No_Dynamic_Priorities",
    "No_Exception_Registration",
-   "No_Finalization",
-   "No_IO",
-   "No_Implicit_Dynamic_Code",
-   "No_Implicit_Heap_Allocations",
+   "No_Implicit_Protected_Object_Allocations",
+   "No_Implicit_Task_Allocations",
    "No_Local_Protected_Objects",
+   "No_Local_Timing_Events",
    "No_Protected_Type_Allocators",
-   "No_Reentrancy",
+   "No_Requeue_Statements",
    "No_Select_Statements",
+   "No_Specific_Termination_Handlers",
+   "No_Task_Allocators",
    "No_Task_Attributes_Package",
+   "No_Task_Hierarchy",
    "No_Task_Termination",
-   "No_Tasking",
-   "No_Wide_Characters",
-   "Simple_Barriers",
-   "Static_Priorities",
-   "Static_Storage_Size"
+   "No_Terminate_Alternatives",
+   "Pure_Barriers"
   ],
   "works": {
-   "tasks": {
-    "why": [
-     "No_Tasking"
-    ]
-   },
-   "protected": {
-    "why": [
-     "s-taprob",
-     "s-tpoben"
-    ]
-   },
-   "delay": {
-    "why": []
-   },
-   "clock": {
-    "why": [
-     "Ada.Real_Time"
-    ]
-   },
-   "interrupts": {
-    "why": [
-     "Ada.Interrupts"
-    ]
-   },
+   "tasks": true,
+   "protected": true,
+   "delay": true,
+   "clock": true,
+   "interrupts": true,
    "rendezvous": {
     "why": [
+     "Max_Task_Entries",
+     "No_Abort_Statements",
      "No_Select_Statements",
-     "No_Tasking",
-     "s-tpoben"
+     "s-tasren"
     ]
    },
    "dynamic": {
     "why": [
-     "No_Tasking"
+     "No_Task_Allocators",
+     "No_Task_Hierarchy"
     ]
    },
    "handler": true,
-   "propagation": {
-    "why": [
-     "No_Exception_Propagation"
-    ]
-   },
-   "checks": {
-    "why": []
-   },
-   "finalization": {
-    "why": [
-     "Ada.Finalization",
-     "No_Finalization"
-    ]
-   },
-   "heap": true,
-   "results": true,
-   "tagged": true,
-   "image": {
-    "why": [
-     "No_Enumeration_Maps",
-     "s-imgflt",
-     "s-imgint",
-     "s-imglli",
-     "s-valflt",
-     "s-valint"
-    ]
-   },
-   "float": true,
-   "maths": {
-    "why": [
-     "Ada.Numerics"
-    ]
-   },
-   "strings": {
-    "why": [
-     "Ada.Strings"
-    ]
-   },
-   "text": {
-    "why": [
-     "No_Io"
-    ]
-   },
-   "containers": {
-    "why": [
-     "Ada.Containers.Bounded_Vectors",
-     "Ada.Containers.Vectors"
-    ]
-   },
-   "wide": {
-    "why": [
-     "No_Wide_Characters"
-    ]
-   }
-  },
-  "frees": true,
-  "failure": {
-   "report": null,
-   "then": "sleep"
-  },
-  "packages": [
-   "Ada.Characters.Latin_1",
-   "Ada.Characters.Latin_9",
-   "Ada.Containers",
-   "Ada.Containers.Generic_Array_Sort",
-   "Ada.Containers.Generic_Constrained_Array_Sort",
-   "Ada.Exceptions",
-   "Ada.Tags",
-   "Ada.Unchecked_Conversion",
-   "Ada.Unchecked_Deallocation",
-   "GNAT.Source_Info",
-   "Interfaces",
-   "Interfaces.C",
-   "System.Machine_Code",
-   "System.Storage_Elements"
-  ],
-  "clock": null,
-  "alarm": null,
-  "cores": 1,
-  "stacks": {
-   "main": null,
-   "secondary": 256
-  },
-  "size": {
-   "empty": {
-    "flash": 144,
-    "ram": 0
-   }
-  }
- },
- "esp32c3": {
-  "crate": "light-rv32im",
-  "version": "16.1.0",
-  "licences": {
-   "GPL-3.0-or-later WITH GCC-exception-3.1": 348,
-   "from the Ada Reference Manual, free to copy": 16
-  },
-  "profile": null,
-  "restrictions": [
-   "No_Exception_Propagation",
-   "No_Exception_Registration",
-   "No_Finalization",
-   "No_Implicit_Dynamic_Code",
-   "No_Tasking"
-  ],
-  "works": {
-   "tasks": {
-    "why": [
-     "No_Tasking"
-    ]
-   },
-   "protected": {
-    "why": [
-     "s-taprob",
-     "s-tpoben"
-    ]
-   },
-   "delay": {
-    "why": [
-     "s-reldel"
-    ]
-   },
-   "clock": {
-    "why": [
-     "Ada.Real_Time"
-    ]
-   },
-   "interrupts": {
-    "why": [
-     "Ada.Interrupts"
-    ]
-   },
-   "rendezvous": {
-    "why": [
-     "No_Tasking",
-     "s-tpoben"
-    ]
-   },
-   "dynamic": {
-    "why": [
-     "No_Tasking"
-    ]
-   },
-   "handler": true,
-   "propagation": {
-    "why": [
-     "No_Exception_Propagation"
-    ]
-   },
+   "propagation": true,
    "checks": true,
-   "finalization": {
-    "why": [
-     "Ada.Finalization",
-     "No_Finalization"
-    ]
-   },
+   "finalization": true,
    "heap": true,
    "results": true,
    "tagged": true,
@@ -548,64 +1087,226 @@
    "maths": true,
    "strings": true,
    "text": true,
-   "containers": {
-    "why": [
-     "Ada.Containers"
-    ]
-   },
+   "containers": true,
    "wide": true
   },
-  "frees": false,
+  "frees": true,
   "failure": {
-   "report": "uart",
+   "report": "name",
    "then": "stop"
   },
   "packages": [
    "Ada.Assertions",
+   "Ada.Calendar",
+   "Ada.Calendar.Control",
+   "Ada.Characters.Conversions",
    "Ada.Characters.Handling",
    "Ada.Characters.Latin_1",
+   "Ada.Characters.Latin_9",
+   "Ada.Characters.Wide_Latin_1",
+   "Ada.Characters.Wide_Latin_9",
+   "Ada.Characters.Wide_Wide_Latin_1",
+   "Ada.Characters.Wide_Wide_Latin_9",
+   "Ada.Containers",
+   "Ada.Containers.Bounded_Doubly_Linked_Lists",
+   "Ada.Containers.Bounded_Hashed_Maps",
+   "Ada.Containers.Bounded_Hashed_Sets",
+   "Ada.Containers.Bounded_Holders",
+   "Ada.Containers.Bounded_Multiway_Trees",
+   "Ada.Containers.Bounded_Ordered_Maps",
+   "Ada.Containers.Bounded_Ordered_Sets",
+   "Ada.Containers.Bounded_Vectors",
+   "Ada.Containers.Doubly_Linked_Lists",
+   "Ada.Containers.Generic_Anonymous_Array_Sort",
+   "Ada.Containers.Generic_Array_Sort",
+   "Ada.Containers.Generic_Constrained_Array_Sort",
+   "Ada.Containers.Generic_Sort",
+   "Ada.Containers.Hashed_Maps",
+   "Ada.Containers.Hashed_Sets",
+   "Ada.Containers.Indefinite_Doubly_Linked_Lists",
+   "Ada.Containers.Indefinite_Hashed_Maps",
+   "Ada.Containers.Indefinite_Hashed_Sets",
+   "Ada.Containers.Indefinite_Holders",
+   "Ada.Containers.Indefinite_Multiway_Trees",
+   "Ada.Containers.Indefinite_Ordered_Maps",
+   "Ada.Containers.Indefinite_Ordered_Multisets",
+   "Ada.Containers.Indefinite_Ordered_Sets",
+   "Ada.Containers.Indefinite_Vectors",
+   "Ada.Containers.Multiway_Trees",
+   "Ada.Containers.Ordered_Maps",
+   "Ada.Containers.Ordered_Multisets",
+   "Ada.Containers.Ordered_Sets",
+   "Ada.Containers.Restricted_Doubly_Linked_Lists",
+   "Ada.Containers.Synchronized_Queue_Interfaces",
+   "Ada.Containers.Vectors",
+   "Ada.Decimal",
    "Ada.Exceptions",
+   "Ada.Exceptions.Traceback",
+   "Ada.Execution_Time",
+   "Ada.Execution_Time.Interrupts",
+   "Ada.Finalization",
+   "Ada.IO_Exceptions",
+   "Ada.Interrupts",
+   "Ada.Interrupts.Names",
+   "Ada.Iterator_Interfaces",
    "Ada.Numerics",
    "Ada.Numerics.Big_Numbers",
+   "Ada.Numerics.Big_Numbers.Big_Integers",
+   "Ada.Numerics.Big_Numbers.Big_Reals",
+   "Ada.Numerics.Complex_Arrays",
+   "Ada.Numerics.Complex_Elementary_Functions",
+   "Ada.Numerics.Complex_Types",
+   "Ada.Numerics.Discrete_Random",
    "Ada.Numerics.Elementary_Functions",
+   "Ada.Numerics.Float_Random",
+   "Ada.Numerics.Generic_Complex_Arrays",
+   "Ada.Numerics.Generic_Complex_Elementary_Functions",
+   "Ada.Numerics.Generic_Complex_Types",
    "Ada.Numerics.Generic_Elementary_Functions",
+   "Ada.Numerics.Generic_Real_Arrays",
+   "Ada.Numerics.Long_Complex_Arrays",
+   "Ada.Numerics.Long_Complex_Elementary_Functions",
+   "Ada.Numerics.Long_Complex_Types",
    "Ada.Numerics.Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Complex_Arrays",
+   "Ada.Numerics.Long_Long_Complex_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Complex_Types",
    "Ada.Numerics.Long_Long_Elementary_Functions",
+   "Ada.Numerics.Long_Long_Real_Arrays",
+   "Ada.Numerics.Long_Real_Arrays",
+   "Ada.Numerics.Real_Arrays",
+   "Ada.Numerics.Short_Complex_Elementary_Functions",
+   "Ada.Numerics.Short_Complex_Types",
    "Ada.Numerics.Short_Elementary_Functions",
+   "Ada.Real_Time",
+   "Ada.Real_Time.Delays",
+   "Ada.Real_Time.Timing_Events",
+   "Ada.Storage_IO",
+   "Ada.Streams",
    "Ada.Strings",
    "Ada.Strings.Bounded",
+   "Ada.Strings.Bounded.Equal_Case_Insensitive",
+   "Ada.Strings.Bounded.Hash",
+   "Ada.Strings.Bounded.Hash_Case_Insensitive",
+   "Ada.Strings.Bounded.Less_Case_Insensitive",
+   "Ada.Strings.Equal_Case_Insensitive",
    "Ada.Strings.Fixed",
+   "Ada.Strings.Fixed.Equal_Case_Insensitive",
+   "Ada.Strings.Fixed.Hash",
+   "Ada.Strings.Fixed.Hash_Case_Insensitive",
+   "Ada.Strings.Fixed.Less_Case_Insensitive",
+   "Ada.Strings.Hash",
+   "Ada.Strings.Hash_Case_Insensitive",
+   "Ada.Strings.Less_Case_Insensitive",
    "Ada.Strings.Maps",
    "Ada.Strings.Maps.Constants",
    "Ada.Strings.Search",
+   "Ada.Strings.Text_Buffers",
+   "Ada.Strings.Text_Buffers.Bounded",
+   "Ada.Strings.Text_Buffers.Unbounded",
+   "Ada.Strings.UTF_Encoding",
+   "Ada.Strings.UTF_Encoding.Conversions",
+   "Ada.Strings.UTF_Encoding.Strings",
+   "Ada.Strings.UTF_Encoding.Wide_Strings",
+   "Ada.Strings.UTF_Encoding.Wide_Wide_Strings",
+   "Ada.Strings.Unbounded",
+   "Ada.Strings.Unbounded.Equal_Case_Insensitive",
+   "Ada.Strings.Unbounded.Hash",
+   "Ada.Strings.Unbounded.Hash_Case_Insensitive",
+   "Ada.Strings.Unbounded.Less_Case_Insensitive",
+   "Ada.Strings.Wide_Bounded",
+   "Ada.Strings.Wide_Bounded.Wide_Hash",
+   "Ada.Strings.Wide_Fixed",
+   "Ada.Strings.Wide_Fixed.Wide_Hash",
+   "Ada.Strings.Wide_Hash",
+   "Ada.Strings.Wide_Maps",
+   "Ada.Strings.Wide_Maps.Wide_Constants",
+   "Ada.Strings.Wide_Unbounded",
+   "Ada.Strings.Wide_Unbounded.Wide_Hash",
+   "Ada.Strings.Wide_Wide_Bounded",
+   "Ada.Strings.Wide_Wide_Bounded.Wide_Wide_Hash",
+   "Ada.Strings.Wide_Wide_Fixed",
+   "Ada.Strings.Wide_Wide_Fixed.Wide_Wide_Hash",
+   "Ada.Strings.Wide_Wide_Hash",
+   "Ada.Strings.Wide_Wide_Maps",
+   "Ada.Strings.Wide_Wide_Maps.Wide_Wide_Constants",
+   "Ada.Strings.Wide_Wide_Unbounded",
+   "Ada.Strings.Wide_Wide_Unbounded.Wide_Wide_Hash",
+   "Ada.Synchronous_Barriers",
+   "Ada.Synchronous_Task_Control",
    "Ada.Tags",
+   "Ada.Task_Identification",
+   "Ada.Task_Termination",
    "Ada.Text_IO",
    "Ada.Unchecked_Conversion",
+   "Ada.Unchecked_Deallocate_Subpool",
    "Ada.Unchecked_Deallocation",
+   "Ada.Wide_Characters.Handling",
+   "Ada.Wide_Characters.Unicode",
+   "Ada.Wide_Wide_Characters.Handling",
+   "Ada.Wide_Wide_Characters.Unicode",
+   "GNAT.Array_Split",
+   "GNAT.Bounded_Buffers",
+   "GNAT.Bounded_Mailboxes",
+   "GNAT.Bubble_Sort",
+   "GNAT.Bubble_Sort_A",
+   "GNAT.Bubble_Sort_G",
+   "GNAT.Byte_Swapping",
+   "GNAT.CRC32",
+   "GNAT.Compiler_Version",
    "GNAT.Debug_Utilities",
+   "GNAT.Dynamic_Tables",
+   "GNAT.Exceptions",
+   "GNAT.HTable",
+   "GNAT.Heap_Sort",
+   "GNAT.Heap_Sort_A",
+   "GNAT.Heap_Sort_G",
    "GNAT.IO",
+   "GNAT.MD5",
+   "GNAT.Most_Recent_Exception",
+   "GNAT.SHA1",
+   "GNAT.SHA224",
+   "GNAT.SHA256",
+   "GNAT.SHA384",
+   "GNAT.SHA512",
    "GNAT.Secondary_Stack_Info",
+   "GNAT.Semaphores",
    "GNAT.Source_Info",
+   "GNAT.String_Split",
+   "GNAT.Table",
+   "GNAT.Wide_String_Split",
    "Interfaces",
    "Interfaces.C",
    "Interfaces.C.Extensions",
    "Interfaces.C.Pointers",
    "Interfaces.C.Strings",
+   "Interfaces.COBOL",
+   "Interfaces.Fortran",
+   "Interfaces.Packed_Decimal",
    "System.Address_To_Access_Conversions",
    "System.Machine_Code",
+   "System.Multiprocessors",
    "System.Storage_Elements"
   ],
-  "clock": null,
-  "alarm": null,
+  "clock": 160,
+  "alarm": "SYSTIMER",
   "cores": 1,
+  "console": 1024,
+  "probe": true,
   "stacks": {
    "main": 8192,
-   "secondary": 512
+   "secondary": 1024,
+   "task": 8192,
+   "interrupt": 8192
   },
   "size": {
    "empty": {
-    "flash": 352,
-    "ram": 8464
+    "flash": 42288,
+    "ram": 68448
+   },
+   "task": {
+    "flash": 45168,
+    "ram": 81264
    }
   }
  }

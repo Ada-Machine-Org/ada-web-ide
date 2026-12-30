@@ -11,23 +11,23 @@ import { load } from '../src/core/ada.js'
 import { write, UploadError } from '../src/device/esp.js'
 import { build } from '../src/compiler/driver.js'
 import { unpack } from '../src/compiler/tools.js'
-import { program, tasking, misfit } from '../src/platform/program.js'
+import { program, misfit } from '../src/platform/program.js'
 import { target } from '../src/platform/targets.js'
 import { pool } from '../experiments/browser-compiler/node-pool.mjs'
 
 const hash = (n, d) => createHash(n).update(d).digest('hex'), bytes = n => Uint8Array.from({ length: n }, (_, i) => i ? i * 167 + (i >> 8) & 255 : 0xe9)
 let esp; before(async () => { esp = await load('esp') })
-/** An ELF file with these loaded segments: [address, bytes, size in memory]. */
-function elf(entry, segs, machine = 243) {
-  const at = 52 + 32 * segs.length, b = new Uint8Array(at + segs.reduce((s, x) => s + x[1].length, 0)), v = new DataView(b.buffer); let p = at
-  b.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]); v.setUint16(16, 2, true); v.setUint16(18, machine, true); v.setUint32(24, entry, true); v.setUint32(28, 52, true); v.setUint16(42, 32, true); v.setUint16(44, segs.length, true)
-  segs.forEach(([a, d, mem = d.length], i) => { const h = 52 + 32 * i; [1, p, a, a, d.length, mem, 5, 4].forEach((x, k) => v.setUint32(h + 4 * k, x, true)); b.set(d, p); p += d.length }); return b
+/** An ELF file with these sections: [address, bytes, more]. more: { reserved: true } has no bytes in the file, { other: true } takes no memory. */
+function elf(entry, parts, machine = 243) {
+  const at = 52 + 40 * parts.length, b = new Uint8Array(at + parts.reduce((s, x) => s + x[1].length, 0)), v = new DataView(b.buffer); let p = at
+  b.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]); v.setUint16(16, 2, true); v.setUint16(18, machine, true); v.setUint32(24, entry, true); v.setUint32(32, 52, true); v.setUint16(46, 40, true); v.setUint16(48, parts.length, true)
+  parts.forEach(([a, d, { reserved, other } = {}], i) => { const h = 52 + 40 * i; [0, reserved ? 8 : 1, other ? 0 : 2, a, p, d.length].forEach((x, k) => v.setUint32(h + 4 * k, x, true)); b.set(d, p); p += d.length }); return b
 }
 const image = e => { const r = esp.exchange('image', null, e); return { ...r.value, b: r.data } }
 
 test('an image has the header, checksum and hash the boot ROM looks for', () => {
   for (const n of [4, 16, 100, 1021, 5000]) {
-    const { b } = image(elf(0x40380100, [[0x40380100, bytes(n)], [0x3fc90000, bytes(12), 40]])), v = new DataView(b.buffer, b.byteOffset, b.length); let at = 24, sum = 0xef
+    const { b } = image(elf(0x40380100, [[0x40380100, bytes(n)], [0x3fc80000, bytes(256), { reserved: true }], [0x3fc90000, bytes(12)], [0, bytes(9), { other: true }]])), v = new DataView(b.buffer, b.byteOffset, b.length); let at = 24, sum = 0xef
     assert.equal(b[0], 0xe9); assert.equal(b[1], 2); assert.equal(v.getUint32(4, true), 0x40380100); assert.equal(v.getUint16(12, true), 5); assert.equal(b[23], 1)
     for (let i = 0; i < 2; i++) { const size = v.getUint32(at + 4, true); assert.equal(size % 4, 0); for (const x of b.slice(at + 8, at + 8 + size)) sum ^= x; at += 8 + size }
     const end = (at | 15) + 1; assert.equal(b[end - 1], sum); assert.equal(b.length, end + 32); assert.equal(Buffer.from(b.slice(end)).toString('hex'), hash('sha256', b.slice(0, end)))
@@ -35,6 +35,10 @@ test('an image has the header, checksum and hash the boot ROM looks for', () => 
 })
 test('what cannot be an ESP32-C3 program gets no image', () => {
   for (const [e, re] of [[bytes(200), /ELF|program/i], [elf(0x40380100, [[0x40380100, bytes(8)]], 40), /./], [elf(0x42000000, [[0x42000000, bytes(8)]]), /./]]) assert.throws(() => image(e), re)
+})
+test('parts up to the memory the boot ROM uses are taken, not beyond', () => {
+  const limit = 0x4ae00
+  for (const base of [0x40380000, 0x3fc80000]) { for (const [at, n] of [[0, limit], [limit - 4, 4]]) image(elf(0x40380000, [[base + at, bytes(n)]])); for (const [at, n] of [[0, limit + 4], [limit - 4, 8], [limit, 4], [-4, 8]]) assert.throws(() => image(elf(0x40380000, [[base + at, bytes(n)]])), /outside the RAM/) }
 })
 test('an ELF file may be larger than the stack of the module', () => {
   const e = elf(0x40380100, [[0x40380100, bytes(5000)]]), large = new Uint8Array(3e6); large.set(e); assert.deepEqual(image(large).b, image(e).b)
@@ -46,7 +50,7 @@ test('an ELF file that is far too large is refused and leaves no memory behind',
 })
 test('an ELF file that is cut off or contradicts itself is refused', () => {
   const e = elf(0x40380100, [[0x40380100, bytes(500)]]), change = (at, x) => { const b = e.slice(); new DataView(b.buffer).setUint32(at, x, true); return b }
-  for (const b of [e.slice(0, 80), e.slice(0, -1), change(28, 0xfffffffc), change(28, 0x7fffffff), change(56, 0xffffffff), change(56, 85)]) assert.throws(() => image(b), { name: 'CONSTRAINT_ERROR', message: /cut off or contradicts itself/ })
+  for (const b of [e.slice(0, 80), e.slice(0, -1), change(32, 0xfffffffc), change(32, 0x7fffffff), change(68, 0xffffffff), change(68, 93)]) assert.throws(() => image(b), { name: 'CONSTRAINT_ERROR', message: /cut off or contradicts itself/ })
 })
 test('upload: written, compared and started, over the port in the chip and over an adapter', async () => {
   assert.equal(md5(bytes(1000)), hash('md5', bytes(1000)))
@@ -94,19 +98,17 @@ test('a new upload does not begin with the progress of one that was given up', (
   answer(8); answer(0x14, [...Array(12).fill(0), 5, ...Array(7).fill(0)]); for (let i = 0; i < 6; i++) answer(9); answer(0x0d); answer(0x0b); answer(2); answer(2); answer(3); assert.equal(r.step, 'Compare')
   r = first(); assert.deepEqual([r.step, r.at], ['Connect', 0.05])
 })
-test('programs with tasks are told from those without', () => {
-  const of = (n, change = {}) => { const p = project(n, ['esp32c3'], 'light-tasking'); Object.assign(p.docs, change); return tasking(program(p, 'esp32c3')) }
-  assert.equal(of('blink'), false); assert.equal(of('two_tasks'), true); assert.equal(of('climate_station'), true)
-  const p = x => ({ 'x#spec': `package X is\n${x}\nend X;\n` }); assert.equal(of('blink', p('   --  task, delay and Ada.Real_Time\n   S : constant String := "protected";')), false)
-  for (const s of ['   task T;', '   protected P is\n   end P;']) assert.equal(of('blink', p(s)), true); assert.equal(of('blink', { 'x#spec': 'with Ada.Real_Time;\npackage X is\nend X;\n' }), true)
-})
 test('Blink compiles to an image the loader takes, and too much RAM is said', async () => {
   const dir = fileURLToPath(new URL('../compiler', import.meta.url)), library = unpack(gunzipSync(fs.readFileSync(dir + '/esp32c3.pack.gz'))), { exec, close } = await pool(dir, Object.fromEntries(library.map), 2)
   try {
     const p = project('blink', ['esp32c3']), t = target('esp32c3'), make = () => build({ kit: 'esp32c3', ...program(p, 'esp32c3'), library, exec }), r = await make()
-    assert.deepEqual(r.problems, []); assert.equal(r.name, 'main.bin'); assert.ok(r.flash > 300 && r.flash < 2000 && r.ram > 8192 && r.ram < 12000); assert.equal(misfit(r, t), null)
+    assert.deepEqual(r.problems, []); assert.equal(r.name, 'main.bin'); assert.ok(r.flash > 2000 && r.flash < 4000 && r.ram > 6000 && r.ram < 12000); assert.equal(misfit(r, t), null)
     const b = new FakeEsp(); assert.equal((await write(b, r.file)).started, true); assert.deepEqual(b.flash.slice(0, r.file.length), r.file)
-    p.docs['data#spec'] = 'package Data is\n   type B is mod 256;\n   type T is array (1 .. 300_000) of B with Volatile_Components;\n   A : T;\nend Data;\n'; p.docs['main#body'] = 'with Data; use Data;\nprocedure Main is\nbegin\n   for I in A\'Range loop\n      A (I) := 1;\n   end loop;\nend Main;\n'
-    await assert.rejects(make(), e => e.title === 'Too large' && /bytes more RAM/.test(e.message))
+    // More than 256 KB, up to the limit of the linker script
+    const main = p.docs['main#body']; p.docs['main#body'] = 'with System.Machine_Code;\nprocedure Main is\nbegin\n   System.Machine_Code.Asm (".zero 290000", Volatile => True);\nend Main;\n'; const big = await make(); assert.ok(big.file.length > 290000); p.docs['main#body'] = main
+    p.docs['data#spec'] = 'package Data is\n   type B is mod 256;\n   type T is array (1 .. 500_000) of B with Volatile_Components;\n   A : T;\nend Data;\n'; p.docs['main#body'] = 'with Data; use Data;\nprocedure Main is\nbegin\n   for I in A\'Range loop\n      A (I) := 1;\n   end loop;\nend Main;\n'
+    await assert.rejects(make(), e => e.title === 'Too large' && /more RAM/.test(e.message))
+    // Fits into the RAM, but not into the part of it that the ROM can load into
+    p.docs['main#body'] = 'with System.Machine_Code;\nprocedure Main is\nbegin\n   System.Machine_Code.Asm (".zero 306000", Volatile => True);\nend Main;\n'; await assert.rejects(make(), e => e.title === 'Too large' && /than the board can load/.test(e.message))
   } finally { await close() }
 })

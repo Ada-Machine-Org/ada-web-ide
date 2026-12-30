@@ -21,7 +21,6 @@
 --  frames      null; an ELF file              Images.Stack_Frames
 --  files       see Programs.Files             the files for one target
 --  places      see Programs.Places            problems of the IDE for messages of the compiler
---  tasking     { texts }; the texts           Programs.Is_Tasking
 --  merge       see Programs.Merge             where problems belong in a list
 --  doubtful    null                           Programs.Doubtful
 --  misfit      see Programs.Misfit            text or null

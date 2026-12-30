@@ -38,8 +38,8 @@
 --                   total: with the deepest path of calls below it, or null if there is no limit,
 --                   atLeast: total is only a lower bound, path: [index] of the deepest path, from itself on,
 --                   why: [{ what, at: index }] for the reasons of null and atLeast,
---                   failing: { total, atLeast, path, why } if they differ once a check fails and the last chance
---                   handler runs
+--                   failing: { total, atLeast, path, why } if they differ once a check fails or an exception is
+--                   raised, with what the runtime then does
 --    what: "recursion", "data" (frame with dynamic parts), "calls" (through access values or dispatching), "stack"
 --    (stack replaced), "unknown" (instructions that Stack_Flow does not know)
 --    declared: { own: [index], inlined, into: [index] }

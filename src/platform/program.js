@@ -19,8 +19,6 @@ export function places(prog, messages, tid) {
   return l.map(p => { if (!p) return null; const { file, ...rest } = p; return { ...rest, doc: prog.docs[file] } })
 }
 export const place = (prog, message, tid) => places(prog, [message], tid)[0]
-/** Does the program need a runtime with tasks? Known before anything is compiled. */
-export const tasking = prog => withTexts('tasking', {}, prog.app).value
 /** Adds problems to a list. The same finding for several targets is one problem. */
 export function merge(list, ...more) {
   const plain = l => l.map(({ doc, tok, msg, severity, targets }) => ({ doc, tok, msg, severity, targets }))

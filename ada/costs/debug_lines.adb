@@ -22,6 +22,8 @@ package body Debug_Lines with SPARK_Mode => Off is
    Tag_Variant            : constant := 16#19#;
    Tag_Variant_Part       : constant := 16#33#;
    Tag_Variable           : constant := 16#34#;
+   Tag_Module             : constant := 16#1E#;
+   Tag_Namespace          : constant := 16#39#;
    At_Location            : constant := 16#02#;
    At_Name                : constant := 16#03#;
    At_Statements          : constant := 16#10#;
@@ -351,6 +353,7 @@ package body Debug_Lines with SPARK_Mode => Off is
          package Holders is new Ada.Containers.Vectors (Positive, Word);
          Around  : Holders.Vector;                          --  one for each level
          Parents : Holders.Vector;                          --  the same: the entry they belong to
+         Scopes  : Name_Vectors.Vector;                     --  the same: what goes before the names in them, "a__b__"
          Q, Code : Natural;
          No_Code : constant Word := Word'Last;
          Start   : Word := 0;                               --  of the unit's code
@@ -421,11 +424,13 @@ package body Debug_Lines with SPARK_Mode => Off is
                It       : Item;
                Folder   : Unbounded_String;
                Linkage  : Boolean := False;
+               Simple   : Unbounded_String;                 --  the name within its scope
                Form_Of  : Shape;
             begin
                if Kind = 0 then
                   Around.Delete_Last;
                   Parents.Delete_Last;
+                  Scopes.Delete_Last;
                else
                   A := Kinds (Kind);
                   Tag := Count (A);
@@ -444,8 +449,8 @@ package body Debug_Lines with SPARK_Mode => Off is
                      else
                         case Name is
                            when At_Name =>
-                              if Tag in Tag_Subprogram | Tag_Variable | Tag_Member and then not Linkage then
-                                 It.Name := To_Unbounded_String (Text (Natural (D.Value)));
+                              if Tag in Tag_Subprogram | Tag_Variable | Tag_Member | Tag_Module | Tag_Namespace then
+                                 Simple := To_Unbounded_String (Text (Natural (D.Value)));
                               end if;
                            when At_Linkage_Name | 16#2007# =>          --  or DW_AT_MIPS_linkage_name
                               It.Name := To_Unbounded_String (Text (Natural (D.Value)));
@@ -479,6 +484,12 @@ package body Debug_Lines with SPARK_Mode => Off is
                         end case;
                      end if;
                   end loop;
+                  --  GNAT-LLVM gives the name of the symbol only where it cannot be told from the scopes: packages are
+                  --  modules, and an entry in one has its simple name.
+                  if not Linkage then
+                     It.Name := (if Tag /= Tag_Member and then Length (Simple) > 0 and then not Scopes.Is_Empty
+                                 then Scopes.Last_Element & Simple else Simple);
+                  end if;
                   if Around.Is_Empty and then Has_Statements then          --  the unit itself
                      Known := Files_Of (Statements, To_String (Folder));
                      Start := It.Address;
@@ -511,6 +522,9 @@ package body Debug_Lines with SPARK_Mode => Off is
                   end if;
                   if Children then
                      Parents.Append (Word (Here));
+                     Scopes.Append (if Tag in Tag_Subprogram | Tag_Module | Tag_Namespace and then Length (Simple) > 0
+                                    then (if Scopes.Is_Empty then Simple else Scopes.Last_Element & Simple) & "__"
+                                    elsif Scopes.Is_Empty then Null_Unbounded_String else Scopes.Last_Element);
                      Around.Append (if Tag = Tag_Subprogram then (if It.Placed then It.Address else No_Code)
                                     elsif Around.Is_Empty then No_Code else Around.Last_Element);
                   end if;
@@ -621,12 +635,18 @@ package body Debug_Lines with SPARK_Mode => Off is
          declare
             It     : constant Item := Items (C);
             Origin : Item := It;
+            Symbol : Integer;
          begin
             if It.Origin > 0 and then Items.Contains (It.Origin) then
                Origin := Items (It.Origin);
             end if;
             if Length (Origin.Name) > 0 then
-               Entities.Append (Entity'(Origin.Name, Origin.File, Origin.Line, It.Placed, It.Address, False));
+               --  The symbol table has the exact name, with the number of an overloaded one, if there is code.
+               Symbol := (if It.Placed
+                          then Starting (if Processor = Thumb then It.Address and not 1 else It.Address) else None);
+               Entities.Append
+                 (Entity'((if Symbol = None then Origin.Name else Subprograms (Symbol).Name),
+                          Origin.File, Origin.Line, It.Placed, It.Address, False));
                Index.Include (Item_Maps.Key (C), Entities.Last_Index);
             end if;
          end;

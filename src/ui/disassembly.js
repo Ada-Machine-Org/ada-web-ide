@@ -9,7 +9,7 @@ import { toast, closeAll } from './overlays.js'
 import { old, pending } from './costs.js'
 
 const num = n => n.toLocaleString('en'), SLICE = 250                     // lines put on the page at once
-const EMPTY = 'Press Check. The instructions are taken from the compiled program, so there are none for simulated builds.'
+const EMPTY = 'Press Check. The instructions are taken from the compiled program.'
 
 /** A subprogram remembered as { name, address }: the next build may put it elsewhere, and names of the compiler's own may occur twice. */
 const same = (c, { name, address }) => c.all.find(s => s.name === name && s.address === address) || c.all.find(s => s.name === name)

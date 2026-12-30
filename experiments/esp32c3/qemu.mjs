@@ -16,14 +16,16 @@ export function flashFile(path, image = new Uint8Array(0)) { const b = Buffer.al
 /** Runs what is in the flash for some seconds. -> { serial, pins: [{ ms, real, on }] }: what the program sends, and when it changes a pin,
  * by the chip's timer (as the program last read it) and by the clock on the wall, which runs ahead when this computer is busy. */
 export async function run(flash, seconds, pin = 8) {
-  let chip = 0; const t0 = Date.now(), pins = [], GPIO = { 0x60004008: true, 0x6000400c: false }
+  let chip = 0, other = ''; const t0 = Date.now(), pins = [], GPIO = { 0x60004008: true, 0x6000400c: false }
   const q = spawn(QEMU, ['-M', 'esp32c3', '-display', 'none', '-monitor', 'none', '-serial', 'file:' + flash + '.serial', '-drive', `file=${flash},if=mtd,format=raw`, '-d', 'trace:memory_region_ops_write,trace:memory_region_ops_read'], { stdio: ['ignore', 'ignore', 'pipe'] })
   readline.createInterface({ input: q.stderr }).on('line', l => {              // one line per write to a register; hundreds of thousands come from reading the time
     const t = /ops_read .*addr 0x60023044 value 0x([0-9a-f]+)/.exec(l); if (t) { chip = parseInt(t[1], 16) / 16000; return }
+    if (!l.includes('memory_region_ops_')) other += l + '\n'
     const m = /ops_write .*addr 0x(600040[0-9a-f]+) value 0x([0-9a-f]+)/.exec(l); if (!m) return
     const at = parseInt(m[1], 16); if (at in GPIO && parseInt(m[2], 16) >>> pin & 1) pins.push({ ms: chip, real: Date.now() - t0, on: GPIO[at] })
   })
-  await sleep(1000 * seconds); q.kill('SIGKILL'); await once(q, 'close'); const serial = fs.readFileSync(flash + '.serial'); fs.rmSync(flash + '.serial'); return { serial, pins }
+  const end = once(q, 'close'), early = await Promise.race([sleep(1000 * seconds), end]); if (early) throw new Error(`${QEMU} ended by itself: ${other.slice(-500) || early}`)
+  q.kill('SIGKILL'); await end; const serial = fs.readFileSync(flash + '.serial'); fs.rmSync(flash + '.serial'); return { serial, pins }
 }
 
 export class Board {

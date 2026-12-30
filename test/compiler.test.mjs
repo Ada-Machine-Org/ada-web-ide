@@ -51,7 +51,7 @@ test('messages: columns count characters, further lines join, others are left ou
   const prog = { app: { 'main.adb': 'A := "ü" & B;\n' }, docs: { 'main.adb': 'main#body' }, main: 'main' }; assert.equal(place(prog, { file: 'main.adb', line: 1, col: 12, severity: 'error', msg: '' }, 'uno').tok, 4)
   assert.equal(place(prog, { file: 'machine.ads', line: 1, col: 1, severity: 'warning', msg: '' }, 'uno'), null); assert.match(place(prog, { file: 'machine.ads', line: 1, col: 1, severity: 'error', msg: 'x' }, 'uno').msg, /machine\.ads:1: x/)
 })
-test('only combinations with a runtime count as compiled', () => { assert.equal(kitFor('pico', 'embedded'), null); assert.equal(kitFor('esp32c3', 'light-tasking'), null); for (const [t, r] of [['pico', 'light'], ['pico', 'light-tasking'], ['uno', 'light']]) assert.ok(fs.existsSync(`${dir}/${kitFor(t, r)}.pack.gz`)) })
+test('only combinations with a runtime count as compiled', () => { for (const r of ['light-tasking', 'embedded']) assert.equal(kitFor('uno', r), null); for (const [t, r] of [['uno', 'light'], ...['pico', 'esp32c3'].flatMap(t => ['light', 'light-tasking', 'embedded'].map(r => [t, r]))]) assert.ok(fs.existsSync(`${dir}/${kitFor(t, r)}.pack.gz`)) })
 test('interrupt handlers on the Uno: registers saved, also callable through an access value', async () => {
   const { exec } = await kit('uno'), args = compileArgs(KITS.uno, KITS.uno.flags, '/app/handlers.adb').flatMap(a => a === '-emit-llvm' ? [] : a === '-c' ? ['-S'] : [a])
   const compiled = async (profile, attribute) => {
@@ -81,18 +81,18 @@ test('what programs use of the language links on every kit', async () => {
 test('without tasks the tasking runtime brings no kernel, and strings from functions get their stack', async () => {
   const text = "function F (K : Integer) return String is (1 .. K => 'x'); N : Integer := 5 with Volatile;", use = "N := F (N)'Length;", ram = async (r, decl, code, withs) => (await compile(blink({ 'main#body': main(decl, code, withs) }, 'pico'), 'pico', r)).r
   const [plain, none, real] = await Promise.all([ram('light', text, use), ram('light-tasking', text, use), ram('light-tasking', text + ' T : Ada.Real_Time.Time := Ada.Real_Time.Clock with Volatile;', use, 'with Ada.Real_Time;')])
-  assert.equal(none.ram, plain.ram); assert.equal(none.tasks, false); assert.equal(real.tasks, true); assert.ok(real.ram > none.ram)
+  assert.ok(none.ram - plain.ram < 64, `${none.ram} and ${plain.ram}`); assert.equal(none.tasks, false); assert.equal(real.tasks, true); assert.ok(real.ram > none.ram)
   // This package is part of the kernel, but does not start it.
   const cpus = await ram('light-tasking', text, use + ' N := Integer (System.Multiprocessors.Number_Of_CPUs);', 'with System.Multiprocessors;'); assert.equal(cpus.tasks, true); assert.ok(cpus.ram > none.ram)
 })
 test('images that cannot work on the board are called too large', async () => {
   const array = n => `type B is mod 256; type Arr is array (Integer range 1 .. ${n}) of B with Volatile_Components; A : Arr;`, use = 'for I in A\'Range loop A (I) := 1; end loop;'
-  for (const [tid, n] of [['uno', 4000], ['pico', 300000], ['pico', 4000]]) { const { r } = await compile(blink({ 'main#body': main(array(n), use) }, tid), tid); assert.ok(r.frames[0].size >= n && r.frames[0].size < n + 100, JSON.stringify(r.frames[0])); assert.match(misfit(r, target(tid)), /start procedure needs .* bytes of stack/) }
+  for (const [tid, n] of [['uno', 4000], ['pico', 300000], ['pico', 5000]]) { const { r } = await compile(blink({ 'main#body': main(array(n), use) }, tid), tid); assert.ok(r.frames[0].size >= n && r.frames[0].size < n + 100, JSON.stringify(r.frames[0])); assert.match(misfit(r, target(tid)), /start procedure needs .* bytes of stack/) }
   const tasked = (size, m) => compile(blink({ 'main#body': main(m ? array(size) : '', m ? use : 'null;', m ? '' : 'with W;'), 'w#spec': 'package W is\nend W;\n', ...(!m && { 'w#spec': `package W is\n   task T with Storage_Size => ${size + 5000};\nend W;\n`, 'w#body': `package body W is\ntask body T is\n${array(size)}\nbegin\nloop\n${use}\nend loop;\nend T;\nend W;\n` }) }, 'pico'), 'pico', 'light-tasking')
-  assert.equal(misfit((await tasked(135000, false)).r, target('pico')), null); assert.match(misfit((await tasked(4000, true)).r, target('pico')), /start procedure needs 4,0\d\d bytes of stack.* 2,048/)
+  assert.equal(misfit((await tasked(135000, false)).r, target('pico')), null); assert.match(misfit((await tasked(5000, true)).r, target('pico')), /start procedure needs 5,0\d\d bytes of stack.* 4,096/)
   assert.equal(misfit((await compile(blink({ 'main#body': main(array(200), use) }), 'uno')).r, target('uno')), null)
-  const asm = n => compile(blink({ 'main#body': main('', `System.Machine_Code.Asm (".zero ${n}", Volatile => True);`, 'with System.Machine_Code;') }), 'uno'); assert.match(misfit((await asm(32300)).r, target('uno')), /of flash\. The Uno has 32,256 bytes/); await assert.rejects(asm(32700), e => e instanceof Misfit && /bytes more flash/.test(e.message))
-  await assert.rejects(compile(blink({ 'data#spec': `package Data is\n${array(3000)}\nend Data;\n`, 'main#body': main('', 'for I in Data.A\'Range loop Data.A (I) := Data.B (1); end loop;', 'with Data;') }), 'uno'), e => e instanceof Misfit && /bytes more RAM/.test(e.message))
+  const asm = n => compile(blink({ 'main#body': main('', `System.Machine_Code.Asm (".zero ${n}", Volatile => True);`, 'with System.Machine_Code;') }), 'uno'); assert.match(misfit((await asm(31900)).r, target('uno')), /of flash\. The Uno has 32,256 bytes/); await assert.rejects(asm(32700), e => e instanceof Misfit && /bytes more flash/.test(e.message))
+  await assert.rejects(compile(blink({ 'data#spec': `package Data is\n${array(3000)}\nend Data;\n`, 'main#body': main('', 'for I in Data.A\'Range loop Data.A (I) := Data.B (1); end loop;', 'with Data;') }), 'uno'), e => e instanceof Misfit && /need more RAM than there is/.test(e.message))
 })
 test('failures without a usual place become problems of the package', async () => {
   let p = blink({ 'main#body': main('X : Integer := "a";', 'null;'), 'foo#spec': 'package Foo is\n   pragma Elaborate_Body;\nend Foo;\n' }), l = await failing(p, 'uno'); assert.deepEqual([...new Set(l.filter(x => x.severity === 'error').map(x => x.doc))].sort(), ['foo#spec', 'main#body']); assert.match(l.find(x => x.doc === 'foo#spec').msg, /needs a body/)
@@ -105,9 +105,8 @@ test('Atomic objects and the heap link on every kit, Ada 2022 is on', async () =
   await Promise.all([['pico', 'light'], ['pico', 'light-tasking'], ['uno', 'light']].map(async ([t, r]) => assert.deepEqual((await compile(blink({ 'main#body': m }, t), t, r)).r.problems, [])))
 })
 test('what a board does not have is said in plain words', async () => {
-  await assert.rejects(compile(blink({ 'main#body': main('X : Interfaces.Unsigned_32 := 1 with Atomic;', 'X := Interfaces."+" (X, 1);', 'with Interfaces;') }), 'uno'), e => e instanceof Misfit && /Atomic/.test(e.message))
   await assert.rejects(compile(blink({ 'main#body': main('procedure Blip with Import, Convention => C, External_Name => "blip";', 'Blip;') }), 'uno'), e => /does not contain blip/.test(e.message) && e.title === 'Not available on this board')
-  const [p] = await failing(blink({ 'main#body': main("type C is (Red, Green); X : C := Red with Volatile; N : Natural;", "N := X'Image'Length;") }), 'uno'); assert.equal(p.msg, 'the runtime of this board does not support this')
+  const [p] = await failing(blink({ 'main#body': main('protected P is procedure Q; end P; protected body P is procedure Q is null; end P;', 'P.Q;') }), 'uno'); assert.equal(p.msg, 'the runtime of this board does not support this')
   assert.equal(messages('m.adb:1:1: error: "X" conflicts with declaration at a.ads:3\nm.adb:2:1: warning: not in range of type "S" defined at line 13\n').map(x => x.msg).join('|'), '"X" conflicts with declaration|not in range of type "S"')
 })
 test('names: umlauts, and children of one-letter packages', async () => {

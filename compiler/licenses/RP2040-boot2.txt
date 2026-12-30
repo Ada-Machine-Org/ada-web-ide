@@ -1,10 +1,8 @@
-The runtimes for the Pico contain Ada specs of the RP2040's registers (i-rp2040*.ads), generated from rp2040.svd.
+The runtimes for the Pico contain the second stage of the boot process from the Raspberry Pi Pico SDK (boot_stage2: boot2_w25q080.S and
+boot2_helpers). It is part of every image for the Pico.
 
-Copyright (C) 2021, AdaCore
-Copyright (c) 2020 Raspberry Pi (Trading) Ltd.
+Copyright (c) 2019-2021 Raspberry Pi (Trading) Ltd.
 SPDX-License-Identifier: BSD-3-Clause
-
-Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.
 
 Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
 following conditions are met:

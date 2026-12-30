@@ -34,15 +34,6 @@ is
       end if;
    end Set_CS;
 
-   protected body DMA_Handler is
-      procedure On_Interrupt is
-         Status : Machine.SPI.Transaction_Status;
-      begin
-         ESP32C3.SPI2.Handle_DMA_Interrupt (Status);
-         DMA_SPI.Signal_Complete (Status);
-      end On_Interrupt;
-   end DMA_Handler;
-
    procedure Report
      (Event : Machine.Log.Event_Id;
       Value : Machine.Log.Arg := Machine.Log.No_Arg) is

@@ -66,12 +66,12 @@ export const boards = {
   },
   /** ELF files that are more or less right. */
   image(m, d, log) {
-    const n = d.pick([0, 1, 1, 2, 3, 16, 17]), segs = Array.from({ length: n }, () => [d.pick([0x40380000, 0x3fc80000, 0x403bfff0, 0x3fcbff00]) + 4 * d.below(20), d.bytes(d.below(200))]), at = 52 + 32 * n
-    const b = [0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, ...Array(9).fill(0), 2, 0, 243, 0, 1, 0, 0, 0, ...le(0x40380000), ...le(52), ...Array(10).fill(0), 32, 0, n, 0, ...Array(6).fill(0)]; let p = at
-    for (const [a, x] of segs) { b.push(...[1, p, a, a, x.length, x.length, 5, 4].flatMap(v => le(v))); p += x.length } for (const [, x] of segs) b.push(...x)
+    const n = d.pick([0, 1, 1, 2, 3, 16, 17]), segs = Array.from({ length: n }, () => [d.pick([0x40380000, 0x3fc80000, 0x403cadf0, 0x3fccad00]) + 4 * d.below(20), d.bytes(d.below(200))]), at = 52 + 40 * n
+    const b = [0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, ...Array(9).fill(0), 2, 0, 243, 0, 1, 0, 0, 0, ...le(0x40380000), ...le(0), ...le(52), ...Array(10).fill(0), 40, 0, n, 0, 0, 0]; let p = at
+    for (const [a, x] of segs) { b.push(...[0, d.one(12) ? 8 : 1, d.one(12) ? 1 : 6, a, p, x.length, 0, 0, 4, 0].flatMap(v => le(v))); p += x.length } for (const [, x] of segs) b.push(...x)
     const e = Uint8Array.from(b), v = new DataView(e.buffer)
     for (let i = d.pick([0, 0, 1, 2]); i; i--) {
-      const h = 52 + 32 * d.below(n || 1), field = d.pick([28, h + 4, h + 12, h + 16, h]); if (d.one(3)) v.setUint16(d.pick([42, 44]), d.pick([0, 1, 4, 31, 33, 1000, 65535]), true)
+      const h = 52 + 40 * d.below(n || 1), field = d.pick([32, h + 4, h + 8, h + 12, h + 16, h + 20]); if (d.one(3)) v.setUint16(d.pick([46, 48]), d.pick([0, 1, 4, 39, 41, 1000, 65535]), true)
       else if (field + 4 <= e.length) v.setUint32(field, d.pick([0, 1, 2, 3, 52, e.length - 1, e.length, 0x7ffffffc, 0x7fffffff, 0x80000000, 0xfffffff0, 0xfffffffc, 0xffffffff, d.below(2 ** 31)]), true)
       else if (e.length) e[d.below(e.length)] = d.below(256)
     }

@@ -6,7 +6,7 @@ with JSON;
 --  as KITS in src/compiler/driver.js, with which experiments/ and tools/ make the libraries.
 package Kits is
 
-   type Kit is (Pico, Pico_Tasking, Uno, Esp32c3);
+   type Kit is (Pico, Pico_Tasking, Pico_Embedded, Uno, Esp32c3, Esp32c3_Tasking, Esp32c3_Embedded);
 
    --  "pico-tasking"
    function Name (K : Kit) return String;
@@ -14,10 +14,10 @@ package Kits is
    --  Constraint_Error if there is none of this name
    function Named (Name : String) return Kit;
 
-   function Has_Tasks (K : Kit) return Boolean is (K = Pico_Tasking);
+   --  The runtime profile: light, light-tasking or embedded
+   function Profile (K : Kit) return String;
 
-   --  The kit of the same board for programs in which nothing starts the kernel
-   function Without_Tasks (K : Kit) return Kit is (if K = Pico_Tasking then Pico else K);
+   function Has_Tasks (K : Kit) return Boolean is (Profile (K) /= "light");
 
    --  The name of the kit for a target of the IDE under a runtime profile, or null: the compiler has no runtime for the
    --  others yet.
@@ -25,13 +25,12 @@ package Kits is
 
    --  An object that must not be changed, with the members
    --     board     the target of the IDE
+   --     runtime   its crate in ada-machine, in runtimes/leaves
    --     tasks     true if the runtime has them, else missing
    --     triple, cpu, features    what LLVM compiles for; features may be missing
    --     flags     options of the compiler for the program
-   --     rtsFlags  the same for the runtime, when its library is made
    --     stack     bytes of stack for the main program; missing if it gets what is left of the RAM
    --     link      options of the linker
-   --     start     object files that come first
    --     libs      libraries, in this order
    function Description (K : Kit) return JSON.Value;
 

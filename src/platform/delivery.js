@@ -9,7 +9,7 @@ import { docInfo, fileName } from './project.js'
 
 const facts = p => ({
   name: p.name, profile: p.profile, docs: Object.keys(p.docs), ci: p.ci || {}, folder: p.folder || '', lock: planned(p),
-  targets: p.targets.map(id => { const t = target(id); return { id, name: t.name, hal: t.hal, compiler: t.compiler, runtime: t.runtimes[p.profile] || '' } }),
+  targets: p.targets.map(id => { const t = target(id); return { id, name: t.name, hal: t.hal, compiler: t.alire?.compiler || '', runtime: t.alire?.runtimes[p.profile] || '' } }),
   crates: p.crates.map(name => { const c = INDEX.find(x => x.name === name); return { name, version: planned(p, [name]).find(r => r.name === name)?.version || c?.version || '', only: c?.only || null } }),
 })
 /** -> { files: { path: text }, edited: [paths of the CI files that were changed by hand], other: { path of a CI file that builds a project in another folder: that folder }, crate } */

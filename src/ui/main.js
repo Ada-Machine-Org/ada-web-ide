@@ -14,9 +14,8 @@ import { format } from '../ada/format.js'
 import { lex } from '../ada/syntax.js'
 import { signature } from '../ada/model.js'
 import { docId } from '../platform/project.js'
-import { program, place, places, merge, misfit, doubtful, tasking } from '../platform/program.js'
-import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile, effective } from '../platform/targets.js'
-import { build, upload, Firmware, sleep, setSpeed } from '../sim/toolchain.js'
+import { program, place, places, merge, misfit, doubtful } from '../platform/program.js'
+import { TARGETS, PROFILES, target, profileLimit, rank, clampProfile } from '../platform/targets.js'
 import * as costs from './costs.js'
 import { onBreakdown } from '../core/ada.js'
 import { SPACE } from '../core/edition.js'
@@ -145,8 +144,6 @@ const whyNot = p => { const at = behind(runtimes, app.project, p); return at && 
 // ---- build, upload, monitor --------------------------------------------------------
 let runNo = 0
 const gnat = new Compiler()
-// The ESP32-C3 has a real runtime only for programs without tasks.
-const kitOf = (id, prog) => kitFor(id, target(id).bare && !tasking(prog) ? 'light' : effective(target(id), app.project.profile))
 const mb = n => (n / 1e6).toFixed(1)
 /** Open a problem, unless its package is gone. */
 const show = p => { panel.show('problems'); if (app.project.docs[p.doc] === undefined) return toast('The source has changed since this build.'); app.open(p.doc, null, p.from === undefined ? {} : { pos: p.from }) }
@@ -186,16 +183,11 @@ async function make(send) {
   if (writing()) return toast('A board is being written. Wait until that is done.', 'error')
   app.editor.layout(); app.refresh(); closeAll(); if (!complete(app, () => make(send))) return
   waiting = boards.waiting = null
-  const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear(); app.live = app.live || new Map()
-  const alive = () => no === runNo, prof = app.project.profile, stored = app.canonicalProject(), jobs = new Map(ids.map(id => { const prog = program(stored, id, library); return [id, { kit: kitOf(id, prog), prog }] })); costs.begin(app, id => !jobs.has(id) || jobs.get(id).kit)
+  const no = ++runNo, an = app.analysis(), ids = [...app.project.targets]; app.stale = false; app.builds.clear()
+  const alive = () => no === runNo, stored = app.canonicalProject(), jobs = new Map(ids.map(id => { const prog = program(stored, id, library); return [id, { kit: kitFor(id, app.project.profile), prog }] })); costs.begin(app)
   const set = (id, o) => { if (no !== runNo) return false; app.builds.set(id, { ...app.builds.get(id), ...o }); if (panel.tab === 'build') panel.render(); return true }
   panel.show('build')
-  const flash = async id => {
-    app.live.delete(id)
-    for await (const s of upload(id)) if (!set(id, { state: 'run', writing: true, step: `Upload, simulated: ${s.step}`, at: s.at, action: null })) return
-    app.live.set(id, new Firmware(id, an)); set(id, { state: 'done', writing: false, step: 'Running on a simulated board', live: true }); listen(); settled()
-  }
-  const settled = () => { if (ids.every(x => app.builds.get(x)?.state === 'done') && ([...app.live.values()].some(f => f.reports) || ids.some(x => boards.reports(x)))) panel.show('monitor') }
+  const settled = () => { if (ids.every(x => app.builds.get(x)?.state === 'done') && ids.some(x => boards.reports(x))) panel.show('monitor') }
   /** Upload to a real Pico: now if one is there, else as soon as one is connected. */
   const real = async (id, r) => {
     const t = target(id), run = async dev => {
@@ -216,7 +208,6 @@ async function make(send) {
       } finally { busy = false }
     }
     const wait = async () => {
-      app.live.delete(id)
       if (!isSecureContext) return set(id, { state: 'failed', step: 'Compiled, but USB needs a secure connection', detail: `The browser blocks USB on pages opened with http. Open https://${location.host}${location.pathname} instead. The draft here does not appear there, because the browser keeps it separately. Or save the UF2 file and copy it to the Pico.`, action: null })
       if (!pico.supported()) return set(id, { state: 'failed', step: 'Compiled, but this browser cannot reach USB devices', detail: 'Use Chrome or Edge on a computer, or save the UF2 file and copy it to the Pico.', action: null })
       const there = await pico.known(); if (!alive()) return; if (there.length === 1) return run(there[0])
@@ -226,35 +217,23 @@ async function make(send) {
   }
   await Promise.all(ids.map(async id => {
     const bad = [...an.problems.values()].flat().filter(p => p.severity === 'error' && (!p.targets.length || p.targets.includes(id))), { kit, prog } = jobs.get(id)
-    set(id, { state: 'run', step: 'Start', at: 0, sim: !kit })
-    if (kit ? bad.some(p => !doubtful(p)) : bad.length) { await sleep(250); set(id, { state: 'failed', step: plural(bad.length, 'error'), action: { label: 'Show', run: () => show(bad[0]) } }); return }
-    if (kit && !prog.main) { set(id, { state: 'failed', step: 'No procedure to start with', action: { label: 'Add Main', run: act.addMain } }); return }
-    let r
-    if (kit) { r = await compile(id, kit, prog, set, alive, () => make(send)); if (!r) return; costs.note(app, id, r, prog, an, alive).then(() => panel.render()) } else for await (const s of build(an, id)) { r = s; if (!set(id, { step: `Simulated: ${s.step}`, at: s.at })) return }
-    const compiled = kit ? 'Compiled' : 'Simulated', image = target(id).image
-    set(id, { flash: r.flash, ram: r.ram, state: 'done', step: compiled, sim: !kit, runtime: kit && target(id).bare, detail: kit ? null : `The compiler in the browser does not cover ${target(id).short} ${target(id).bare ? 'programs with tasks, protected objects or delay statements' : `with the ${prof} runtime`} yet. Types were not checked, and the sizes are invented.`, save: kit && { label: `Save ${image.type}`, run: () => saveImage(id, r) } })
+    set(id, { state: 'run', step: 'Start', at: 0 })
+    if (bad.some(p => !doubtful(p))) { set(id, { state: 'failed', step: plural(bad.length, 'error'), action: { label: 'Show', run: () => show(bad[0]) } }); return }
+    if (!kit) { set(id, { state: 'failed', step: `Has no runtime ${app.project.profile}`, detail: `The ${target(id).short} cannot have it: ${target(id).why}.` }); return }
+    if (!prog.main) { set(id, { state: 'failed', step: 'No procedure to start with', action: { label: 'Add Main', run: act.addMain } }); return }
+    const r = await compile(id, kit, prog, set, alive, () => make(send)); if (!r) return
+    costs.note(app, id, r, prog, an, alive).then(() => panel.render())
+    set(id, { flash: r.flash, ram: r.ram, state: 'done', step: 'Compiled', save: { label: `Save ${target(id).image.type}`, run: () => saveImage(id, r) } })
     if (!send) return
-    const t = target(id)
-    if (kit && id === 'esp32c3') return espUpload({ image: r.image, set: o => set(id, o), alive, stale: () => app.stale, claim: async port => { if (port && espBusy) return false; espBusy = !!port; if (port) await boards.release(port); return true }, done: settled })
-    if (kit && t.link.real) {
-      app.live.delete(id); if (t.link.api === 'WebUSB') return real(id, r)
-      return boards.upload(id, r.image, { set: o => set(id, o), alive, analysis: an, done: settled })
-    }
-    if (app.devices.has(id)) return t.link.hold ? set(id, { state: 'wait', step: compiled, action: { label: `${t.short} is ready`, run: () => flash(id) } }) : flash(id)
-    set(id, { state: 'wait', step: `${compiled}, waiting for the board`, action: { label: `Connect ${target(id).short}`, run: () => D.pickDevice(target(id), () => { app.devices.set(id, true); flash(id) }) } })
+    if (id === 'esp32c3') return espUpload({ image: r.image, set: o => set(id, o), alive, stale: () => app.stale, claim: async port => { if (port && espBusy) return false; espBusy = !!port; if (port) await boards.release(port); return true }, done: settled })
+    if (target(id).link.api === 'WebUSB') return real(id, r)
+    return boards.upload(id, r.image, { set: o => set(id, o), alive, analysis: an, done: settled })
   }))
 }
-let ticker = null, t0 = 0
-const since = () => (performance.now() - (t0 ||= performance.now())) / 1000
-function listen() {
-  if (ticker) return
-  ticker = setInterval(() => { if (app.hold || document.hidden) return; for (const [tid, f] of app.live || []) for (const e of f.tick()) panel.push({ tid, time: since(), sim: true, name: `${e.sym.unit.name}.${e.sym.name}`, syms: [e.sym], value: e.value }) }, 700)
-}
-
 const shared = new Shared(app), share = () => shared.start()
 const working = () => writing() ? 'A board is being written.' : [...app.builds.values()].some(b => b.state === 'run') ? 'A build is running.' : boards.reading ? 'The monitor is reading.' : ''
-const kits = () => app.project.targets.map(id => kitFor(id, effective(target(id), app.project.profile)) || (target(id).bare && kitFor(id, 'light'))).filter(Boolean)
-const offline = new Offline(app, { busy: working, kits, reset: () => { app.devices.clear(); START() } }), storage = () => offline.show()
+const kits = () => app.project.targets.map(id => kitFor(id, app.project.profile)).filter(Boolean)
+const offline = new Offline(app, { busy: working, kits, reset: START }), storage = () => offline.show()
 gnat.get = path => offline.open(path)
 
 // ---- commands ------------------------------------------------------------------------
@@ -278,7 +257,7 @@ const commands = [
   C('View', 'Close results', null, closePanel), C('View', 'Ligatures on or off', null, ligatures), C('View', 'Keyboard shortcuts', 'Mod+Shift+?', keysheet), C('View', 'Offline and storage', null, storage), C('View', 'Update the IDE', null, () => offline.update ? offline.updating() : toast('There is no other version ready.')), C('View', 'What is real here', null, about),
 ]
 function keysheet() { const g = new Map(); for (const c of commands) if (c.key) (g.get(c.group) || g.set(c.group, []).get(c.group)).push(c); g.get('Change').push({ title: 'Complete a name', key: 'Mod+ ' }); D.keys([...g]) }
-function about() { D.about(app, () => { setTimeout(() => D.guard(app, () => { app.devices.clear(); START(); toast('Back to the start.') })) }) }
+function about() { D.about(app, () => { setTimeout(() => D.guard(app, () => { START(); toast('Back to the start.') })) }) }
 function nextProblem(d) { const l = app.allProblems().sort((a, b) => a.doc.localeCompare(b.doc) || a.from - b.from); if (!l.length) return toast('No problems.'); const at = p => p.doc.localeCompare(app.doc) || p.from - app.editor.pos; const p = d > 0 ? l.find(x => at(x) > 0) || l[0] : l.filter(x => at(x) < 0).pop() || l.at(-1); app.open(p.doc, null, { pos: p.from }); toast(app.problemText(p), p.severity === 'error' ? 'error' : '') }
 
 const pathOf = s => { const o = []; for (let x = s.scope?.owner; x; x = x.scope?.owner) o.unshift(x === x.unit.main ? x.unit.name : x.name); return o.join('.') }
@@ -333,6 +312,8 @@ on('more', e => menu(e.currentTarget, [{ label: 'Commands', key: 'Mod+Shift+P', 
 addEventListener('pointerdown', e => { if (document.body.classList.contains('side-open') && !e.target.closest('#side,#nav-toggle,.float,dialog')) side(false) })
 
 const tree = new Tree($('tree'), app, act), panel = new Panel(app, act); app.disassemble = key => panel.asm.show(key)
+/** Seconds since the first report */
+let t0 = 0; const since = () => (performance.now() - (t0 ||= performance.now())) / 1000
 const boards = act.boards = new Boards(app, { rows: l => panel.push(...l.map(r => ({ ...r, time: since() }))), draw: () => { if (panel.tab === 'monitor' || panel.tab === 'build') panel.render() } })
 const draw = () => { tree.render(); header(app); editorHead(app, act); status(app); crates($('crates'), app, act); if (panel.tab !== 'monitor') panel.render() }
 let frame = 0, choosing = null
@@ -355,6 +336,6 @@ if (!app.restore()) START()
 S.connect(app); addEventListener('focus', () => S.look(app))
 draw()
 shared.back = () => { if (!app.restore()) START(); S.connect(app) }; shared.recall(); fromAddress(shared)
-window.adaIde = { app, setSpeed, commands, offline }     // for the browser tests
+window.adaIde = { app, commands, offline }     // for the browser tests
 offline.start().catch(e => console.warn(e))
 

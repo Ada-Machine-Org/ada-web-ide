@@ -40,8 +40,8 @@ function description(app, facts, id, { show, back }) {
   return [
     h('div.rt-head', h('button.quiet', { id: 'rt-back', onclick: back, 'aria-label': 'Back to the list of runtimes' }, icon('back', 16), 'Runtimes'), h('h2', id), current ? h('span.dim', 'in use') : !off && h('button', { onclick: () => { app.setProfile(id); closeAll() } }, `Use ${id}`)),
     h('p', R.PURPOSE[id]), off && h('p.why', off),
-    !list.length && h('p', 'The IDE does not contain this runtime for any board. It only simulates such builds, so it cannot say what works, what is missing and what it costs.'),
-    list.length > 0 && other && h('p.why', `Your targets do not have it here. What follows is for the ${list[0].t.name}.`),
+    !list.length && h('p', 'No board can have this runtime.'),
+    list.length > 0 && other && h('p.why', `Your targets cannot have it. What follows is for the ${list[0].t.name}.`),
     !current && comparison(app, facts, profile, id),
     list.length > 0 && [statements(list, app, facts, id, show), h('h3', 'When a check fails or nobody handles an exception'), perTarget(list, x => h('p', R.failure(x.facts))), offered(list)],
     h('h3', 'On your targets'), targets.map(t => onTarget(facts, t, id)), list.length > 0 && other && onTarget(facts, list[0].t.id, id),
@@ -79,16 +79,16 @@ function comparison(app, facts, from, to) {
     unread.length > 0 && h('p.why', 'Not looked at because of syntax errors: ', unread.map((n, i) => [i > 0 && ', ', h('b', unitCase(n))]), '.'),
     l.map(({ t, gains, loses, packs, from: a, to: b }) => [app.project.targets.length > 1 && h('h4', t.short), h('dl.rt-facts', row('Gained', gains.map(title).join(', ')), row('Lost', loses.map(title).join(', ')), row('More packages', code(packs.gains)), row('Fewer packages', code(packs.loses)),
       h('div', h('dt', 'Empty program'), h('dd', a.empty.flash === b.empty.flash && a.empty.ram === b.empty.ram ? 'The same size.' : `${bytes(a.empty.flash)} of flash and ${bytes(a.empty.ram)} of RAM now, ${bytes(b.empty.flash)} and ${bytes(b.empty.ram)} then.`)))]),
-    l.length < app.project.targets.length && h('p.dim', l.length ? 'For the other targets the IDE does not contain both runtimes.' : 'The IDE does not contain both runtimes for any of your targets, so there is nothing more to compare.')]
+    l.length < app.project.targets.length && h('p.dim', l.length ? 'The other targets cannot have both runtimes.' : 'None of your targets can have both runtimes, so there is nothing more to compare.')]
 }
 
 const offered = list => h('details', { id: 'rt-is-packages', tabindex: '-1' }, h('summary', `Standard packages: ${list.map(x => (list.length > 1 ? `${x.t.short} ` : '') + x.facts.packages.length).join(', ')}`), perTarget(list, x => h('p.rt-names', code(x.facts.packages))))
 const limits = list => h('details', { id: 'rt-is-restrictions', tabindex: '-1' }, h('summary', 'Restrictions in force'), perTarget(list, x => h('p.rt-names', x.facts.profile && ['Profile ', h('code', x.facts.profile), ', which includes most of these: '], code(x.facts.restrictions))))
 
 function onTarget(facts, tid, id) {
-  const { t, state, facts: f, why } = R.on(facts, tid, id), row = (a, ...b) => h('div', h('dt', a), h('dd', b)), size = s => t.bare ? `${bytes(s.ram)} of RAM, code included` : `${bytes(s.flash)} of flash, ${bytes(s.ram)} of RAM`
-  const rows = state === 'none' ? row('Build', `Not possible${why ? `: ${why}` : ''}.`) : state === 'simulated' ? [row('Build', 'Only simulated. The IDE does not contain this runtime for this target.', t.bare && ' Programs without tasks, protected objects and delay statements are built all the same, with light.'), row('Crate', t.runtimes[id], h('span.dim', ' in the files for Alire'))] :
-    [row('Build', 'Compiled in this browser.', t.bare && ' Not if a package, such as Board, uses tasks: then it is only simulated.'), row('Crate', `${f.crate} ${f.version}`, t.bare && h('span.dim', `; ${t.runtimes[id]} in the files for Alire`)), row('Licence', Object.entries(f.licences).map(([n, k]) => `${plural(k, 'file')} ${n}`).join(', '), '.'), row('Takes', R.takes(f).join(' ')),
+  const { t, state, facts: f, why } = R.on(facts, tid, id), row = (a, ...b) => h('div', h('dt', a), h('dd', b)), size = s => t.inRam ? `${bytes(s.ram)} of RAM, code included` : `${bytes(s.flash)} of flash, ${bytes(s.ram)} of RAM`
+  const rows = state === 'none' ? row('Build', `Not possible${why ? `: ${why}` : ''}.`) :
+    [row('Build', 'Compiled in this browser.'), row('Crate', `${f.crate} ${f.version}`, h('span.dim', t.alire ? ` The files for Alire name ${t.alire.runtimes[id]} for GCC.` : ' The files for Alire only check the sources.')), row('Licence', Object.entries(f.licences).map(([n, k]) => `${plural(k, 'file')} ${n}`).join(', '), '.'), row('Takes', R.takes(f).join(' ')),
       row('Stack', R.stacks(f)), row('Empty program', size(f.size.empty), '.'), f.size.task && row('With one task', size(f.size.task), '.')]
   return [h('h4', t.name), h('dl.rt-facts', rows)]
 }

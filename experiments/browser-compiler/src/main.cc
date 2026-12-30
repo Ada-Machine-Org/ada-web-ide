@@ -3,6 +3,7 @@
 // The name it is called by decides, as with busybox.
 #include "lld/Common/Driver.h"
 #include "llvm/Support/raw_ostream.h"
+#include <cstdio>
 #include <cstring>
 
 LLD_HAS_DRIVER(elf)
@@ -27,6 +28,9 @@ void *dlopen(const char *, int) { return nullptr; }
 void *dlsym(void *, const char *) { return nullptr; }
 int dlclose(void *) { return -1; }
 char *dlerror(void) { static char s[] = "plug-ins are not supported"; return s; }
+
+// For -fcallgraph-info, which the IDE does not use; GNAT-LLVM reports it if this fails.
+FILE *tmpfile(void) { return nullptr; }
 
 int __main_argc_argv(int argc, char **argv) {
   if (argc && strstr(argv[0], "ld.lld")) {
