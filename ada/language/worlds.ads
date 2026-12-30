@@ -22,9 +22,10 @@ use Units;
 --
 --  This is no compiler. Visibility is a simplified form of chapter 8 of the Ada Reference Manual: a declaration
 --  counts in its whole scope, also ahead of its place, and of two used packages with the same name in them the first
---  one wins. Only a name in a use clause does not see the use clauses behind it. Subprograms are chosen by the
---  arguments, not by the expected type; literals that several types have by the expected type. What it cannot know, because a package's source is not here or has syntax
---  errors, is opaque and no problem.
+--  one wins, but for subprograms and literals. Only a name in a use clause does not see the use clauses behind it.
+--  Subprograms are chosen from all visible ones by the arguments, not by the expected type; literals that several types
+--  have by the expected type. What it cannot know, because a package's source is not here or has syntax errors, is
+--  opaque and no problem.
 --
 --  Many answers are lists in variables of this package. The caller empties them with Reset before each call.
 --  Names given to subprograms here are in lower case.
@@ -130,6 +131,7 @@ package Worlds is
       Segments                  : Segment_Lists.List;  --  of Withed_Names or of Origins
       Withed_Names              : Name_Lists.List;
       Shared                    : Maps.Map;  --  names of literals that another literal or a function has too
+      Overloaded                : Maps.Map;  --  names of subprograms that another one or a literal has too
       Absent_Units              : Name_Lists.List;  --  crates whose specs are not here; set before Resolve
    end record;
    type World_Access is access World;
@@ -248,15 +250,18 @@ package Worlds is
    end record;
    package Token_Lists is new Growing (Token_Of_Unit);
 
-   --  Tokens where more than one overloaded subprogram fits. The first one was taken; a refactoring must not trust it.
+   --  Tokens where more than one overloaded subprogram fits, or none of several. The first one was taken; a refactoring
+   --  must not trust it.
    --  Also calls that do not go with the subprogram that was taken, while another one further out has the same name.
    --  They get no problem (No_Param, Out_Of_Range).
    --  And literals that several types have, where the place does not tell which type is expected.
    Unsure : Token_Lists.List;
 
-   --  Can token K of U mean R, a literal or a function, if the expected type is left aside? From is what K is selected
-   --  from, if it is.
-   function Can_Mean (W : in out World; U : Unit_Access; K : Integer; From, R : Ref) return Boolean;
+   --  Appends to List the subprograms and literals that token K of U can mean if the arguments and the expected type are
+   --  left aside, each once and as Canonical returns it. From is what K is selected from, if it is. Is_All is False if
+   --  there can be more, from a package that is not here.
+   procedure Find_Meanings
+     (W : in out World; U : Unit_Access; K : Integer; From : Ref; List : in out Ref_Lists.List; Is_All : out Boolean);
 
    --  From here to Resolve it is about all names of a unit.
    --  Codes: the page has a list of names in this order (CODES in src/ada/model.js).

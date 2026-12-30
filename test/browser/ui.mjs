@@ -148,6 +148,18 @@ const scenes = [
     await t.key('Control+y'); await t.wait(200); assert.match(await t.text(), /Signals\.Flash/)
     await t.key('Control+z'); await t.cursor('main#body', 'Signals.Blink', 9); await t.key('F2'); await p.locator('#ask').fill('loop'); await t.wait(300); assert.match(await p.locator('.ask .out').innerText(), /reserved/); assert.ok(await p.locator('.ask button.primary').isDisabled())
   }],
+  ['rename asks whether all overloads go along', {}, async (t, p) => {
+    await t.cursor('main#body', 'Signals.Blink', 9); await t.key('F2'); await p.locator('#ask').fill('Flash'); await t.wait(300); assert.equal(await p.locator('#ask-overloads').count(), 0, 'nothing to choose without overloads'); await t.key('Escape')
+    await t.app(() => { const a = adaIde.app, m = a.mainDoc(), spec = (n, t, l) => `package ${n} is\n   type ${t} is (${l});\n   procedure Put (V : ${t});\nend ${n};\n`
+      a.change('Test', { ...a.project.docs, 'p#spec': spec('P', 'A', 'Ok, Bad'), 'q#spec': spec('Q', 'B', 'On, Off'), [m]: "with P;\nwith Q;\nuse P, Q;\nprocedure Main is\n   N : Integer := 1;\nbegin\n   Put (Ok);\n   Put (On);\n   Put (A'Val (N));\nend Main;\n" }, { doc: m }) })
+    const out = p.locator('.ask .out'), go = p.locator('.ask button.primary'), docs = () => t.app(() => ['p#spec', 'q#spec', 'main#body'].map(d => adaIde.app.project.docs[d]).join(''))
+    await t.cursor('main#body', 'Put (Ok)', 1); await t.key('F2'); await p.locator('#ask').fill('Show'); await t.wait(400)
+    assert.match(await out.innerText(), /overloaded, and it is not clear which one/); assert.ok(await go.isDisabled()); await t.shot('rename-unclear')
+    await p.getByLabel('Also all overloads of this name').check(); await t.wait(400); assert.match(await out.innerText(), /5 places in 3 packages/); await t.shot('rename-overloads'); await go.click(); await t.wait(200)
+    assert.equal((await docs()).match(/\bShow\b/g).length, 5); assert.doesNotMatch(await docs(), /\bPut\b/); await t.key('Control+z'); await t.wait(200); assert.equal((await docs()).match(/\bPut\b/g).length, 5)
+    await t.cursor('main#body', "   Put (A'Val (N));\n", 0, 20); await p.keyboard.press('Delete'); await t.wait(200); await t.cursor('main#body', 'Put (Ok)', 1); await t.key('F2'); await p.locator('#ask').fill('Show'); await t.wait(400)
+    assert.equal(await p.locator('#ask-overloads').isChecked(), false, 'only the chosen one unless asked'); await t.key('Enter'); await t.wait(200); assert.match(await t.text(), /Show \(Ok\);\s+Put \(On\);/)
+  }],
   ['extract, move and constant by keyboard', {}, async (t, p) => {
     await t.app(() => { const e = adaIde.app.editor, s = e.text, a = s.indexOf('if Healthy then'), b = s.indexOf('Board.Delays'); e.select(a, b); e.view.dispatch({ selection: { anchor: a, head: b } }) }); await t.key('Control+Shift+E'); await p.locator('#ask').fill('Cycle'); await t.wait(350); await t.shot('extract'); await t.key('Enter'); await t.wait(200)
     assert.match(await t.text(), /procedure Cycle/); await t.clean()

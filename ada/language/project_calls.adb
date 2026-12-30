@@ -382,6 +382,7 @@ package body Project_Calls is
       function Kept (U : Unit_Access) return JSON.Value is
         (if Doc_Of (P.Before.all, U) < 0 then Null_Value else +Doc_Of (P.Before.all, U));
    begin
+      Set ("overloads", P.Overloads);
       if Is_Refused (P) then
          V.Set ("error", +P.Error);
          return V;
@@ -447,7 +448,7 @@ package body Project_Calls is
       elsif P.Before.Worlds.Count = 0 then
          Refuse (P, "Select a target first.");
       elsif Kind = "rename" then
-         Refactorings.Rename (P, Doc, Arg (1).Int, Arg (2).Str, In_Comments => Arg (3).Bool);
+         Refactorings.Rename (P, Doc, Arg (1).Int, Arg (2).Str, In_Comments => Arg (3).Bool, With_Overloads => Arg (4).Bool);
       elsif Kind = "procedure" then
          Refactorings.Extract_Procedure (P, Doc, Arg (1).Int, Arg (2).Int, Arg (3).Str);
       elsif Kind = "constant" then

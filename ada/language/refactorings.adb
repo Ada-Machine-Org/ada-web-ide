@@ -21,6 +21,8 @@ use Worlds;
 
 package body Refactorings is
 
+   use type Maps.Key;
+
    function "&" (Left, Right : String) return String renames Long_Texts."&";
    function "&" (Left : String; Right : Character) return String renames Long_Texts."&";
    function "&" (Left : Character; Right : String) return String renames Long_Texts."&";
@@ -75,12 +77,115 @@ package body Refactorings is
       then Nothing
       else (R.U, R.U.D.Scopes.Data (Sym (R).Scope).Owner));
 
-   --  Is there a place that may mean R, but where the analysis cannot tell? Then the reason not to rename, else "".
-   --  List: all places where it is certain
-   function Unclear (A : Analysis; R : Ref; List : Occurrence_Lists.List) return String is
+   --  What token K, a name in document Doc, can mean in world T, see Worlds.Find_Meanings
+   procedure Find_Meanings
+     (A : Analysis; T, Doc, K : Natural; List : in out Ref_Lists.List; Is_All : out Boolean)
+   is
+      U : constant Unit_Access := A.Docs.Data (Doc).U;
+   begin
+      Find_Meanings
+        (A.Worlds.Data (T).W.all,
+         U,
+         K,
+         (if V (U, K - 1) = Dot and then K >= 2 then Meaning (A.Worlds.Data (T).all, Doc, K - 2) else Nothing),
+         List,
+         Is_All);
+   end Find_Meanings;
+
+   --  Lets G grow by the subprograms and literals of the same name that some place can mean instead of one of G if
+   --  arguments and types are left aside, and by those that go with them in the same way. Those of crates and library
+   --  units stay out, because their names are fixed or belong to files. Count is how many were added.
+   procedure Add_Overloads (A : Analysis; G : in out Group; Count : out Natural) is
+      Old     : constant Natural := G.Count;
+      N       : constant Name := Sym (G.Data (0)).Lower;
+      List    : Ref_Lists.List;  --  what the places can mean, one segment for each kind of place
+      Sets    : Segment_Lists.List;
+      Members : Maps.Map;  --  of G
+
+      procedure Find_Sets (T, D : Natural) is
+         U        : constant Unit_Access := A.Docs.Data (D).U;
+         Seen     : Maps.Map;  --  scopes, and what the name was selected from
+         R, From  : Ref;
+         Key      : Maps.Key;
+         First    : Natural;
+         Is_All   : Boolean;
+      begin
+         for K in 0 .. Size (U) - 1 loop
+            if Value (U, K) = N and then Kind (U, K) = Identifier then
+               R := Meaning (A.Worlds.Data (T).all, D, K);
+               From := (if V (U, K - 1) = Dot and then K >= 2 then Meaning (A.Worlds.Data (T).all, D, K - 2) else Nothing);
+               if R /= Nothing
+                    and then Sym (R).Kind in Subprogram_Symbol | Literal
+                    and then (V (U, K - 1) /= Dot or else Is_Symbol (From))
+               then
+                  Key := (if Is_Symbol (From) then Key_Of (From) else Key_Of ((U, U.D.Scope_At.Data (K))));
+                  Key := Key * 2 + Maps.Key (Boolean'Pos (Is_Symbol (From)));
+                  if Maps.Get (Seen, Key) = Maps.Absent then
+                     Maps.Set (Seen, Key, 1);
+                     First := List.Count;
+                     Find_Meanings (A, T, D, K, List, Is_All);
+                     Segment_Lists.Append (Sets, (First, List.Count));
+                  end if;
+               end if;
+            end if;
+         end loop;
+         Maps.Clear (Seen);
+      end Find_Sets;
+
+      Is_Done : Boolean;
+      R       : Ref;
+   begin
+      Count := 0;
+      if Sym (G.Data (0)).Kind not in Subprogram_Symbol | Literal or else Sym (G.Data (0)).Scope = None then
+         return;
+      end if;
+      for T in 0 .. A.Worlds.Count - 1 loop
+         for D in 0 .. A.Docs.Count - 1 loop
+            if Sees (A.Worlds.Data (T).all, D) then
+               Find_Sets (T, D);
+            end if;
+         end loop;
+      end loop;
+      for I in 0 .. G.Count - 1 loop
+         Maps.Set (Members, Key_Of (G.Data (I)), 1);
+      end loop;
+      loop
+         Is_Done := True;
+         for S in 0 .. Sets.Count - 1 loop
+            if (for some I in Sets.Data (S).First .. Sets.Data (S).Last - 1 =>
+                  Maps.Get (Members, Key_Of (List.Data (I))) /= Maps.Absent)
+            then
+               for I in Sets.Data (S).First .. Sets.Data (S).Last - 1 loop
+                  R := List.Data (I);
+                  if Maps.Get (Members, Key_Of (R)) = Maps.Absent
+                       and then Doc_Of (A, R.U) >= 0
+                       and then Sym (R).Scope /= None
+                       and then not Is_Main (R)
+                  then
+                     Maps.Set (Members, Key_Of (R), 1);
+                     Ref_Lists.Append (G, R);
+                     Is_Done := False;
+                  end if;
+               end loop;
+               Sets.Data (S).Last := Sets.Data (S).First;
+            end if;
+         end loop;
+         exit when Is_Done;
+      end loop;
+      Count := G.Count - Old;
+      Maps.Clear (Members);
+      Segment_Lists.Free (Sets);
+      Ref_Lists.Free (List);
+   end Add_Overloads;
+
+   --  Is there a place that may mean one of G, but where the analysis cannot tell? Then the reason not to rename, else
+   --  "". R is the first of G. List: all places where it is certain.
+   --  With_Overloads: a place is clear enough if all that it can mean is in G.
+   function Unclear (A : Analysis; G : Group; List : Occurrence_Lists.List; With_Overloads : Boolean) return String is
+      R : constant Ref := G.Data (0);
 
       function Is_Overloaded (Doc, K : Natural) return String is
-        (Fragments.Image (R)
+        (Image (A.Docs.Data (Doc).U, K)
          & " is overloaded, and it is not clear which one "
          & Place_Of (A, Doc, From_Unit (A.Docs.Data (Doc).U, K))
          & " means.");
@@ -98,26 +203,58 @@ package body Refactorings is
              and then (Meaning (A.Worlds.Data (T).all, Doc, K) /= Nothing
                          or else A.Worlds.Data (T).Meant.Data (Doc).Known.Data (K) = 1));
 
-      --  A doubtful token: is R among those that it can mean? Asked only for a literal, else True.
-      function Can_Be_It (Doc, K : Natural) return Boolean is
-         U    : constant Unit_Access := A.Docs.Data (Doc).U;
-         From : Ref;
+      --  Is M, or a parameter of it if it is about one, to be renamed?
+      function Is_Concerned (M : Ref) return Boolean is
+        (if Sym (R).Kind = Parameter
+         then (for some I in 0 .. Sym (M).Parameters - 1 => Has (G, Parameter_Of (M, I)))
+         else Has (G, M));
+
+      --  A doubtful token: does it stop the renaming?
+      function Is_In_The_Way (Doc, K : Natural) return Boolean is
+         Can_Mean                 : Ref_Lists.List;
+         Is_All, Has_One, Has_Other : Boolean := False;
       begin
-         if Sym (R).Kind /= Literal then
-            return True;
-         end if;
          for T in 0 .. A.Worlds.Count - 1 loop
             if Sees (A.Worlds.Data (T).all, Doc) then
-               From := (if V (U, K - 1) = Dot then Meaning (A.Worlds.Data (T).all, Doc, K - 2) else Nothing);
-               if (V (U, K - 1) = Dot and then not Is_Symbol (From))
-                    or else Can_Mean (A.Worlds.Data (T).W.all, U, K, From, R)
-               then
-                  return True;
-               end if;
+               Ref_Lists.Clear (Can_Mean);
+               Find_Meanings (A, T, Doc, K, Can_Mean, Is_All);
+               Has_One := Can_Mean.Count = 0 and then not Is_All;
+               Has_Other := not Is_All;
+               for I in 0 .. Can_Mean.Count - 1 loop
+                  if Is_Concerned (Can_Mean.Data (I)) then
+                     Has_One := True;
+                  else
+                     Has_Other := True;
+                  end if;
+               end loop;
+               exit when Has_One and then (Has_Other or else not With_Overloads);
+               Has_One := False;
             end if;
          end loop;
-         return False;
-      end Can_Be_It;
+         Ref_Lists.Free (Can_Mean);
+         return Has_One;
+      end Is_In_The_Way;
+
+      --  The name of what is called with `K => ...`, or None
+      function Callee_Of (U : Unit_Access; K : Integer) return Integer is
+         Depth : Natural := 0;
+      begin
+         if V (U, K + 1) = Arrow then
+            for I in reverse 1 .. K - 1 loop
+               case V (U, I) is
+                  when Close_Paren => Depth := Depth + 1;
+                  when Open_Paren  =>
+                     if Depth = 0 then
+                        return I - 1;
+                     end if;
+                     Depth := Depth - 1;
+                  when Semicolon   => exit when Depth = 0;
+                  when others      => null;
+               end case;
+            end loop;
+         end if;
+         return None;
+      end Callee_Of;
 
       --  Does the text know the package in which R is declared?
       function Is_Near (Doc : Natural) return Boolean is
@@ -144,17 +281,30 @@ package body Refactorings is
       end Is_Near;
 
       U : Unit_Access;
+      C : Integer;
    begin
-      if Sym (R).Kind in Subprogram_Symbol | Literal then
+      if Sym (R).Kind = Parameter then
+         for D in 0 .. A.Docs.Count - 1 loop
+            U := A.Docs.Data (D).U;
+            for K in 0 .. Size (U) - 1 loop
+               if Value (U, K) = Sym (R).Lower then
+                  C := Callee_Of (U, K);
+                  if C /= None and then Is_Doubtful (A, U, C) and then Is_In_The_Way (D, C) then
+                     return Is_Overloaded (D, C);
+                  end if;
+               end if;
+            end loop;
+         end loop;
+      elsif Sym (R).Kind in Subprogram_Symbol | Literal then
          for I in 0 .. List.Count - 1 loop
-            if Is_Doubtful (A, A.Docs.Data (List.Data (I).Doc).U, List.Data (I).Tok) then
+            if not With_Overloads and then Is_Doubtful (A, A.Docs.Data (List.Data (I).Doc).U, List.Data (I).Tok) then
                return Is_Overloaded (List.Data (I).Doc, List.Data (I).Tok);
             end if;
          end loop;
          for D in 0 .. A.Docs.Count - 1 loop
             U := A.Docs.Data (D).U;
             for K in 0 .. Size (U) - 1 loop
-               if Value (U, K) = Sym (R).Lower and then Is_Doubtful (A, U, K) and then Can_Be_It (D, K) then
+               if Value (U, K) = Sym (R).Lower and then Is_Doubtful (A, U, K) and then Is_In_The_Way (D, K) then
                   return Is_Overloaded (D, K);
                end if;
             end loop;
@@ -201,7 +351,13 @@ package body Refactorings is
       end loop;
    end Rename_Documents;
 
-   procedure Rename (P : in out Plan; Doc, Position : Natural; New_Name : String; In_Comments : Boolean) is
+   procedure Rename
+     (P              : in out Plan;
+      Doc, Position  : Natural;
+      New_Name       : String;
+      In_Comments    : Boolean;
+      With_Overloads : Boolean := False)
+   is
       A       : Analysis renames P.Before.all;
       G       : Group;
       List    : Occurrence_Lists.List;
@@ -233,7 +389,7 @@ package body Refactorings is
 
       procedure Work is
          Old : constant String := Fragments.Image (R);
-         Why : constant String := Unclear (A, R, List);
+         Why : constant String := Unclear (A, G, List, With_Overloads);
          D   : Integer := -1;
          U   : Unit_Access;
       begin
@@ -318,6 +474,12 @@ package body Refactorings is
       elsif Is_Unit and then not Is_ASCII (New_Name) then
          Refuse (P, """" & New_Name & """ cannot be the name of a package: files are named after it.");
       else
+         declare
+            Alone : constant Natural := G.Count;
+         begin
+            Add_Overloads (A, G, P.Overloads);
+            G.Count := (if With_Overloads then G.Count else Alone);
+         end;
          Find_All (A, G, List);
          Work;
       end if;

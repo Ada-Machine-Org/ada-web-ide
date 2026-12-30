@@ -56,6 +56,10 @@ package Plans is
       --  expressions there are besides the one that becomes a constant. -1 if it does not apply
       Count, Packages, In_Comments, Repeated : Integer := -1;
 
+      --  How many other declarations of the project overload the one that is renamed; also set if P is refused for a
+      --  place that is not clear
+      Overloads : Integer := -1;
+
       --  Where to go afterwards: a document of Next, and there to the declaration of Find or to a position in UTF-16
       --  units, if there is one
       Focus    : Name := Nameless;

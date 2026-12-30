@@ -41,7 +41,7 @@ function plan(project, library, kind, doc, ...args) {
   r.next = { ...project, docs: Object.fromEntries(docs.map(([id, was, text]) => [id, text ?? project.docs[ids[was]]])) }
   r.rename = new Map(renamed); let after; return Object.defineProperty(r, 'after', { get: () => after ||= fullAnalysis(r.next, library), enumerable: true })
 }
-export const rename = (project, library, doc, pos, newName, { comments = false } = {}) => plan(project, library, 'rename', doc, pos, newName, comments)
+export const rename = (project, library, doc, pos, newName, { comments = false, overloads = false } = {}) => plan(project, library, 'rename', doc, pos, newName, comments, overloads)
 export const extractProcedure = (project, library, doc, from, to, name) => plan(project, library, 'procedure', doc, from, to, name)
 export const extractConstant = (project, library, doc, from, to, name, { all = true } = {}) => plan(project, library, 'constant', doc, from, to, name, all)
 /** Switch the call at the cursor between positional and named association. */

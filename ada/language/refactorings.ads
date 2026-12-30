@@ -21,7 +21,14 @@ package Refactorings is
 
    --  Gives what is named at Position another name, wherever it is meant. A package takes its child packages and its
    --  files along. In_Comments: also where the name stands in a comment of a text that uses it.
-   procedure Rename (P : in out Plan; Doc, Position : Natural; New_Name : String; In_Comments : Boolean);
+   --  With_Overloads: also the other subprograms and literals of this name that are visible where it is used, as far as
+   --  they belong to the project. Without it, a place that may mean one of them stops the renaming.
+   procedure Rename
+     (P              : in out Plan;
+      Doc, Position  : Natural;
+      New_Name       : String;
+      In_Comments    : Boolean;
+      With_Overloads : Boolean := False);
 
    --  Makes a procedure of the statements that From .. To touches. It goes ahead of the subprogram, or into it if it
    --  needs something that is only there. Variables become parameters.

@@ -60,22 +60,22 @@ export function popover(anchor, label, ...kids) {
 
 /** One side of a change: a line of Ada, or a word that says what happened to a whole package. */
 const side = (c, k, tag) => c[k] !== undefined && h(tag, c.whole ? c[k] : inline(c[k], { names: c.names?.(k) }))
-/** One text field whose outcome is computed while typing. compute(value) -> { error } | { summary, changes } */
-export function ask(anchor, { title, value = '', action, hint, compute, run, options = [], check }) {
-  let timer, result = null, flag = check?.value ?? false, wanted = 0      // when Enter was pressed although it did not work at that moment
+/** One text field whose outcome is computed while typing. compute(value, ...whether each of checks is ticked) -> { error } | { summary, changes } */
+export function ask(anchor, { title, value = '', action, hint, compute, run, options = [], checks = [] }) {
+  const flags = checks.map(c => c.value ?? false); let timer, result = null, wanted = 0      // when Enter was pressed although it did not work at that moment
   const input = h('input', { id: 'ask', type: 'text', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'ask-out', list: options.length ? 'ask-list' : null })
   input.value = value
   const out = h('div.out', { id: 'ask-out', 'aria-live': 'polite' }), detail = h('div.changes'), ok = h('button.primary', { type: 'submit' }, action)
-  const tick = check && h('label.tick', h('input', { id: 'ask-check', type: 'checkbox', checked: flag, onchange: e => { flag = e.target.checked; now() } }), check.label)
+  const ticks = checks.map((c, i) => h('label.tick', h('input', { id: c.id || 'ask-check', type: 'checkbox', checked: flags[i], onchange: e => { flags[i] = e.target.checked; now() } }), c.label))
   const now = () => {
-    clearTimeout(timer); result = compute(input.value.trim(), flag)
+    clearTimeout(timer); result = compute(input.value.trim(), ...flags)
     out.className = 'out' + (result.error && input.value.trim() !== value ? ' bad' : ''); out.textContent = result.error || result.text || ''
     ok.disabled = !!result.error; fill(detail, (result.changes || []).slice(0, 40).map((c, i, l) => h('div.change', c.where !== l[i - 1]?.where && h('b', c.where), side(c, 'was', 'del'), side(c, 'now', 'ins'))))
     detail.hidden = !result.changes?.length
   }
   const send = () => { now(); if (result.error) { wanted = Date.now(); return } const r = result; closeAll(); run(r, input.value.trim()) }
   const form = h('form.float.ask', { onsubmit: e => { e.preventDefault(); send() } },
-    h('label', { for: 'ask' }, title), h('div.row', input, ok), options.length > 0 && h('datalist', { id: 'ask-list' }, options.map(o => h('option', { value: o }))), hint && h('p.dim', hint), tick, out, detail)
+    h('label', { for: 'ask' }, title), h('div.row', input, ok), options.length > 0 && h('datalist', { id: 'ask-list' }, options.map(o => h('option', { value: o }))), hint && h('p.dim', hint), ticks, out, detail)
   form.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeAll() } })
   // The button may be off for a moment: right after typing, or while the text of somebody else is half written. Enter counts all the same.
   input.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.isComposing || !ok.disabled) return; e.preventDefault(); send() })

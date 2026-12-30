@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The same units in a world of the JavaScript version and in one of the Ada version: is every answer the same?
 // With exact, it has to be. Otherwise the Ada version may know more, as differences.mjs says.
-import { id, resolutions, broken, hidden } from './differences.mjs'
+import { id, resolutions, broken, hidden, clash } from './differences.mjs'
 
-/** { error, crashed, texts, unlike }: the first difference as text or null, how often the JavaScript version crashed, which nothing is compared with, and how many texts differ although one of them is broken or hides a unit. */
+/** { error, crashed, texts, unlike }: the first difference as text or null, how often the JavaScript version crashed, which nothing is compared with, and how many texts differ although one of them is broken, hides a unit or has a clash of names. */
 export function compareWorlds(Old, New, a, b, { next, queries = 0, resolve = 0, all = false, exact = false }) {
   const A = id(a), B = id(b), links = (m, f) => [...m].map(([k, s]) => [f(k), f(s)]), unit = (l, m) => [...m].map(([k, u]) => [k, l.indexOf(u)])
-  let crashed = 0, texts = 0, unlike = 0, error = null; const loose = !exact && (broken(a) || hidden(a))
+  let crashed = 0, texts = 0, unlike = 0, error = null; const loose = !exact && (broken(a) || hidden(a) || clash(a))
   const more = (x, y) => exact ? null : Array.isArray(x) && Array.isArray(y) && x.every(s => y.includes(s)) || x === null || /^opaque/.test(x) // the Ada version knows more
   const check = (what, f, g, better = null) => {
     if (error) return

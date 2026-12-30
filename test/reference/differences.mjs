@@ -41,25 +41,36 @@ export function resolutions(a, b, i, f, g) {
   const A = id(a), B = id(b), T = a[i].tree.toks, at = k => T.slice(Math.max(0, k - 6), k + 5).map(t => t.s).join(' ')
   const over = s => s && !s.opaque && s.kind === 'subprogram', fresh = s => s && !s.opaque && !a[b.indexOf(s.unit)].declAt.has(s.tok)
   const free = k => T[k].k !== 'id' || T[k + 1]?.v === 'at' /* a component in a layout */ || behindWith(T, k) || inUse(T, k) || T[k - 1]?.v === '.' && a[i].declAt.has(k)
-  const key = p => `${p.tok} ${p.code} ${p.msg}`, was = new Set(f.problems.map(key))
+  /** Is another overload called or indexed to the left of k, as in Both (1).X and Both (X => 1)? */
+  const other = k => { let i = k - 1, d = T[i]?.v === '.' ? 0 : 1; if (!d) i--; for (; i > 0 && (d || T[i].v === ')'); i--) d += T[i].v === ')' ? 1 : T[i].v === '(' ? -1 : 0; const s = f.refs.get(i), t = g.refs.get(i); return chosen(s, t) && A(s) !== B(t) }
+  const key = p => `${p.tok} ${p.code} ${p.msg.toLowerCase()}`  /* another overload may be written PUT */, was = new Set(f.problems.map(key))
   if (g.problems.some(p => !was.has(key(p)) && inUse(T, p.tok))) return null // then what that clause opened up is missing too
   for (const [k, s] of f.refs) {
     const t = g.refs.get(k); if (A(s) === B(t) || free(k) || fresh(t) || s.handler) continue // the names of occurrences ended too late
     if (shared(s, t)) continue
     if (over(s) && over(t) && s.lower === t.lower && s.unit.name === t.unit.name) continue // overloads whose bodies have no declaration of their own
+    if (chosen(s, t) || (T[k - 1]?.v === '.' || T[k + 1]?.v === '=>') && other(k)) continue
     return `meaning of ${T[k].s} in ${at(k)}\n${A(s)}\n${B(t)}`
   }
   for (const p of g.problems) if (!was.has(key(p)) && !free(p.tok) && !f.refs.get(p.tok)?.handler) return `new problem ${p.msg} in ${at(p.tok)}`
   const found = k => T[k - 1]?.v === '.' && (g.refs.has(k - 2) && !f.refs.has(k - 2) || found(k - 2)) // the prefix was not known
-  for (const k of f.known) if (!found(k) && !g.known.has(k) && !g.refs.has(k) && !free(k)) return `no longer known: ${T[k].s} in ${at(k)}`
+  for (const k of f.known) if (!found(k) && !(T[k + 1]?.v === '=>' && other(k)) && !g.known.has(k) && !g.refs.has(k) && !free(k)) return `no longer known: ${T[k].s} in ${at(k)}`
   return null
 }
 /** Does a text of the project have a syntax error? What the others see of it then hangs on details of either version. */
 export const broken = l => l.some(u => u.origin !== 'crate' && u.tree.errors.length)
 /** A literal that several types have: the JavaScript version took the first one, the Ada version looks at the expected type (literals.test.mjs). */
 export const shared = (s, t) => s && t && !s.opaque && !t.opaque && s.lower === t.lower && [s, t].some(x => x.kind === 'literal') && [s, t].every(x => x.kind === 'literal' || x.function)
+/** Another overload, or a parameter of it: the JavaScript version looked only into the first scope and at the first words of an argument, the Ada version at all that is visible (overloads.test.mjs). A call does not mean a literal. */
+export const chosen = (s, t) => {
+  if (!s || !t || s.opaque || t.opaque || s.lower !== t.lower) return false
+  if (s.kind === 'param' && t.kind === 'param') return !!s.of && !!t.of && s.of.lower === t.of.lower
+  return t.kind === 'subprogram' && /^(subprogram|literal)$/.test(s.kind)
+}
 /** Is there a declaration with the name of a unit? The unit is meant even with a use clause for the package that holds the declaration. */
 export function hidden(l) {
   const units = new Set(l.flatMap(u => u.withs.flatMap(w => w.name.toLowerCase().split('.')).concat(u.origin === 'crate' || !u.name ? [] : u.name.toLowerCase().split('.'))))
   return l.some(u => u.origin !== 'crate' && u.symbols.some(s => s !== u.main && units.has(s.lower)))
 }
+/** Have a subprogram and, say, a type or an object of one scope the same name? No compiler takes that, and either version means another one of them. */
+export const clash = l => l.some(u => u.origin !== 'crate' && u.scopes.some(c => [...c.decls.values()].some(d => d.some(s => !/^(subprogram|literal|entry)$/.test(s.kind)) && d.some(s => s.kind === 'subprogram'))))

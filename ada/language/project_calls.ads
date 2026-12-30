@@ -56,12 +56,12 @@ with JSON;
 --  refs: with the known tokens up to the end. The document must be one that the world sees.
 --  occurrences: flags 1 for a declaration, 2 where it is written to; the first list is the group, see References
 --  fixes: see Quick_Fixes. There may be none.
---  plan: { error } with the reason, or { title, summary, where, name, count, packages, inComments, others, focus,
---  renamed, docs }, some of them only where they apply, see Plans.Plan. focus: { doc, find, pos }. renamed: [old id,
+--  plan: { error } with the reason, and overloads if it is known, or { title, summary, where, name, count, packages, inComments, others,
+--  overloads, focus, renamed, docs }, some of them only where they apply, see Plans.Plan. focus: { doc, find, pos }. renamed: [old id,
 --  new id], ... of documents. docs: [id, number of the document whose text it has kept, or null, text or null], ... in
 --  the order of the new project.
 --  Kinds of plans, and what follows the document:
---    rename       position, new name, also in comments
+--    rename       position, new name, also in comments, also all overloads
 --    procedure    from, to, new name
 --    constant     from, to, new name, all
 --    named        position

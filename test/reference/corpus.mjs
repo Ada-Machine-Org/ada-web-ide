@@ -100,7 +100,7 @@ package body Kinds is
       L : List;  S : Shape (Red);  T : Table := (1 => (X => 1, Y => 2, Shade => Green), 2 => Make (Red), 3 => Make (X => 1, Y => 300));  N : Link := new Later'(Next => null, Value => 10);
    begin
       Append (L, (1, 2, Blue));  Points.Append (To => L, E => Make (1, 2));  S.Centre.X := A;  S.Radius := 12;  S := (Kind => Red, Centre => (X | Y => 5, Shade => Red), Radius => 3);
-      Both (A => 12, B => 0);  Both (12);  Both (1, 2, 3);  N.Next.Value := Both (1).X;  S := (S with delta Radius => 4);  T (1).Missing := 1;  Tools_Too.Turn (T (2), By => 400);
+      Both (A => 12, B => 0);  Both (12);  Both (1, 2, 3);  N.Next.Value := Both (1).X;  S := (S with delta Radius => 4);  T (1).Missing := 1;  S.Nowhere := 1;  Tools_Too.Turn (T (2), By => 400);
       for I in T'Range loop Put (T (I)); exit when T (I).X = 100 or else (for some P of T => P.X = 1 and Is_Low (P.Y)); end loop;
       declare Put : Integer := 1; use type Tools.Unit; begin Put := Put + 1; Kinds.Put (Put); Gone.Away (1); end;
       case S.Kind is when Red | Green => null; when Blue => raise Failed; when 'x' .. 'X' => null; end case;

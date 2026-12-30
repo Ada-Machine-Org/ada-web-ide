@@ -67,8 +67,9 @@ function rename(sym = null) {
   if (!editable()) return toast('This package belongs to a crate and is read-only.')
   const s = app.symAt()?.sym; if (!s) return toast('Put the cursor on a name first.')
   const first = R.rename(...proj(), app.doc, app.editor.pos, s.name + '_X'); if (first.error && !own()) return toast(first.error, 'error')
-  ask(anchor(), { title: `Rename ${s.name}`, value: s.name, action: 'Rename', check: { label: 'Also in comments' }, run: r => app.apply(r.plan),
-    compute: same(nameHere, (v, c) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments: c }); return planned(p, p.count && `${plural(p.count, 'place')} in ${plural(p.packages, 'package')}`) }) })
+  ask(anchor(), { title: `Rename ${s.name}`, value: s.name, action: 'Rename',
+    checks: [{ label: 'Also in comments' }, first.overloads > 0 && { id: 'ask-overloads', label: 'Also all overloads of this name' }].filter(Boolean), run: r => app.apply(r.plan),
+    compute: same(nameHere, (v, comments, overloads = false) => { const p = R.rename(...proj(), app.doc, app.editor.pos, v, { comments, overloads }); return planned(p, p.count && `${plural(p.count, 'place')} in ${plural(p.packages, 'package')}`) }) })
 }
 const others = () => [...app.analysis().units.values()].filter(u => u.main?.kind === 'package' && u.part === 'spec' && !u.board).map(u => u.name)
 function move(sym = null) {
@@ -86,7 +87,7 @@ function extractProc() {
 }
 function extractConst() {
   const first = editable() ? R.extractConstant(...proj(), app.doc, ...selection(), 'New_Constant') : { error: 'This package is read-only.' }; if (first.error) return toast(first.error, 'error')
-  ask(anchor(), { title: 'Extract constant', value: 'New_Constant', action: 'Extract', check: { label: 'Replace every equal expression in this subprogram', value: true }, compute: same(textHere, (v, all) => planned(R.extractConstant(...proj(), app.doc, ...selection(), v, { all }))), run: r => app.apply(r.plan) })
+  ask(anchor(), { title: 'Extract constant', value: 'New_Constant', action: 'Extract', checks: [{ label: 'Replace every equal expression in this subprogram', value: true }], compute: same(textHere, (v, all) => planned(R.extractConstant(...proj(), app.doc, ...selection(), v, { all }))), run: r => app.apply(r.plan) })
 }
 const direct = f => () => editable() ? app.apply(f()) : toast('This package is read-only.')
 const named = direct(() => R.toggleNamed(...proj(), app.doc, app.editor.pos))

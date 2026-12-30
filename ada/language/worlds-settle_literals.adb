@@ -238,53 +238,18 @@ procedure Settle_Literals (W : in out World; U : Unit_Access) is
       Named     : Name := Nameless;
    end record;
 
-   --  The answer for the call whose name ends at token K, which was taken for R. Overloads in other scopes than that of
-   --  R are not hidden. Of those that can take these arguments all have to give the same answer, else it is not known.
-   function Ask (R : Ref; K : Integer; Question : Questions) return Wanted is
-      First          : constant Natural := Choices.Count;
-      First_Argument : constant Natural := Arguments.Count;
-
-      function Answer (Choice : Ref) return Wanted is
-         C : constant Ref := (if Sym (Choice).Is_Instance then Follow (W, Choice) else Choice);
-      begin
-         return
-           (if not Is_Kind (C, Subprogram_Symbol)
-            then Unknown
-            elsif Question.Is_Result
-            then Type_Of_Symbol (C)
-            elsif Question.Named /= Nameless
-            then Type_Of_Symbol (Parameter_Named (C, Question.Named))
-            else Type_Of_Symbol (Parameter_Of (C, Question.Number)));
-      end Answer;
-
-      X, Y   : Wanted := Unknown;
-      Is_Set : Boolean := False;
+   --  The answer for a call of R. Nobody asks where it is not certain that R is meant: those tokens are Is_Vague.
+   function Ask (R : Ref; Question : Questions) return Wanted is
+      C : constant Ref := (if Sym (R).Is_Instance then Follow (W, R) else R);
    begin
-      if V (U, K + 1) = Open_Paren then
-         Append_Arguments (U, K + 1);
-      end if;
-      if V (U, K - 1) /= Dot then
-         Append_Others (W, U, K, R);
-      end if;
-      if Choices.Count = First then
-         X := Answer (R);
-      else
-         Ref_Lists.Append (Choices, R);
-         for I in First .. Choices.Count - 1 loop
-            if Fits (W, Choices.Data (I), First_Argument) then
-               Y := Answer (Choices.Data (I));
-               if Is_Set and then Y /= X then
-                  X := Unknown;
-                  exit;
-               end if;
-               X := Y;
-               Is_Set := True;
-            end if;
-         end loop;
-      end if;
-      Choices.Count := First;
-      Arguments.Count := First_Argument;
-      return X;
+      return
+        (if not Is_Kind (C, Subprogram_Symbol)
+         then Unknown
+         elsif Question.Is_Result
+         then Type_Of_Symbol (C)
+         elsif Question.Named /= Nameless
+         then Type_Of_Symbol (Parameter_Named (C, Question.Named))
+         else Type_Of_Symbol (Parameter_Of (C, Question.Number)));
    end Ask;
 
    --  F'Result stands behind the profile of F, so it is the nearest function of that name ahead of token K.
@@ -354,7 +319,7 @@ procedure Settle_Literals (W : in out World; U : Unit_Access) is
                  and then V (U, Last - 1) /= Dot
                  and then Has_Other (W, U, Last, R)
             then Unknown
-            else Ask (R, Last, (Is_Result => True, others => <>)));
+            else Ask (R, (Is_Result => True, others => <>)));
       else
          X := Type_Of_Symbol (R);
       end if;
@@ -522,7 +487,7 @@ procedure Settle_Literals (W : in out World; U : Unit_Access) is
             if not Is_Kind (R, Subprogram_Symbol) then
                return Unknown;
             elsif Sym (R).Parameters > 0 then
-               return Ask (Refs.Data (Open - 1), Open - 1, (Number => I, others => <>));
+               return Ask (Refs.Data (Open - 1), (Number => I, others => <>));
             elsif V (U, Open - 2) /= Dot and then Has_Other (W, U, Open - 1, Refs.Data (Open - 1)) then
                return Unknown;  --  an index of the result, or an argument of another one
             end if;
@@ -578,7 +543,7 @@ procedure Settle_Literals (W : in out World; U : Unit_Access) is
                  or else not (Sym (R).Kind in Parameter | Component or else Sym (R).Is_Formal)
             then Unknown
             elsif Sym (R).Kind = Parameter and then Is_Kind (Refs.Data (Open - 1), Subprogram_Symbol)
-            then Ask (Refs.Data (Open - 1), Open - 1, (Named => Value (U, K - 1), others => <>))
+            then Ask (Refs.Data (Open - 1), (Named => Value (U, K - 1), others => <>))
             else Type_Of_Symbol (R));
       end if;
       X := Structure_Of (Aggregate_At (Open, Depth));
