@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Main package of the module "session" (session.wasm), for shared sessions: several people edit one project at the
 --  same time, and their browsers talk to each other directly. src/session/session.js calls it for the project

@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 with Ada.Characters.Handling;
 with Ada.Unchecked_Deallocation;
 with Unicode_Text;

@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { project, problems, at, library, analyse, fullAnalysis } from './helpers.mjs'
 import * as R from '../src/ada/refactor.js'
+import { docOf } from '../src/ada/model.js'
 import { lex } from '../src/ada/syntax.js'
 
 const clean = plan => { assert.equal(plan.error, undefined); assert.deepEqual(problems(plan.next).map(p => p.doc + ': ' + p.msg), []); return plan.next }
@@ -85,4 +86,25 @@ test('quick fixes: missing with, typo, missing body, create from call', () => {
 test('find references marks writes', () => {
   const p = project('climate_station'), an = fullAnalysis(p, library), o = R.occurrences(an, R.symbolsAt(an, 'climate#body', at(p, 'climate#body', 'Primed')))
   assert.equal(o.list.length, 4); assert.equal(o.list.filter(x => x.write).length, 2)
+})
+test('a new text takes over the version of Ada', () => {
+  const p = project('climate_station'), d = 'climate#spec', first = '--  SPDX-License-Identifier: Apache-2.0\npragma ada_2022;\n\n', set = (id, v) => { p.docs[id] = v + p.docs[id].replace(/^(--.*\n)?pragma Ada_\d+;\n\n/i, '') }
+  set(d, first); const spec = () => clean(R.moveSubprogram(p, library, d, at(p, d, 'Centi_Degrees'), 'Units')).docs['units#spec']
+  assert.match(spec(), /^pragma ada_2022;\n\nwith Climate;\n/); set(d, ''); assert.match(spec(), /^with Climate;/)
+  const q = project('blink'), make = v => { q.docs['late#spec'] = v + 'package Late is\n   procedure Do_It;\nend Late;\n'; return clean(R.createBody(q, library, 'late#spec')).docs['late#body'] }
+  assert.match(make('pragma Ada_2012;\n\n'), /^pragma Ada_2012;\n\npackage body Late is/)
+  for (const v of ['', 'pragma Ada_Version;\n', 'pragma Pure;\n']) assert.match(make(v), /^package body Late is/)
+})
+test('a moved subprogram raises the version of Ada of the package that takes it', () => {
+  const p = project('blink'), move = (from, to, name = 'Dst') => {
+    for (const [n, v] of [['Src', from], ['Dst', to]]) { p.docs[`${n.toLowerCase()}#spec`] = `${v}package ${n} is\n   procedure In_${n};\n   procedure Rest_${n};\nend ${n};\n`; p.docs[`${n.toLowerCase()}#body`] = `${v}package body ${n} is\n   procedure In_${n} is\n   begin\n      null;\n   end In_${n};\n   procedure Rest_${n} is null;\nend ${n};\n` }
+    const n = clean(R.moveSubprogram(p, library, 'src#spec', at(p, 'src#spec', 'In_Src'), name)).docs; return ['spec', 'body'].map(x => n[`${name.toLowerCase()}#${x}`].split('\n')[0]) }
+  const [a, b, c] = ['pragma Ada_2012;', 'pragma Ada_2022;', 'pragma Ada_95;'].map(x => x + '\n\n'), first = x => Array(2).fill(x.trim())
+  assert.deepEqual(move(b, a), first(b)); assert.deepEqual(move(a, b), first(b)); assert.deepEqual(move(a, c), first(a)); assert.deepEqual(move(a, a), first(a)); for (const l of move(b, '')) assert.doesNotMatch(l, /pragma/)
+  assert.deepEqual(move('pragma Style_Checks (Off);\n' + b, a, 'Fresh'), first(b))
+})
+test('the comment at the top of a file is found behind the pragmas', () => {
+  const doc = s => { const p = project('blink'); p.docs['main#body'] = s; return docOf(fullAnalysis(p, library).units.get('main#body').main) }, rest = 'with Board;\n\nprocedure Main is\nbegin\n   Board.Setup;\nend Main;\n'
+  for (const s of ['--  What it is.\n', 'pragma Ada_2012;\n\n--  What it is.\n', '--  SPDX-License-Identifier: X\npragma Ada_2012;\n\n--  What it is.\n', '--  What it is.\npragma Ada_2012;\n\n']) assert.equal(doc(s + rest), 'What it is.', s)
+  for (const n of ['blink', 'climate_station', 'two_tasks']) assert.ok(docOf(fullAnalysis(project(n), library).units.get('main#body').main), n)
 })

@@ -2,10 +2,10 @@
 // Boards of the samples as earlier versions of the IDE had them, which the runtimes of today refuse. Where nobody has changed them, the present text takes their place.
 import { docInfo } from './project.js'
 
-/** A number for a text (cyrb53) that stays the same however the text is laid out */
+/** A number for a text (cyrb53) that stays the same however the text is laid out, and whether or not it names its version of Ada */
 export function print(text) {
   let a = 0xdeadbeef, b = 0x41c6ce57
-  for (const c of text.replace(/[\s-]/g, '')) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677) }
+  for (const c of text.replace(/^\s*pragma Ada_\d+;/, '').replace(/[\s-]/g, '')) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677) }
   a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909); b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909)
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36)
 }

@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with JSON;
 
 --  What two browsers have to know of each other to connect, taken out of the browser's session description (SDP, RFC

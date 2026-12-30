@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --  What is special in programs for RISC-V; test/costs/check.mjs also runs them. Does not fit on the Uno.
 package Shapes is
    procedure Choose (N : Integer) with No_Inline;                    --  jumps through a table

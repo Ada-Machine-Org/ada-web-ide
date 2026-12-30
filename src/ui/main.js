@@ -118,7 +118,7 @@ function actions(at = null) {
 const newPackage = (parent = '') => ask($('add-package'), { title: 'New package', value: parent ? parent + '.' : '', action: 'Create', hint: 'A dot makes a child package: Climate.Filter.', compute: v => v && !v.endsWith('.') ? {} : { error: v ? 'Type the name of the child.' : 'Type a name.' }, run: (r, v) => { const e = app.newPackage(v); if (e) toast(e, 'error') } })
 const symRename = s => () => rename(app.analysis() && s)
 const act = {
-  outline: () => palette('@', sources), fixes, whyNot: p => whyNot(p), addMain: () => app.change('Add procedure Main', { ...app.project.docs, [docId('main', 'body')]: 'procedure Main is\nbegin\n   null;\nend Main;\n' }, { doc: docId('main', 'body') }),
+  outline: () => palette('@', sources), fixes, whyNot: p => whyNot(p), addMain: () => app.change('Add procedure Main', { ...app.project.docs, [docId('main', 'body')]: 'pragma Ada_2012;\n\nprocedure Main is\nbegin\n   null;\nend Main;\n' }, { doc: docId('main', 'body') }),
   main: id => [{ label: 'Open', run: () => app.open(id) }, { label: 'Rename…', key: 'F2', run: () => symRename(app.analysis().units.get(id).main)() }],
   pack: (p, full) => [p.spec && { label: 'Open spec', run: () => app.open(p.spec) }, p.body && { label: 'Open body', run: () => app.open(p.body) }, 'line',
     p.name !== 'board' && { label: 'New child package…', run: () => newPackage(full) }, p.name !== 'board' && { label: 'Rename…', key: 'F2', run: () => symRename(app.analysis().units.get(p.spec || p.body).main)() },

@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  AVR Instruction Set Manual. Addresses of code are counted in bytes here, in the manual in words of two bytes. Data
 --  addresses are those of the ELF file, where memory starts at 16#80_0000#; the input and output registers follow the

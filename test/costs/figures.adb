@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 package body Figures is
    type Block is array (Positive range <>) of Integer with Volatile_Components;
 

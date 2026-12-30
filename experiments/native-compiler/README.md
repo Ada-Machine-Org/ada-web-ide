@@ -13,15 +13,15 @@ Question from [PLAN.md](../../PLAN.md): can GNAT-LLVM build Ada Machine programs
 
 | Program | Target | GCC: flash / RAM | LLVM: flash / RAM | Runs |
 |---|---|---|---|---|
-| BME280 test, I2C | Pico | 9,692 / 2,360 | 14,688 / 2,256 | both |
-| BME280 test, SPI | Uno | 7,878 / 348 | 9,858 / 124 | both |
-| BME280 test, I2C | Uno | 8,280 / 280 | 10,242 / 60 | both |
-| climate_station | Pico | 9,556 / 2,384 | 9,852 / 2,272 | both |
-| climate_station | Uno | 8,196 / 106 | 5,556 / 71 | both |
+| BME280 test, I2C | Pico | 9,708 / 2,360 | 14,688 / 2,256 | both |
+| BME280 test, SPI | Uno | 11,072 / 560 | 13,794 / 124 | both |
+| BME280 test, I2C | Uno | 10,622 / 474 | 13,522 / 60 | both |
+| climate_station | Pico | 9,572 / 2,384 | 9,848 / 2,272 | both |
+| climate_station | Uno | 10,780 / 310 | 11,908 / 71 | both |
 | blink | Pico | 3,940 / 2,240 | 1,488 / 2,064 | both |
-| blink | Uno | 412 / 12 | 272 / 2 | both |
+| blink | Uno | 410 / 32 | 288 / 2 | both |
 
-Bytes. RAM is static data; the Pico's includes 2 KB of reserved stack. LLVM uses link-time optimisation here and GCC does not, so this shows that the size is acceptable, not which compiler is better.
+Bytes, measured on 2026-12-30. Programs and crates have their run-time checks. Without them, as here until then, the Uno's three larger programs took 7.9 to 10.3 KB, and Climate_Station with LLVM 5.5 KB. RAM is static data; the Pico's includes 2 KB of reserved stack. LLVM uses link-time optimisation here and GCC does not, so this shows that the size is acceptable, not which compiler is better.
 
 ## What was wrong
 
@@ -51,7 +51,7 @@ Found along the way, independent of the compiler: `Delay_Ms` on the Uno takes ab
 
 - **Real boards.** The first try on a Raspberry Pi Pico, with Blink from the browser compiler, failed: the LED stayed dark. `RP2040.GPIO.Configure` did not release the pins from reset, which rp2040js does not notice. [rp2040-gpio-reset.patch](rp2040-gpio-reset.patch) corrects it, and with it Blink runs on that board. `run-pico.mjs` now holds peripherals in reset as the chip does. The emulators still do not check the Pico's boot ROM, clock start-up, flash timing or electrical behaviour. `build.py` verifies the boot2 checksum that the boot ROM tests.
 - **Durations on the Uno** were not measured at first: the check only counted LED changes. On a real Uno Blink ran 4.75 times too slowly, with GCC as well: `ATmega328P.Delays` counted 4 cycles for a loop that takes 19, and `Delay_Us` returned at once above 8,191 µs. ada-machine has corrected both since ([501bd48](https://github.com/Ada-Machine-Org/ada-machine/commit/501bd48)); [atmega328p-delays.patch](atmega328p-delays.patch) is that change, for the older version used here. `check.sh` now measures how long the LED is on.
-- **Air pressure on the Uno.** An intermediate result in `bme280.adb` did not fit into the 16 bits that `Integer` has there. With checks switched off the pressure was wrong; with checks the program stops. [bme280-pressure.patch](bme280-pressure.patch) corrects it. The figures above were measured before.
+- **Air pressure on the Uno.** An intermediate result in `bme280.adb` did not fit into the 16 bits that `Integer` has there. With checks switched off the pressure was wrong; with checks the program stops. [bme280-pressure.patch](bme280-pressure.patch) corrects it. The figures above include it.
 - Tasking runtimes, exceptions that propagate, floating point beyond what these programs use, and the ESP32-C3.
 - The repairs work on text and only know the forms that occurred. `build.py` stops when it meets an array of another form. They are a stopgap until the compiler is fixed.
 

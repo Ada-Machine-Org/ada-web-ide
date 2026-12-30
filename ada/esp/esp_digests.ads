@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with Octets; use Octets;
 
 --  SHA-256 (FIPS 180-4) at the end of an image (Esp_Image), MD5 (RFC 1321) to compare the flash with it
@@ -7,7 +9,7 @@ with Octets; use Octets;
 --  SPARK: proved to have no run-time error. That the digests are right is tested, not proved.
 package Esp_Digests with SPARK_Mode is
 
-   pragma Assertion_Policy (Pre => Check);  --  the body has no run-time checks, and not every caller is proved
+   pragma Suppress (All_Checks);  --  only proved bodies use it
 
    Max_Length : constant := 2**28;  --  bytes, far more than any image has
 

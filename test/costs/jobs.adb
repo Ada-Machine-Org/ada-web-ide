@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 with Ada.Real_Time;
 
 package body Jobs is

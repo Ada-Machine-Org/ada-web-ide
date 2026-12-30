@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with Ada.Unchecked_Deallocation;
 with Unicode_Text;
 
@@ -112,6 +114,51 @@ package body Units is
    begin
       return (if Is_Set (R) then Joined (U.Tree.Source, R.First, R.Last) else Image (U, S.Tok));
    end Full_Name;
+
+   function Behind_Pragmas (U : Unit_Access) return Natural is
+      K : Natural := 0;
+      E : Natural;
+   begin
+      while V (U, K) = K_Pragma loop
+         E := K;
+         while E < Size (U) and then Image (U, E) /= ";" loop
+            E := E + 1;
+         end loop;
+         exit when E = Size (U);
+         K := E + 1;
+      end loop;
+      return K;
+   end Behind_Pragmas;
+
+   function Is_Version (S : String) return Boolean is
+     (S'Length in 6 .. 8
+        and then Unicode_Text.Lower (S (S'First .. S'First + 3)) = "ada_"
+        and then (for all C of S (S'First + 4 .. S'Last) => C in '0' .. '9'));
+
+   function Version_Token (U : Unit_Access) return Integer is
+   begin
+      for K in 1 .. Behind_Pragmas (U) - 1 loop
+         if V (U, K - 1) = K_Pragma and then Is_Version (Image (U, K)) then
+            return K;
+         end if;
+      end loop;
+      return None;
+   end Version_Token;
+
+   function Version_Year (U : Unit_Access) return Natural is
+      K : constant Integer := Version_Token (U);
+
+      function Year (S : String) return Natural is
+        (Natural'Value (S (S'First + 4 .. S'Last)) + (if S'Length = 6 then 1_900 else 0));
+   begin
+      return (if K = None then 0 else Year (Image (U, K)));
+   end Version_Year;
+
+   function Version_Line (U : Unit_Access) return String is
+      K : constant Integer := Version_Token (U);
+   begin
+      return (if K = None then "" else "pragma " & Image (U, K) & ";" & ASCII.LF & ASCII.LF);
+   end Version_Line;
 
    function First_Of (U : Unit_Access; Scope : Integer; N : Name) return Integer is
       I : Integer;

@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Derives from a project what other tools need: Alire crates, project files, a build script and CI templates.
 --  This is the main package of the module "delivery"; its body installs the handler of the calls. They come from

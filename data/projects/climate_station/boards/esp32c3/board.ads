@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  ESP32-C3: BME280 on SPI2 (chip select GPIO10), log on UART0.
 with Machine.Async.SPI;
 with Machine.Blocking.Delays, Machine.Blocking.Log_Sink;

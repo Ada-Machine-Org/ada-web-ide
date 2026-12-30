@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Two independent rhythms: Main blinks the LED, Heartbeat keeps the time.
 --  Needs a tasking runtime, so 8-bit targets cannot join this project.
 with Ada.Real_Time;

@@ -35,7 +35,7 @@ else:
     rts, bus = A + '/avrada_rts', target[4:] or 'spi'
     rts_dirs, GNU, triple = [rts + '/gnat', rts + '/config'], W + '/tc/avr/bin/avr-', 'avr'
     cpu, gcc_cpu, asm_dir, asm = ['-mcpu=atmega328p'], ['-mmcu=atmega328p'], rts + '/asm', ['ada_u32_img.S']
-    app_flags, rts_flags = ['-Os', '-gnatp', f'-gnatec={rts}/gnat.adc'], ['-Os', '-gnatp', '-gnatVn', '-gnatn2', '-gnateDMCU=atmega328p', f'-gnatec={rts}/gnat.adc']
+    app_flags, rts_flags = ['-Os', f'-gnatec={rts}/gnat.adc'], ['-Os', '-gnatp', '-gnatVn', '-gnatn2', '-gnateDMCU=atmega328p', f'-gnatec={rts}/gnat.adc']
     deps, board = ['atmega328p_hal', 'atmega328p_pac'], A + '/spike2_avr/config'
     spike = [A + '/' + d for d in ('spike2_avr/src', 'spike2_avr/src/' + bus, 'spike2_avr/test_on', 'test_support/common', 'test_support/halt_avr')]
 

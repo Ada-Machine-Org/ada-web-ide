@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with JSON;
 
 --  What the IDE knows about the runtimes: which one a target has, how two compare, and which packages of a project need

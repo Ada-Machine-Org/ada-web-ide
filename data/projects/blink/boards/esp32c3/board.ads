@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  ESP32-C3: LED on GPIO8. That is a plain LED on SuperMini boards. Espressif's own
 --  DevKits have an addressable RGB LED there, which this does not light.
 with Machine.Blocking.Delays, Machine.Generic_Clock;

@@ -19,8 +19,11 @@ int measured_run(avr_t *a) {
   unsigned pc = a->pc, op = a->flash[pc] | a->flash[pc + 1] << 8; int sp = sp_of(a), s = avr_run(a); unsigned now = a->pc; int sq = sp_of(a);
   int len = (op & 0xfe0c) == 0x940c || (op & 0xfc0f) == 0x9000 ? 4 : 2, call = ((op & 0xf000) == 0xd000 || (op & 0xfe0e) == 0x940e || op == 0x9509) && now != pc + len, ret = op == 0x9508 || op == 0x9518;
   // simavr takes an interrupt at the end of an instruction: the program is at a vector then
-  int irq = now < 0x68 && now % 4 == 0 && now && sq < sp && !(call && sq == sp - 2);
+  int irq = now < 0x68 && now % 4 == 0 && now && (ret ? sq == sp : sq < sp) && !(call && sq == sp - 2);
   unsigned back = (a->data[sq + 1] << 8 | a->data[sq + 2]) * 2;
+  // The instruction before it may have been a return or a call: that comes first.
+  if (irq && ret) while (n >= 0 && f[n].back == back && sq + 2 >= f[n].sp) pop();
+  if (irq && call && back < PLACES && start[back] && n + 1 < FRAMES) { n++; f[n].at = back; f[n].back = (a->data[sq + 3] << 8 | a->data[sq + 4]) * 2; f[n].sp = sq + 4; f[n].low = sq + 2; f[n].interrupt = 0; }
   if (irq) { if (n + 1 < FRAMES) { n++; f[n].at = now; f[n].back = back; f[n].sp = sq + 2; f[n].low = sq; f[n].interrupt = 1; } return s; }
   if (ret) while (n >= 0 && f[n].back == now && sq >= f[n].sp) pop();
   if (start[now] && (call || (now != pc + len && !ret)) && !(n >= 0 && !call && f[n].at == now) && n + 1 < FRAMES) { n++; f[n].at = now; f[n].back = call ? back : n > 0 ? f[n - 1].back : 0; f[n].sp = call ? sq + 2 : n > 0 ? f[n - 1].sp : sq; f[n].low = sq; f[n].interrupt = 0; }

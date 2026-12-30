@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 package body Documents is
 
    Waiting : Part_Lists.List;  --  collected, but not in a node yet

@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --  Shapes of subprograms whose costs test/costs.test.mjs looks up.
 package Figures is
    type Count is range 0 .. 1_000_000;

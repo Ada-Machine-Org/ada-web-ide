@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Raspberry Pi Pico: LED on GP25.
 with Machine.Blocking.Delays, Machine.Generic_Clock;
 with RP2040.Clock;

@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 package body STK500_Uploads with SPARK_Mode is
 
    pragma Suppress (All_Checks);  --  proved to be free of errors

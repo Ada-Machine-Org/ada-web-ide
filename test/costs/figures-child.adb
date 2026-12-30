@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 package body Figures.Child is
    procedure Exchange is new Swap (Integer) with No_Inline;
 

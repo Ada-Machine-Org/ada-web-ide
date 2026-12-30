@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 --  Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 with Ada.Containers.Generic_Array_Sort;
 with Ada.Strings.Fixed;
@@ -1463,7 +1465,7 @@ package body Refactorings is
       Id := Id_Of (D.Unit_Name, In_Body, D.Board);
       B := Find (P.Before.all, Id);
       if B < 0 then
-         Create (P, Id, New_Body (Full_Name (D.U), Text));
+         Create (P, Id, Version_Line (D.U) & New_Body (Full_Name (D.U), Text));
       elsif not Is_Kind (Main (P.Base.Docs.Data (B).U), Package_Symbol)
               or else not Sym (Main (P.Base.Docs.Data (B).U)).Has_Members
       then

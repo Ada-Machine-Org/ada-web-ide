@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Over-temperature alarm with hysteresis, so it does not flicker around the
 --  threshold.
 package Climate.Alarm

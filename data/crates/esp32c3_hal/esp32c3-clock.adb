@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 with ESP32C3_PAC.SYSTIMER; use ESP32C3_PAC.SYSTIMER;
 with Interfaces; use Interfaces;
 

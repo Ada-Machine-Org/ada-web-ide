@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  A module that only tests the bridge and the values of JSON; test/core.test.mjs calls it. The page does not load it.
 --

@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 --  Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
@@ -338,7 +340,13 @@ package body Fragments is
          end if;
       end loop;
       if Is_Main (R) and then Is_Empty (Lead) then
-         Lead := Tok (U, 0).Lead;
+         --  The comment at the top of the file, ahead of the context clauses
+         if Behind_Pragmas (U) < Size (U) then
+            Lead := Tok (U, Behind_Pragmas (U)).Lead;
+         end if;
+         if Is_Empty (Lead) then
+            Lead := Tok (U, 0).Lead;
+         end if;
       end if;
       for C in Lead.First .. Lead.Last - 1 loop
          Add (Comment_At (U, C));

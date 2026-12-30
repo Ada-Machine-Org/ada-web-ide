@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 --  Stands in for GNATCOLL's memory debugger; only GNATCOLL.Traces asks for these figures.
 package GNATCOLL.Memory is
 

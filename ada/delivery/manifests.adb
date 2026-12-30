@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 with Ada.Characters.Handling;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Fixes; use Fixes;
@@ -325,8 +327,8 @@ package body Manifests is
             Line (T, "      for Executable (""" & Main (P) & """) use """ & Crate (P) & ".elf"";");
          end if;
          if B = Uno then
-            Line (T, "      --  32 KB of flash: all crates are compiled for size and without run-time checks");
-            Line (T, "      for Global_Compilation_Switches (""Ada"") use (""-Os"", ""-gnatp"", ""-mmcu="" & AVR_Tool_Options.MCU);");
+            Line (T, "      --  32 KB of flash: all crates are compiled for size");
+            Line (T, "      for Global_Compilation_Switches (""Ada"") use (""-Os"", ""-mmcu="" & AVR_Tool_Options.MCU);");
          elsif B = ESP32C3 then
             Line (T, "      for Global_Configuration_Pragmas use ""jorvik.adc"";");
          end if;

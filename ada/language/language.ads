@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Parsing, layout and analysis of Ada text for the page: the main package of the module language. Its calls (package
 --  Bridge) come from src/ada/ and src/platform/.

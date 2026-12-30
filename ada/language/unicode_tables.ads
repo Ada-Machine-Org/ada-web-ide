@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 --  Written by tools/build-unicode.mjs from Unicode 17.0. Not edited by hand.
 package Unicode_Tables with SPARK_Mode is
 
@@ -7,6 +9,7 @@ package Unicode_Tables with SPARK_Mode is
    --  All three are in ascending order without overlaps, which the binary search in Unicode_Text needs.
 
    pragma Style_Checks (Off);
+   pragma Suppress (All_Checks);  --  only proved bodies use it
 
    type Range_Of is record
       First, Last : Natural;

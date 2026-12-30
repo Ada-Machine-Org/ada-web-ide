@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
 
 --  Bytes, as they come from the page, a file or a board. They have a package of their own so that proved units can use
 --  them: Bridge, which passes them, is not in SPARK. There they have the names Bridge.Byte and Bridge.Bytes too.

@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 --  Ada text written into projects from here: Apache-2.0 WITH LLVM-exception, see LICENSING.md.
 with Ada.Strings.Unbounded;
 use Ada.Strings.Unbounded;
@@ -509,14 +511,32 @@ package body Moves is
          end loop;
          if D >= 0 then
             Insert_Before_End (P, D, Text);
+            --  The code may need a later version of Ada than the package had so far.
+            declare
+               From : constant Unit_Access := (if Side = In_Body then B.U else Home);
+               To   : constant Unit_Access := A.Docs.Data (D).U;
+            begin
+               if Version_Year (To) in 1 .. Version_Year (From) - 1 then
+                  Add
+                    (P,
+                     D,
+                     Tok (To, Version_Token (To)).From,
+                     Tok (To, Version_Token (To)).To,
+                     Image (From, Version_Token (From)));
+               end if;
+            end;
             Edit_Withs (P.Edits, A.Docs.Data (D).U, D, New_Names => List, Old => None);
          elsif Side = In_Body then
-            Create (P, Id_Of (Goal, In_Body), To_String (Clauses) & LF & New_Body (Target, Text));
+            Create
+              (P,
+               Id_Of (Goal, In_Body),
+               Version_Line (B.U) & To_String (Clauses) & LF & New_Body (Target, Text));
          else
             Create
               (P,
                Id_Of (Goal, In_Spec),
-               To_String (Clauses)
+               Version_Line (Home)
+               & To_String (Clauses)
                & LF
                & "package "
                & Target

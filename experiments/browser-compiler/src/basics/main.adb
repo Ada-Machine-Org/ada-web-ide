@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --  Blinks if Float arithmetic, the heap and Atomic objects give the right results.
 with Ada.Unchecked_Deallocation;
 with Board;

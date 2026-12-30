@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  The build plan: from the packages of a project to an image for a board, and what is to be said about it. JavaScript
 --  loads files and runs the tools, in src/compiler/; everything that is decided there is decided here.

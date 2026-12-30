@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Unchecked_Deallocation;
 with Storage.Declarations; use Storage.Declarations;

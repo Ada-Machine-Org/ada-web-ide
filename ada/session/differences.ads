@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with Ada.Containers.Vectors;
 
 --  The shortest way from one sequence to another, after Eugene W. Myers: "An O(ND) Difference Algorithm and Its

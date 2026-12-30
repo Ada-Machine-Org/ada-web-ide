@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 with Octets; use Octets;
 
 --  Writes an image to the flash memory of an ESP32-C3 through the serial loader in its boot ROM ("Serial Protocol"

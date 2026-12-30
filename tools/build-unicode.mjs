@@ -12,6 +12,8 @@ for (let c = 0x80; c < 0x110000; c++) {
 const list = (l, per) => { const t = l.map(x => `(${x.join(', ')})`), o = []; for (let i = 0; i < t.length; i += per) o.push('      ' + t.slice(i, i + per).join(', ')); return o.join(',\n') }
 const table = (name, l) => `   ${name} : constant Range_List :=\n     [\n${list(l, 6)}];\n`
 console.log(`--  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 --  Written by tools/build-unicode.mjs from Unicode ${process.versions.unicode}. Not edited by hand.
 package Unicode_Tables with SPARK_Mode is
 
@@ -20,6 +22,7 @@ package Unicode_Tables with SPARK_Mode is
    --  All three are in ascending order without overlaps, which the binary search in Unicode_Text needs.
 
    pragma Style_Checks (Off);
+   pragma Suppress (All_Checks);  --  only proved bodies use it
 
    type Range_Of is record
       First, Last : Natural;

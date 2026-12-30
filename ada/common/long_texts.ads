@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Joining texts of any length. A module has a stack of 1 MB (tools/build-ada.sh), and one that runs over it cannot
 --  be used any more. Without this package the result of "&" lies on that stack, and so does a constant that takes one

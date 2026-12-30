@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 private with Ada.Containers.Ordered_Maps;
 
 --  Uploads and connections that are open at the same time, by number: JavaScript cannot hold an access value, so it

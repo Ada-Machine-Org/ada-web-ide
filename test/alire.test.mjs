@@ -208,7 +208,7 @@ after(async () => { (await kit)?.close() })
 /** The blink sample with a crate, whose main program also does what is given. */
 async function using(name, line, withs = name) {
   const { a } = github(), { lock, crates } = await a.add(name, [], null, {}), p = { ...project('blink', ['pico']), crates: [name], lock }, lib = { ...library, crates: [...library.crates, ...crates] }, id = Object.keys(p.docs).find(d => /^(main|blink)#body/.test(d))
-  p.docs[id] = `with ${withs};\n` + p.docs[id].replace(/\bbegin\b/, `Extra : Integer := 1000 with Volatile;\nbegin\n   ${line}\n`); return { p, lib, id }
+  p.docs[id] = p.docs[id].replace(/^with /m, `with ${withs};\nwith `).replace(/\bbegin\b/, `Extra : Integer := 1000 with Volatile;\nbegin\n   ${line}\n`); return { p, lib, id }
 }
 const problemsOf = (p, lib) => [...analyse(p, lib).problems.values()].flat().filter(x => x.severity === 'error').map(x => x.msg)
 const compile = async (p, lib) => { const { library, exec, units } = await compiler(), prog = program(p, 'pico', lib); return { prog, r: await build({ kit: 'pico', ...prog, library, exec, units }) } }
@@ -230,7 +230,7 @@ test('a crate that provides what another one needs is planned, stored and compil
   CRATES.ticks = { '1.0.0': { more: '[[depends-on]]\nclock = "*"\n', files: files('Ticks', 'ticks', 'with Clock;\npackage Ticks is\n   function Get return Integer is (Clock.Now);\nend Ticks;\n') } }; CRATES.arm_clock = { '1.0.0': { more: 'provides = ["clock=1.0.0"]\n', files: files('Arm_Clock', 'clock', 'package Clock is\n   function Now return Integer is (1);\nend Clock;\n') } }
   try {
     const { a } = github(undefined, { catalogue: async () => ({ ...catalogue, crates: [...catalogue.crates, { n: 'arm_clock', d: '', v: ['1.0.0'], p: ['clock'] }, { n: 'ticks', d: '', v: ['1.0.0'] }] }) }), { lock, crates } = await a.add('ticks', [], null, {}), p = { ...project('blink', ['pico']), crates: ['ticks'], lock }, lib = { ...library, crates: [...library.crates, ...crates] }, id = Object.keys(p.docs).find(d => /^(main|blink)#body/.test(d))
-    p.docs[id] = 'with Ticks;\n' + p.docs[id].replace(/\bbegin\b/, 'Extra : Integer := 1 with Volatile;\nbegin\n   Extra := Ticks.Get;\n'); assert.deepEqual(planned(p).map(r => r.name), ['arm_clock', 'ticks']); assert.deepEqual(await readLock((await derivedFiles(p))['ada-machine.lock']), planned(p)); const { r } = await compile(p, lib); assert.deepEqual(r.problems, [])
+    p.docs[id] = p.docs[id].replace(/^with /m, 'with Ticks;\nwith ').replace(/\bbegin\b/, 'Extra : Integer := 1 with Volatile;\nbegin\n   Extra := Ticks.Get;\n'); assert.deepEqual(planned(p).map(r => r.name), ['arm_clock', 'ticks']); assert.deepEqual(await readLock((await derivedFiles(p))['ada-machine.lock']), planned(p)); const { r } = await compile(p, lib); assert.deepEqual(r.problems, [])
     // A crate of the project itself goes before one that is only left over from earlier.
     const mine = { ...structuredClone(lock.crates.find(r => r.name === 'arm_clock')), name: 'my_clock' }; assert.deepEqual(planned({ crates: ['ticks', 'my_clock'], lock: { crates: [...lock.crates, mine] } }).map(r => r.name), ['ticks', 'my_clock'])
   } finally { delete CRATES.ticks; delete CRATES.arm_clock }

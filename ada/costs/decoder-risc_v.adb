@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with Ada.Strings.Fixed;
 
 --  The RISC-V Instruction Set Manual, Volume I: RV32I, M, C and Zicsr; Volume II: control and status registers, and the

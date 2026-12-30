@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --  Uses seven crates of the Alire index and blinks if every one gives the published result.
 with Interfaces;              use Interfaces;
 with System.Storage_Elements; use System.Storage_Elements;

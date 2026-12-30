@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 with Ada.Strings.Unbounded;
 pragma Warnings (Off);                          --  internal to GNAT, but 'Image has only 15 digits
 with System.Img_LFlt;

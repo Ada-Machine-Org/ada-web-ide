@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 with Ada.Characters.Latin_1; use Ada.Characters.Latin_1;
 with Long_Texts;
 

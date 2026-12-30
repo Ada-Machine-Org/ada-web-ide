@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 with ATmega328P.GPIO;
 
 package body Board

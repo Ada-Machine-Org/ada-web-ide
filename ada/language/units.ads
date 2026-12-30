@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 with Growing;
 with Maps;
@@ -73,6 +74,18 @@ package Units is
    --  The name of the library unit, like A.B, as it is written, but without blanks and comments.
    --  Needs U.D.Main /= None.
    function Full_Name (U : Unit_Access) return String;
+
+   --  The first token behind the pragmas that a text may begin with
+   function Behind_Pragmas (U : Unit_Access) return Natural;
+
+   --  Of the pragma among these that names the version of Ada, like pragma Ada_2022: the token with the name, or None
+   function Version_Token (U : Unit_Access) return Integer;
+
+   --  Version_Year of that name: 2022; 0 if there is none. Ada_83 and Ada_95 count as 1983 and 1995.
+   function Version_Year (U : Unit_Access) return Natural;
+
+   --  This pragma with an empty line behind it, for a new text that takes over code of this one. "" if there is none.
+   function Version_Line (U : Unit_Access) return String;
 
    --  Of an opening parenthesis: the closing one, or the last token. Of any other token: itself.
    function Close (U : Unit_Access; K : Natural) return Natural is (U.D.Matching.Data (K)) with Inline;

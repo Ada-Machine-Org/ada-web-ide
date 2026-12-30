@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --  Needs a runtime with tasks.
 package Turns is
    pragma Elaborate_Body;

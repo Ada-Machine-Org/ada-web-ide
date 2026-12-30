@@ -27,7 +27,7 @@ fail=0
 for p in "$tmp"/projects/*/; do for b in "$p"boards/*/; do
   name="$(basename "$p")/$(basename "$b")"; out="$tmp/$name"; mkdir -p "$out"
   if (cd "$out" && for f in "$p"src/*.adb "$b"board.adb; do
-        gcc -c -gnatc -gnat2022 -gnatwe.u -gnatwU -gnatwI -I"$p/src" -I"$b" -I"$tmp/cfg" $inc "$f" || exit 1; done) > "$out/log" 2>&1
+        gcc -c -gnatc -gnatwe.u -gnatwU -gnatwI -I"$p/src" -I"$b" -I"$tmp/cfg" $inc "$f" || exit 1; done) > "$out/log" 2>&1
   then echo "ok    $name"
   else echo "FAIL  $name"; grep -E 'error|warning' "$out/log" | sed 's/^/      /' | head -${LINES_MAX:-6}; fail=1; fi
 done; done; exit $fail

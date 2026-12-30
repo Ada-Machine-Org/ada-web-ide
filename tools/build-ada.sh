@@ -17,8 +17,9 @@ one() {
   # shellcheck disable=SC2086
   units=$(cd "$ROOT"; ls ada/common/*.ad[bs] "ada/$m"/*.ad[bs] $shared | awk '{ b = $0; sub(/\.ad[bs]$/, "", b); if (!(b in s) || /b$/) s[b] = $0 } END { for (b in s) print s[b] }' | sort)
   # A spec without a body is compiled itself. The folder's path must not get into the object files.
+  # Each file says itself which version of Ada it needs, and proved bodies switch their run-time checks off: tools/ada-rules.mjs.
   # Bodies declared "separate" have no unit of their own.
-  for u in $units; do grep -qi '^separate *(' "$ROOT/$u" || echo "$u"; done | (cd "$ROOT"; xargs -P "${JOBS:-2}" -I{} sh -c 'llvm-gcc --target=wasm32-wasip1 "--RTS=$1" -c -O2 -gnat2022 -gnatwa -gnatwe -gnatVa -gnatW8 -gnato -Iada/common "-Iada/$2" $5 "$3" -o "$4/$(basename "${3%.*}").o"' _ "$RTS" "$m" {} "$o" "${more[*]/#-aI$ROOT\//-I}")
+  for u in $units; do grep -qi '^separate *(' "$ROOT/$u" || echo "$u"; done | (cd "$ROOT"; xargs -P "${JOBS:-2}" -I{} sh -c 'llvm-gcc --target=wasm32-wasip1 "--RTS=$1" -c -O2 -gnatwa -gnatwe -gnatVa -gnatW8 -gnato -Iada/common "-Iada/$2" $5 "$3" -o "$4/$(basename "${3%.*}").o"' _ "$RTS" "$m" {} "$o" "${more[*]/#-aI$ROOT\//-I}")
   llvm-gnatbind -n "--RTS=$RTS" "-aI$ROOT/ada/common" "-aI$ROOT/ada/$m" "${more[@]}" "$m.ali" -o "b__$m.adb"; gcc -gnatA -gnatws "b__$m.adb"
   # only what the binder found to be needed
   local objs; objs=$(sed -n 's/^ *-- *\.\{0,1\}\/*\(.*\.o\)$/\1/p' "b__$m.adb" | xargs -n1 basename | sort -u)

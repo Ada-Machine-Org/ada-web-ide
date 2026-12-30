@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
 
 --  ARMv6-M Architecture Reference Manual, chapter A5: the instructions by their highest bits, in ascending order
 separate (Decoder)

@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Which Ada Machine a project is built with. The patches are Apache-2.0 WITH LLVM-exception, like the files they
 --  change. Scripts writes these constants into ada-machine.sh, which fetches that commit and applies the patch;

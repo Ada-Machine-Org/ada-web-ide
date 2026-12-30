@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 with Ada.Real_Time;
 
 package body Heartbeat is

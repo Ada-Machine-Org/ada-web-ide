@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 with ESP32C3.GPIO;
 
 package body Board

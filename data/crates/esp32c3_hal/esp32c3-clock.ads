@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --
 --  Reads the system timer, which runs from reset on and is left as it is.
 --  An addition to ada-machine's esp32c3_hal, which has no clock of its own.

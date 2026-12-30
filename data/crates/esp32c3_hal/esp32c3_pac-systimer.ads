@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --
 --  ESP32-C3 system timer, base 16#6002_3000#: unit 0, as far as reading the time needs it.
 --  It counts at 16 MHz from reset on, whatever the processor's clock is

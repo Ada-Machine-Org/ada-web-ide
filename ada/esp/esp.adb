@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with Ada.Characters.Handling;
 with Ada.Unchecked_Deallocation;
 with Bridge; use Bridge;

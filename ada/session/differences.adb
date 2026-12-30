@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 package body Differences is
 
    --  What is equal at both ends is set aside first; Compare looks at the rest, of N and M elements.

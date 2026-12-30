@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with Storage.Strings; use Storage.Strings;
 
 --  What the IDE reads from an alire.toml and changes in one. Everything else in the file stays as it is.

@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Log events. Only the number travels over the wire; the serial monitor
 --  shows the name declared here.
 with Machine.Log;

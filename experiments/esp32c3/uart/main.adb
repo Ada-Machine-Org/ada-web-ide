@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --  Greets over UART0 and blinks. Stops if the ROM set the divider for the same speed differently.
 --  Waits in one piece: Delay_Ms adds up waits of 1 ms, each a little too long, which shows in an emulator.
 with Board;

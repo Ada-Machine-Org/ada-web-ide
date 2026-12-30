@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  ESP32-C3: LED on GPIO8. Time comes from its tasking runtime.
 with Machine.Tasking.Delays;
 

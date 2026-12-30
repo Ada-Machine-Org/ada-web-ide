@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with JSON;
 
 --  What the browser can build for: a board with one runtime. Each has its own library, <name>.pack.gz in compiler/.

@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Raspberry Pi Pico: BME280 on I2C0 (GP4/GP5), log on UART0 (GP0/GP1).
 with Machine.Blocking.Delays, Machine.Blocking.I2C, Machine.Blocking.Log_Sink;
 with Machine.Generic_Clock, Machine.I2C.Generic_Master;

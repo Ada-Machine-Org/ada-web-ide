@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
 
 --  A list that grows and is emptied without giving its memory back, so that a list used again for every call soon
 --  allocates nothing any more. The units of this folder keep their tokens, items, symbols and answers in instances

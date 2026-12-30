@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 with JSON;
 
 --  What people type or paste to name a repository or a branch. Both functions answer calls of src/storage/storage.js,

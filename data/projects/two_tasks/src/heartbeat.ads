@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Counts seconds in a task of its own.
 package Heartbeat is
    type Second is mod 2**16;

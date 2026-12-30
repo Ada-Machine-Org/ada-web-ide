@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 package body Climate
   with SPARK_Mode
 is

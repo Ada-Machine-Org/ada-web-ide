@@ -372,7 +372,7 @@ export class App {
     if (low === 'board') return 'Board already exists, once per target.'
     if (this.project.docs[id] !== undefined || this.library.crates.some(c => Object.keys(c.specs).some(f => f === low.replace(/\./g, '-') + '.ads'))) return `A package named ${n} already exists.`
     const parent = low.split('.').slice(0, -1).join('.'); if (parent && this.project.docs[docId(parent, 'spec')] === undefined) return `There is no package ${unitCase(parent)} to be the parent.`
-    this.change(`New package ${n}`, { ...this.project.docs, [id]: format(`package ${n} with SPARK_Mode is\n\nend ${n};\n`) }, { doc: id, find: n.split('.').pop() }); return null
+    this.change(`New package ${n}`, { ...this.project.docs, [id]: format(`pragma Ada_2012;\n\npackage ${n} with SPARK_Mode is\n\nend ${n};\n`) }, { doc: id, find: n.split('.').pop() }); return null
   }
   deletePackage(name) {
     const low = name.toLowerCase(), ids = Object.keys(this.project.docs).filter(d => { const n = docInfo(d).name; return n === low || n.startsWith(low + '.') })

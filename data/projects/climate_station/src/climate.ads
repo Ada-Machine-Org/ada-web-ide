@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Climate readings, smoothed over the last few samples.
 with Machine.Log;
 with Board;

@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 with RP2040.GPIO;
 
 package body Board

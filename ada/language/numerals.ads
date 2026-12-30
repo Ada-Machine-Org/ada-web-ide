@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  The values of integer literals (RM 2.4) in the program that is being edited. Worlds uses them to report numbers
 --  outside the range of their type.

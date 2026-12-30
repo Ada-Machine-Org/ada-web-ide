@@ -7,11 +7,13 @@ import { fileURLToPath } from 'node:url'
 import { code, results, rules, sources } from '../tools/ada-rules.mjs'
 
 const spec = `--  pragma Assume; SPARK_Mode => Off
+pragma Ada_2022;
 pragma Assertion_Policy (Pre => Check);
 package P with SPARK_Mode => On is
    function Next (N : Integer) return Integer with Pre => N < Integer'Last;
 end P;`
-const body = `package body P with SPARK_Mode => On is
+const body = `pragma Ada_2012;
+package body P with SPARK_Mode => On is
    pragma Suppress (All_Checks);
    Hint : constant String := "pragma Assume (False); ""SPARK_Mode => Off""";
    function Next (N : Integer) return Integer is (N + 1);
@@ -28,9 +30,9 @@ test('comments, strings and characters are not code', () => {
   assert.equal(code(`N'Length & "'" & ''' & S'Last`), `N'Length & "" & '' & S'Last`)
 })
 test('a proved unit without run-time checks is accepted', () => {
-  const r = rules({ 'm/p.ads': spec, 'm/p.adb': body, 'm/q.ads': 'package Q is\nend Q;', 'm/j.ads': 'package J with SPARK_Mode => Off is\nend J;' })
+  const r = rules({ 'm/p.ads': spec, 'm/p.adb': body, 'm/q.ads': 'pragma Ada_2012; package Q is\nend Q;', 'm/j.ads': 'pragma Ada_2012; package J with SPARK_Mode => Off is\nend J;' })
   assert.deepEqual(r.broken, []); assert.deepEqual(r.units.map(u => u.name), ['p'])
-  assert.deepEqual(rules({ 'm/p.ads': spec, 'm/p.adb': 'with Ada.Tags, A.B;\n' + body, 'common/a-b.ads': 'package A.B with SPARK_Mode is\nend A.B;' }).broken, [])
+  assert.deepEqual(rules({ 'm/p.ads': spec, 'm/p.adb': body.replace(';', '; with Ada.Tags, A.B;'), 'common/a-b.ads': 'pragma Ada_2012; package A.B with SPARK_Mode is\nend A.B;' }).broken, [])
   assert.deepEqual(broken(spec.replace('pragma Assertion_Policy (Pre => Check);', '').replace(/ with Pre[^;]*/, ''), body), [])
 })
 for (const [what, s, b, message] of [
@@ -50,8 +52,34 @@ for (const [what, s, b, message] of [
   ['a policy that is taken back', spec.replace('is\n', 'is\n   pragma Assertion_Policy (Ignore);\n'), body, /switches preconditions off/],
   ['Check_Policy', spec.replace('is\n', 'is\n   pragma Check_Policy (Pre, Off);\n'), body, /Check_Policy/],
   ['a predicate on a parameter', spec.replace('is\n', 'is\n   subtype Low is Integer with Dynamic_Predicate => Low < 5;\n'), body, /predicates/],
+  ['no version', spec, body.replace('pragma Ada_2012;', ''), /p\.adb: needs pragma Ada_2012/],
+  ['a version that is too low', spec.replace('Ada_2022', 'Ada_2005'), body, /p\.ads: needs pragma Ada_2012/],
+  ['a version that does not come first', spec, 'with Ada.Tags; ' + body, /p\.adb: needs pragma Ada_2012/],
+  ['a proved body with checks', spec, body.replace('pragma Suppress (All_Checks);', ''), /p\.adb: .*switches its run-time checks off/],
   ['a unit that is not marked', spec, 'with Ada.Text_IO, Helper;\n' + body, /p\.adb: uses helper/],
 ]) test(`refused: ${what}`, () => assert.match(broken(s, b).join('\n'), message))
+
+test('a spec has no checks only if proved bodies alone use it', () => {
+  const s = 'pragma Ada_2012;\npackage T with SPARK_Mode is\n   pragma Suppress (All_Checks);\n   function F (N : Integer) return Integer with Pre => N > 0;\nend T;', user = body.replace(';', '; with T;'), b = more => rules({ 'm/t.ads': s, 'm/p.ads': spec, 'm/p.adb': user, ...more }).broken.join('\n')
+  assert.equal(b({}), '')
+  assert.match(b({ 'm/q.adb': 'pragma Ada_2012; with T; procedure Q is null;' }), /m\/t\.ads: .*ada\/m\/q\.adb uses/)
+  assert.match(b({ 'n/q.adb': 'pragma Ada_2012; with T; procedure Q is null;' }), /n\/q\.adb uses/)
+  assert.match(b({ 'm/p.ads': spec.replace(/2022;/, '2022; with T;') }), /p\.ads uses/)
+  assert.match(b({ 'm/t-c.ads': 'pragma Ada_2012; package T.C is end T.C;' }), /t-c\.ads uses/)
+  assert.match(b({ 'm/p.adb': user.replace('pragma Suppress (All_Checks);', '') }), /p\.adb uses/)
+  assert.match(b({ 'm/t.ads': s.replace(' with SPARK_Mode', '') }), /needs SPARK_Mode => On/)
+})
+test('a proved body switches off all checks, and has no separate parts', () => {
+  const all = 'pragma Suppress (All_Checks);'
+  for (const x of ['pragma Suppress (Index_Check);', 'pragma Suppress (All_Checks, On => X);', all + ' pragma Unsuppress (All_Checks);', all + ' pragma Suppress (Range_Check);']) assert.match(broken(spec, body.replace(all, x)).join(), /p\.adb: only "pragma Suppress \(All_Checks\);"/, x)
+  const part = 'pragma Ada_2012; with Helper; separate (P) procedure Q is null;', f = b => rules({ 'm/p.ads': spec, 'm/p.adb': b, 'm/p-q.adb': part }).broken.join()
+  assert.match(f(body), /p-q\.adb: a separate part of ada\/m\/p\.adb/); assert.equal(rules({ 'm/p.adb': 'pragma Ada_2012; package body P is procedure Q is separate; end P;', 'm/p-q.adb': part }).broken.join(), '')
+})
+test('no switch turns the checks off or sets the version of Ada', () => {
+  const read = f => fs.readFileSync(fileURLToPath(new URL('../' + f, import.meta.url)), 'utf8')
+  for (const f of ['tools/build-ada.sh', 'ada/prove.gpr', 'ada/build/plans.adb', 'ada/build/kits.adb', 'ada/delivery/manifests.adb']) assert.doesNotMatch(read(f), /-gnatp/, f)
+  for (const f of ['tools/build-ada.sh', 'ada/prove.gpr']) assert.doesNotMatch(read(f), /-gnat(20|05|12|22|95|83)/, f)
+})
 
 const check = (severity, file = 'p.adb') => ({ severity, file, line: 1, col: 1, message: { text: 'index check' } })
 const units = rules({ 'm/p.ads': spec, 'm/p.adb': body }).units
@@ -77,7 +105,7 @@ test('results of GNATprove: only a complete proof passes', () => {
 test('freeing memory has no body to prove, other subprograms have', () => {
   const free = body.replace('   Hint', '   procedure Free is new Ada.Unchecked_Deallocation (T, A);\n   Hint'), u = rules({ 'm/p.ads': spec, 'm/p.adb': free }).units
   const at = line => results(u, spark({ spark: { 1: 'all', 2: 'spec' }, entities: { 2: { name: 'P.X', sloc: [{ file: 'p.adb', line, column: 4 }] } } }), out()).faults.join()
-  assert.equal(at(3), ''); assert.match(at(5), /P\.X is not proved as a whole/)
+  assert.equal(at(4), ''); assert.match(at(6), /P\.X is not proved as a whole/)
 })
 test('a generic counts as proved only through an instance', () => {
   const generic = rules({ 'm/g.ads': 'generic\n   type E is private;\npackage G with SPARK_Mode is\nend G;', 'm/g.adb': 'package body G with SPARK_Mode is\nend G;', 'm/p.ads': spec, 'm/p.adb': body }).units

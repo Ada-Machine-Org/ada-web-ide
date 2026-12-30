@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Blinks the on-board LED of every selected target.
 with Board;
 

@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Versions and sets of versions as Alire writes them: ^1.2, ~0.3, >=1 & <3, 1.0.0 | /=2.0, *.
 --  ^ keeps the major number, also when that is 0; ~ keeps major and minor. A bare version means exactly that one,

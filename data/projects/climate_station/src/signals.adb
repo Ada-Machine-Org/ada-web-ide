@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 with Board;
 
 package body Signals

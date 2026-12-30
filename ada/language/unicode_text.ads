@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  UTF-8 text as JavaScript sees it: how many UTF-16 units it has, what counts as white space, and its lower case.
 --  Tokens and Layout use it for positions and comments, Syntax, Units and Worlds to compare names.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Rules for the Ada code whose run-time checks are switched off, and the reading of GNATprove's results. Used by tools/prove-ada.sh.
+// Rules for the Ada code: each file names the version of Ada it needs, and only proved files have no run-time checks. Also reads GNATprove's results. Used by tools/prove-ada.sh.
 // Usage: node tools/ada-rules.mjs                        checks the sources, prints the bodies and specs to prove: module file...
 //        node tools/ada-rules.mjs report <module> <obj>  checks what GNATprove left in <obj>/gnatprove, prints a line for each unit
 import fs from 'node:fs'
@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url'
 export const code = text => text.replace(/--[^\n]*|"(?:[^"\n]|"")*"|(?<![\w)])'[^\n]'/g, m => m.startsWith('--') ? '' : m[0] + m[0])
 
 const PRE = /\bPre\s*=>|\bpragma\s+Precondition\b/i, PRE_CHECKED = /\bpragma\s+Assertion_Policy\s*\([^)]*\bPre\s*=>\s*Check\b/i
-const ON = /\bSPARK_Mode\b(?!\s*(?:=>|\()\s*(?:Off|Auto)\b)/i, OFF = /\bSPARK_Mode\s*(?:=>|\()\s*Off\b/i, SUPPRESS = /\bpragma\s+Suppress(?:_All)?\b/i
+const ON = /\bSPARK_Mode\b(?!\s*(?:=>|\()\s*(?:Off|Auto)\b)/i, OFF = /\bSPARK_Mode\s*(?:=>|\()\s*Off\b/i, SUPPRESS = /\bpragma\s+Suppress(?:_All)?\b/i, ALL = /\bpragma\s+Suppress\s*\(\s*All_Checks\s*\)\s*;/gi
+/** The version of Ada comes first, so that a compiler that is too old says so. The compiler gets no switch for it. */
+export const VERSION = /^\s*pragma\s+Ada_(?:2012|2022)\s*;/i
 const PREDICATE = /\b(?:Static_Predicate|Dynamic_Predicate|Ghost_Predicate|Predicate|Type_Invariant|Invariant)(?:'Class)?\b/i
 const LIBRARY = /^(?:ada|interfaces|system|gnat)(?:\.|$)/  // GNAT's own library: its contracts are trusted
 /** The units named by the with clauses before a unit, as names in lower case. */
@@ -30,17 +32,28 @@ export function rules(files) {
   }
   for (const [key, u] of units) {
     const say = (part, what) => { const f = `${key}.ad${part === 'spec' ? 's' : 'b'}`; broken.push(`ada/${f}: ${what}`) }
-    u.suppressed = SUPPRESS.test(u.spec) || SUPPRESS.test(u.body); u.marked = ON.test(u.spec) || ON.test(u.body); u.generic = /^\s*generic\b/im.test(u.spec.split(/\bpackage\b|\bprocedure\b|\bfunction\b/i)[0])
+    for (const part of ['spec', 'body']) if (u[part] && !VERSION.test(u[part])) say(part, 'needs pragma Ada_2012 or Ada_2022 first, the lowest that it compiles with')
+    for (const part of ['spec', 'body']) if (/\bpragma\s+(?:Suppress|Unsuppress)/i.test(u[part].replace(ALL, ''))) say(part, 'only "pragma Suppress (All_Checks);" is allowed')
+    const parent = /^\s*(?:(?:pragma|with|use)\b[^;]*;\s*)*separate\s*\(\s*([\w.]+)\s*\)/i.exec(u.body)?.[1].toLowerCase(), above = [...units.values()].find(o => o.module === u.module && parent && (o.name + '-').startsWith(parent.split('.')[0] + '-') && ON.test(o.body))
+    if (above) say('body', `a separate part of ada/${above.module}/${above.name}.adb, which is proved: nobody would check this part`)
+    const open = SUPPRESS.test(u.spec), bare = SUPPRESS.test(u.body); u.suppressed = open || bare; u.marked = ON.test(u.spec) || ON.test(u.body); u.generic = /^\s*generic\b/im.test(u.spec.split(/\bpackage\b|\bprocedure\b|\bfunction\b/i)[0])
     for (const part of ['spec', 'body']) {
       for (const [re, what] of FORBIDDEN) if (re.test(u[part])) say(part, `${what} is not allowed`)
       // GNATprove believes the contract of a unit that is not marked, and says nothing about it.
       if (u.marked) for (const n of withed(u[part])) if (!LIBRARY.test(n) && ![...units].some(([k, o]) => k.split('/')[1] === n.replaceAll('.', '-') && (o.module === u.module || o.module === 'common') && ON.test(o.spec))) say(part, `uses ${n}, whose spec is not marked SPARK_Mode, so its contracts are not proved`)
-      if (!u.suppressed) continue
+      if (!u.suppressed || !u[part] && !bare) continue
       if (!ON.test(u[part])) say(part, u[part] ? 'pragma Suppress needs SPARK_Mode => On in spec and body' : 'missing, but pragma Suppress needs spec and body in SPARK')
       if (OFF.test(u[part])) say(part, 'SPARK_Mode => Off in a unit with pragma Suppress')
       if (/\bImport\b/i.test(u[part])) say(part, 'an imported subprogram in a unit with pragma Suppress: its contract is not proved')
     }
-    if (!u.suppressed) continue
+    if (u.marked && u.body && ON.test(u.body) && !bare) say('body', 'a proved body switches its run-time checks off: pragma Suppress (All_Checks)')
+    if (open) {
+      // The checks of a spec protect the unit from its callers, so all of these have to be proved. Who names it in a spec may pass it on.
+      const proved = (o, part) => part === 'body' && ON.test(o.body) && !OFF.test(o.body) && SUPPRESS.test(o.body), uses = (o, part) => withed(o[part]).includes(u.name.replaceAll('-', '.')) || !!o[part] && o.name.startsWith(u.name + '-')
+      for (const [k, o] of units) for (const part of ['spec', 'body']) if (o !== u && uses(o, part) && !proved(o, part)) say('spec', `pragma Suppress in a spec that ada/${k}.ad${part === 'spec' ? 's' : 'b'} uses, which is not a proved body`)
+      continue
+    }
+    if (!bare) continue
     // Callers may be unproved: what the proof takes for granted has to be checked when they call.
     const pre = u.spec.search(PRE), policy = u.spec.search(PRE_CHECKED)
     if (pre >= 0 && (policy < 0 || policy > pre)) say('spec', 'preconditions of a body with pragma Suppress need "pragma Assertion_Policy (Pre => Check);" before them')

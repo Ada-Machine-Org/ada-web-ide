@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Reads a BME280 twice a second, reports over the serial port and raises an
 --  alarm when it gets too warm. Everything here is portable: the wiring of
 --  each target lives in its own variant of package Board.

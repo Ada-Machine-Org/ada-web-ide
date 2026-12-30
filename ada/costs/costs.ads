@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  What each subprogram of a linked program costs: stack, instructions, bytes; and what its instructions are.
 --  src/platform/costs.js calls it after a build, for the hover and the list of costs, src/platform/disassembly.js for

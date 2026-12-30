@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Arduino Uno: BME280 on the TWI pins (A4/A5), log on the USB serial port.
 with Machine.Blocking.Delays, Machine.Blocking.I2C, Machine.Blocking.Log_Sink;
 with Machine.Generic_Clock, Machine.I2C.Generic_Master;

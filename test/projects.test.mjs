@@ -65,7 +65,12 @@ test('the rules about boards, profiles and crates are the same', () => {
 test('signatures, comments and places of every declaration are the same', () => {
   let n = 0
   for (const p of all) for (const [doc, src] of Object.entries(p.docs)) for (const s of Model.declare(src, { doc, ...Project.docInfo(doc), origin: 'project' }).symbols) {
-    n++; for (const f of ['signature', 'docOf']) assert.equal(Model[f](s), OldPieces[f](s), `${f} of ${s.name} in ${doc}`)
+    n++; for (const f of ['signature', 'docOf']) {
+      const was = OldPieces[f](s), now = Model[f](s); if (was === now) continue
+      // The comment at the top of a file is found behind the version of Ada, too; the JavaScript knew it only as the first thing in the text.
+      const bare = src.replace(/^(--  SPDX.*\n)?pragma Ada_\d+;\n\n/, ''); assert.ok(s === s.unit.main && bare !== src, `${f} of ${s.name} in ${doc}`)
+      assert.equal(now, OldPieces[f](Model.declare(bare, { doc, ...Project.docInfo(doc), origin: 'project' }).main), `${f} of ${s.name} in ${doc}`)
+    }
     assert.equal(Model.whereIs(s.unit, s.from), OldPieces.whereIs(s.unit, s.from), `place of ${s.name} in ${doc}`)
   }
   for (const l of ['0', '1_000', '16#FF#', '2#1010#e3', '1E3', '1.5', '', 'x', '9007199254740993']) assert.deepEqual(Model.num(l), OldPieces.num(l), l)

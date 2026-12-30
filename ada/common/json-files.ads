@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Values as JSON text (RFC 8259), for files that people or other programs read and write: locks, manifests, settings.
 --  Between the page and the modules values pass as CBOR, see JSON.Wire. Only a module that uses this package carries

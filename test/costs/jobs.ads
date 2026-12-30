@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+pragma Ada_2012;
+
 --  Tasks with stacks of all kinds. Needs a runtime with tasks.
 package Jobs is
    Counter : Integer := 0 with Volatile;

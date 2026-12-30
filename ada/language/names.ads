@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Every spelling has one number, so that names are compared, hashed and stored as numbers. Units gives them to the
 --  tokens of a text; Worlds looks names up by them and takes expanded names like A.B.C apart.

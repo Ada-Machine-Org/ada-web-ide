@@ -1,4 +1,5 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
 
 --  Programs for the ESP32-C3: the image its boot ROM starts, and the conversation with the serial loader in that
 --  ROM. Written from Espressif's documentation: "Firmware Image Format" and "Serial Protocol" of esptool, and the

@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2012;
+
 separate (Worlds)
 
 --  Two types can have a literal of the same name, and a function can have it too. Which one is meant follows from the

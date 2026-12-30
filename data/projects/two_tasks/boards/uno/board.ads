@@ -1,3 +1,5 @@
+pragma Ada_2012;
+
 --  Arduino Uno: LED on PB5, digital pin 13.
 with ATmega328P.Delays;
 

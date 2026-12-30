@@ -1,4 +1,6 @@
 --  SPDX-License-Identifier: AGPL-3.0-or-later
+pragma Ada_2022;
+
 with Octets; use Octets;
 
 --  Upload to the Uno: STK500 version 1 (Atmel, application note AVR061), as its bootloaders speak it: optiboot at

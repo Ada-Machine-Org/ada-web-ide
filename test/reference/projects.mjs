@@ -14,6 +14,8 @@ export const shown = (an, names = true) => ({ problems: [...an.problems].map(([d
 const plan = p => p.error ? { error: p.error } : { title: p.title, summary: p.summary, where: p.where, count: p.count, inComments: p.inComments, others: p.others, packages: p.packages ?? (p.occ && new Set(p.occ.map(o => o.doc.replace(/[@#].*/, ''))).size), focus: { doc: p.focus.doc, find: p.focus.find, pos: p.focus.pos }, rename: [...p.rename || []], docs: p.next.docs }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+/** The same without the version of Ada in texts that a refactoring writes anew: it comes from the text they are taken from, and the JavaScript knew no versions. */
+const unversioned = r => { if (r.was.docs && r.now.docs) for (const [id, t] of Object.entries(r.now.docs)) { const bare = t.replace(/^pragma Ada_\d+;\n\n/, ''); if (r.was.docs[id] === bare) r.now.docs[id] = bare } return r }
 /** The first place where two values differ, for people. */
 export function difference(a, b, path = '') {
   if (same(a, b)) return null
@@ -38,7 +40,7 @@ export const actions = {
 /** One refactoring both ways: { was, now }, each a plan as plain values, was perhaps { crash }. */
 export function both(kind, p, library, a) {
   const an = [kind === 'withs' && OldProject.analyse(p, library), kind === 'withs' && analyse(p, library)]
-  return { was: attempt(() => plan(actions[kind](Old, p, library, an[0], a))), now: plan(actions[kind](New, p, library, an[1], a)) }
+  return unversioned({ was: attempt(() => plan(actions[kind](Old, p, library, an[0], a))), now: plan(actions[kind](New, p, library, an[1], a)) })
 }
 /** All quick fixes of a project: [{ was, now }] */
 export function fixes(p, library) {
@@ -48,7 +50,7 @@ export function fixes(p, library) {
     const f = attempt(() => Old.quickFixes(p, library, a, x)), g = New.quickFixes(p, library, b, now[i])
     if (f.crash) { out.push({ was: f, now: g.map(o => o.title), of: x.msg }); continue }
     out.push({ was: f.map(o => o.title), now: g.map(o => o.title), of: x.msg })
-    if (f.length === g.length) f.forEach((o, k) => out.push({ was: attempt(() => plan(o.run())), now: plan(g[k].run()), of: x.msg }))
+    if (f.length === g.length) f.forEach((o, k) => out.push(unversioned({ was: attempt(() => plan(o.run())), now: plan(g[k].run()), of: x.msg })))
   }
   return out
 }
