@@ -254,9 +254,9 @@ package body Costs is
    end Described;
 
    function Analyse (Args : JSON.Value; Data_Bytes : Bridge.Bytes) return JSON.Value is
-      Answer, Subprograms, Declared : JSON.Value;
+      Answer, Subprograms, Declared, Files : JSON.Value;
 
-      --  One element of "subprograms"
+      --  One element of "subprograms", without files and units
       function Describe (I : Natural) return JSON.Value is
          C     : Cost renames All_Costs (I);
          P     : Program_Image.Subprogram renames Program_Image.Subprograms (I);
@@ -313,6 +313,92 @@ package body Costs is
          end if;
          return R;
       end Describe;
+
+      --  Fills Subprograms, and Files with the names of the files they have code from
+      procedure Describe_All is
+         Units : constant JSON.Value := (if Args.Get ("units").Is_Null then JSON.New_Array else Args.Get ("units"));
+
+         --  For each subprogram: indices in Files, and in Units
+         type Lists is array (0 .. Program_Image.Subprograms.Last_Index) of JSON.Value;
+         From_Files, From_Units : Lists;
+
+         --  For each entity: the index of its file, and of the unit it has its name from, or None
+         type Numbers is array (1 .. Debug_Lines.Entities.Last_Index) of Integer;
+         File_Of, Unit_Of : Numbers := [others => None];
+
+         function File_Number (Name : String) return Integer is
+         begin
+            if Name = "" then
+               return None;
+            end if;
+            for I in 1 .. Files.Length loop
+               if Files.Item (I).Str = Name then
+                  return I - 1;
+               end if;
+            end loop;
+            Files.Append (JSON."+" (Name));
+            return Files.Length - 1;
+         end File_Number;
+
+         --  The unit with the longest name that Name begins with: a child before its parent
+         function Unit_Number (Name : String) return Integer is
+            Best    : Integer := None;
+            Longest : Natural := 0;
+         begin
+            for I in 1 .. Units.Length loop
+               declare
+                  Start : constant String := Units.Item (I).Str & ".";
+               begin
+                  if Start'Length > Longest and then Name'Length > Start'Length
+                    and then Name (Name'First .. Name'First + Start'Length - 1) = Start then
+                     Best := I - 1;
+                     Longest := Start'Length;
+                  end if;
+               end;
+            end loop;
+            return Best;
+         end Unit_Number;
+
+         procedure Include (List : JSON.Value; N : Integer) is
+         begin
+            if N /= None and then not (for some I in 1 .. List.Length => List.Item (I).Int = N) then
+               List.Append (JSON."+" (N));
+            end if;
+         end Include;
+
+         --  Entity E has code in the subprogram that starts at Address.
+         procedure Note_Origin (E : Positive; Address : Program_Image.Word) is
+            S : constant Integer := Program_Image.Starting
+              (if Program_Image."=" (Program_Image.Processor, Program_Image.Thumb) then Address and not 1 else Address);
+         begin
+            if S /= None then
+               Include (From_Files (S), File_Of (E));
+               Include (From_Units (S), Unit_Of (E));
+            end if;
+         end Note_Origin;
+      begin
+         for S in Lists'Range loop
+            From_Files (S) := JSON.New_Array;
+            From_Units (S) := JSON.New_Array;
+         end loop;
+         for E in Numbers'Range loop
+            File_Of (E) := File_Number (To_String (Debug_Lines.Entities (E).File));
+            Unit_Of (E) := Unit_Number (Expanded (To_String (Debug_Lines.Entities (E).Name)));
+         end loop;
+         for E in Numbers'Range loop
+            if Debug_Lines.Entities (E).Placed then
+               Note_Origin (E, Debug_Lines.Entities (E).Address);
+            end if;
+         end loop;
+         for C of Debug_Lines.Copies loop
+            Note_Origin (C.What, C.Into);
+         end loop;
+         for S in Lists'Range loop
+            Subprograms.Append (Describe (S));
+            Subprograms.Item (S + 1).Set ("files", From_Files (S));
+            Subprograms.Item (S + 1).Set ("units", From_Units (S));
+         end loop;
+      end Describe_All;
 
       --  A declaration of the project, and what became of it: one element of "declared"
       function Find (D : JSON.Value) return JSON.Value is
@@ -452,9 +538,8 @@ package body Costs is
       Answer := JSON.New_Object;
       Subprograms := JSON.New_Array;
       Declared := JSON.New_Array;
-      for I in 0 .. Program_Image.Subprograms.Last_Index loop
-         Subprograms.Append (Describe (I));
-      end loop;
+      Files := JSON.New_Array;
+      Describe_All;
       if not Args.Get ("declared").Is_Null then
          for I in 1 .. Args.Get ("declared").Length loop
             Declared.Append (Find (Args.Get ("declared").Item (I)));
@@ -478,6 +563,7 @@ package body Costs is
       end if;
       Answer.Set ("subprograms", Subprograms);
       Answer.Set ("declared", Declared);
+      Answer.Set ("files", Files);
       Clear;
       return Answer;
    exception

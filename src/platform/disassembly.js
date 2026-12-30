@@ -40,12 +40,12 @@ export class Image {
   have(s) { return this.lists.get(s.address) }
   /**
    * s: an element of "all" from measure(). -> { rows, groups }, rows as ada/costs/costs.ads describes them.
-   * groups: [{ first, last, data, chain, through }] as there, but chain: [{ file, line, who }].
+   * groups: [{ first, last, data, chain, through }] as there, but chain: [{ file, line, who, home, first }], with the names of files.
    */
   async listing(s) {
     if (!this.have(s)) {
       if (!this.asked.has(s.address)) this.asked.set(s.address, this.ask('disassemble', s).finally(() => this.asked.delete(s.address)))
-      const { rows, groups, places, files } = await this.asked.get(s.address), at = places.map(p => ({ ...p, file: files[p.file] }))
+      const { rows, groups, places, files } = await this.asked.get(s.address), at = places.map(p => ({ ...p, file: files[p.file], home: files[p.home] }))
       if (!this.have(s)) { for (const r of rows) if (r.file !== undefined) r.file = files[r.file]; for (const g of groups) g.chain = g.chain.map(i => at[i]); this.lists.set(s.address, { rows, groups }) }
     }
     return this.have(s)

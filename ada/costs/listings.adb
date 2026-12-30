@@ -553,6 +553,19 @@ package body Listings with SPARK_Mode => Off is
       end Tell;
 
       Files, Spots : JSON.Value;
+
+      --  The index of a file in the answer, which gets it if it is new
+      function Number_Of_File (Name : Unbounded_String) return Natural is
+      begin
+         for I in 1 .. Debug_Lines.Files.Last_Index loop
+            if Debug_Lines.Files (I) = Name then
+               return I - 1;
+            end if;
+         end loop;
+         Debug_Lines.Files.Append (Name);
+         Files.Append (JSON."+" (To_String (Name)));
+         return Debug_Lines.Files.Last_Index - 1;
+      end Number_Of_File;
    begin
       Read_Rows;
       Find_Labels;
@@ -583,6 +596,10 @@ package body Listings with SPARK_Mode => Off is
             end if;
             if P.Who > 0 then
                O.Set ("who", Ada_Names.Title (To_String (Debug_Lines.Entities (P.Who).Name)));
+               if Debug_Lines.Entities (P.Who).Line > 0 then
+                  O.Set ("home", Number_Of_File (Debug_Lines.Entities (P.Who).File));
+                  O.Set ("first", Debug_Lines.Entities (P.Who).Line);
+               end if;
             end if;
             Spots.Append (O);
          end;

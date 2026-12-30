@@ -34,7 +34,7 @@ for (const tid of ['pico', 'uno', 'esp32c3']) test(`figures of overloads, nested
   assert.ok(find('figures.child.add (').inlined); assert.equal(find('figures.child.add (').own.length, 0); assert.deepEqual(find('figures.child.add (').into.map(s => s.name), ['_ada_main'])
   assert.equal(one('figures.outer.inner.innermost').name, 'figures__outer__inner__innermost'); assert.equal(one('figures.outer.inner (boolean)').name, 'figures__outer__B_2__inner')
   assert.ok(find('figures."+"').inlined); assert.ok(find('figures.small').inlined)
-  assert.deepEqual({ ...find('figures.never_called') }, { own: [], inlined: false, into: [] })
+  { const { place, places, code, ...d } = find('figures.never_called'); assert.deepEqual(d, { own: [], inlined: false, into: [] }); assert.equal(place.file, '/app/figures.adb'); assert.match(program(figures(tid), tid).app['figures.adb'].split('\n')[place.first - 1], /procedure Never_Called/) }
   assert.deepEqual(find('figures.counters.bump').own.map(s => s.title), ['Figures.Child.By_Two.Bump', 'Figures.Child.By_Three.Bump'])
   assert.equal(one('figures.child.exchange').name, 'figures__child__exchange'); assert.equal(one('figures.swap').name, 'figures__child__exchange')
   assert.equal(one('main').name, '_ada_main')
@@ -53,7 +53,7 @@ test('tasks and protected operations', async () => {
   assert.equal(c.one('turns.worker').name, 'turns__workerTKB'); assert.ok(c.find('turns.guard.set').inlined); assert.match(c.one('turns.guard.wait').name, /^turns__guard__wait_E/)
 })
 test('the image is the same with and without the lines in the ELF file', async () => {
-  for (const tid of ['pico', 'uno', 'esp32c3']) { const p = figures(tid), a = await costs(p, tid), b = await costs(p, tid, plain); assert.deepEqual(a.r.image, b.r.image); assert.deepEqual(a.all, b.all); assert.ok([...b.of.values()].every(x => !x.inlined)) }
+  for (const tid of ['pico', 'uno', 'esp32c3']) { const p = figures(tid), a = await costs(p, tid), b = await costs(p, tid, plain); assert.deepEqual(a.r.image, b.r.image); assert.deepEqual(a.all.map(s => ({ ...s, files: 0, units: 0 })), b.all.map(s => ({ ...s, files: 0, units: 0 }))); assert.ok(b.all.every(s => !s.files.length)); assert.ok(a.one('main').files.some(f => /figures/.test(f))); assert.ok([...b.of.values()].every(x => !x.inlined)) }
 })
 test('every subprogram of the samples has figures or a reason', async () => {
   for (const [name, tid, profile] of [['climate_station', 'pico'], ['climate_station', 'uno'], ['two_tasks', 'pico', 'light-tasking']]) {

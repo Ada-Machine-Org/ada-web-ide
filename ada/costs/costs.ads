@@ -15,7 +15,7 @@ pragma Ada_2012;
 --  The calls (package Bridge):
 --
 --    Name         Arguments                 Bytes          Answer
---    analyse      { declared, room }        the ELF file   { subprograms, declared, start }
+--    analyse      { declared, units, room } the ELF file   { subprograms, declared, files, start }
 --    disassemble  { first, last, title,     the ELF file   { rows, groups, places, files }
 --                   specs }
 --    text         the same, and { size,     the ELF file   the listing as text, see Printouts
@@ -28,10 +28,11 @@ pragma Ada_2012;
 --  project by expanded Ada name in lower case, with the lines where their declaration and body start, from 1 on. file
 --  is the name the compiler was given. instance: it comes from an instance of a generic and is found by its name alone,
 --  because its code stands at the generic's place. task: it is a task or a task type.
+--  units, which may be left out: [name], the units of the project, in lower case.
 --  room: the bytes for the stack of the start procedure; may be left out.
 --  In the answer, declared is in the order of the question. Subprograms are referred to by index, from 0.
 --    subprograms: { name, title, address, size, instructions, stack, dynamic, calls, total, atLeast,
---                   path, why, failing }:
+--                   path, why, failing, files, units }:
 --                   name: as in the symbol table, title: the same for people, address and size: in bytes,
 --                   stack: its own frame, on AVR with the return address its caller pushed,
 --                   dynamic: the frame also has parts whose size is known only at run time,
@@ -40,7 +41,12 @@ pragma Ada_2012;
 --                   atLeast: total is only a lower bound, path: [index] of the deepest path, from itself on,
 --                   why: [{ what, at: index }] for the reasons of null and atLeast,
 --                   failing: { total, atLeast, path, why } if they differ once a check fails or an exception is
---                   raised, with what the runtime then does
+--                   raised, with what the runtime then does,
+--                   files: [index in files] it has code from: where it is declared, and the subprograms inlined into
+--                   it, also those that the compiler made, such as the elaboration of a package,
+--                   units: [index in units] of those it has code from by name. For an instance of a generic this is
+--                   the unit that declares the instance, while the file is the generic's
+--    files: [name], as the compiler was given them, with folders
 --    what: "recursion", "data" (frame with dynamic parts), "calls" (through access values or dispatching), "stack"
 --    (stack replaced), "unknown" (instructions that Stack_Flow does not know)
 --    declared: { own: [index], inlined, into: [index] }
@@ -78,8 +84,9 @@ pragma Ada_2012;
 --                   empty if nothing is known,
 --                   through: the way from title to the inlined subprogram: "Main › Climate.Measure". Left out if the line
 --                   is not of an inlined one
---    places: { file, line, who }: file: index in files, or no file and line if there is no single line.
---                   who: the inlined subprogram the line belongs to, for people
+--    places: { file, line, who, home, first }: file: index in files, or no file and line if there is no single line.
+--                   who: the inlined subprogram the line belongs to, for people,
+--                   home, first: the index of the file and the line where that is declared
 --    files: [name], as the compiler was given them, with folders
 --  Only units compiled with -g have places. In a subprogram with a jump through a register that is no return, names
 --  come only from single instructions, because values cannot be followed there.
