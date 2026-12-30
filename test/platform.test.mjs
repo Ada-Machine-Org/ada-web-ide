@@ -48,6 +48,6 @@ test('one procedure outside packages', () => {
 })
 test('every source file names its licence', () => {
   const root = new URL('../', import.meta.url), files = ['src', 'tools', 'test'].flatMap(d => fs.readdirSync(new URL(d, root), { recursive: true }).filter(f => /\.(m?js|sh)$/.test(f)).map(f => `${d}/${f}`))
-  assert.ok(files.length > 15); for (const f of [...files, 'index.html', 'styles.css']) assert.match(fs.readFileSync(new URL(f, root), 'utf8').slice(0, 120), /SPDX-License-Identifier: AGPL-3\.0-or-later/, f)
+  assert.ok(files.length > 15); for (const f of [...files, 'index.html', 'privacy.html', 'styles.css']) assert.match(fs.readFileSync(new URL(f, root), 'utf8').slice(0, 120), /SPDX-License-Identifier: AGPL-3\.0-or-later/, f)
   assert.match(fs.readFileSync(new URL('LICENSE.txt', root), 'utf8'), /AFFERO GENERAL PUBLIC/); assert.match(fs.readFileSync(new URL('data/LICENSE.txt', root), 'utf8'), /Apache License[^]*LLVM Exceptions/)
 })

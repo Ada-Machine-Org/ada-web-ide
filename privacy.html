@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Privacy - Ada Machine IDE</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1b1712">
+<link rel="icon" type="image/png" href="assets/logo.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="text">
+<main>
+<p><a href="./">Ada Machine IDE</a></p>
+<h1>Privacy notice</h1>
+<p class="dim">As of 30 December 2026. It covers the Ada Machine IDE, release and beta, and follows Article 13 of the General Data Protection Regulation (GDPR, in German DSGVO).</p>
+
+<h2>In short</h2>
+<ul>
+<li>There are no accounts, no advertising, no statistics about visitors and no cookies.</li>
+<li>Your source is compiled in your browser. We never receive it.</li>
+<li>GitHub hosts this page and logs the IP address of every visitor.</li>
+<li>Other services are contacted only when you use a function that needs them.</li>
+</ul>
+
+<h2 id="contact">Who runs this page, and how to reach us</h2>
+<p>The <a href="https://github.com/Ada-Machine-Org">Ada Machine project</a> on GitHub, a private project without commercial purpose. “We” on this page means the people who maintain it.</p>
+<p>Write to <a href="mailto:thymythos@googlemail.com">thymythos@googlemail.com</a> with questions about privacy and to use your rights. You need no GitHub account for that, and your message is not public. Everything else is welcome in the <a href="https://github.com/Ada-Machine-Org/ada-web-ide/issues">issues of the project</a>, which are public.</p>
+
+<h2>Opening the page</h2>
+<p>The page is served by GitHub Pages. Your browser sends GitHub your IP address, the address of the file it asks for and the usual details about the browser. GitHub <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection">logs and stores the IP address for security purposes</a>, whether you have a GitHub account or not. We do not get these logs. <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub’s privacy statement</a> gives no fixed period for keeping them: that depends on the purpose and on legal obligations, for example to resolve disputes or enforce agreements.</p>
+<p>Fonts, editor and compiler come from the same address. The page asks it for a newer version when it opens, and then at most every 12 hours unless a try failed.</p>
+<p><b>Purpose and legal basis:</b> delivering the page safely and reliably, which is our legitimate interest (Article 6(1)(f) GDPR). Without this data the page cannot be sent to you.</p>
+<p><b id="transfer">Recipient and transfer to other countries:</b> GitHub, Inc. in the USA and GitHub B.V. in the Netherlands. According to its statement, GitHub processes data in the USA and in other countries where it or its partners operate. It says that it is certified under the <a href="https://www.dataprivacyframework.gov/">EU-U.S. Data Privacy Framework</a>, and that for countries without an adequate level of protection it generally relies on the <a href="https://eur-lex.europa.eu/eli/dec_impl/2021/914/oj">standard contractual clauses</a> of the European Commission.</p>
+
+<h2>What stays in your browser</h2>
+<p>The page stores the following on your device. None of it is sent to us.</p>
+<div class="wide"><table>
+<thead><tr><th scope="col">What</th><th scope="col">What for</th></tr></thead>
+<tbody>
+<tr><td>Draft of your project, with its settings and where it is stored</td><td>Your work is still there when you come back</td></tr>
+<tr><td>Your project from before a shared session, or a draft that could not be opened</td><td>No work is lost</td></tr>
+<tr><td>Access to a folder you have chosen</td><td>You need not choose it again</td></tr>
+<tr><td>Sources of the crates you added</td><td>Building without loading them again</td></tr>
+<tr><td>Your choices, such as ligatures off or no copy of the IDE</td><td>They still hold next time</td></tr>
+<tr><td>A copy of the IDE, without personal data</td><td>The page opens without a network</td></tr>
+</tbody></table></div>
+<p>Drafts and crates can contain names and e-mail addresses, for example in comments.</p>
+<p><b>How long:</b> until you delete it, something newer replaces it, or the browser needs the room. So a draft is not a safe place for your work: store it in a folder or repository. “Offline and storage” in the menu of the IDE lists what is kept and deletes each item or everything. The release and the beta keep their data apart; delete it in each one you have used. If you delete the copy of the IDE there, no new one is made, and a note of that is all that remains. Clearing the data of this site in the browser removes everything.</p>
+<p><b>Legal basis:</b> drafts, crates, folder access and your choices are strictly necessary for functions that you have asked for (section 25(2) no. 2 of the German TDDDG). The copy of the IDE is made on your first visit without asking. We regard it as part of an IDE that also works without a network, and rely on the same rule. If you do not want it, delete it as described above.</p>
+
+<h2>Only when you use it</h2>
+<h3>Projects on GitHub or GitLab</h3>
+<p>When you open, store or update a project there, or list your repositories, your browser talks directly to github.com or gitlab.com. The service sees your IP address, your access token if you enter one, and what you load or store. The token is kept in memory until you close the page. Commits carry the name and e-mail address of your account; in a public repository everyone can read them for good. See the privacy statements of <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> and <a href="https://about.gitlab.com/privacy/">GitLab</a>.</p>
+<h3>Crates from Alire</h3>
+<p>Searching happens in your browser. When you add a crate, or load the missing crates of a project you opened or joined, their files and those of the crates they need are loaded from GitHub and, if the sources are there, from gitlab.com. These services see your IP address and which crates they are.</p>
+<h3>Shared sessions</h3>
+<p>Sessions connect the browsers directly and encrypted. No server of ours takes part or stores anything. The host and each guest see each other’s IP address. Everyone in the session sees the names entered, the cursors, and the source, settings and CI files of the project. The invitation and the reply contain network addresses, so send them only to the person they are meant for. A name need not be real. Guests can keep a copy of the project after the session.</p>
+<p>If a project contains personal data of others, make sure that you may pass it on.</p>
+<h3>Boards</h3>
+<p>Data from boards on USB or a serial port stays in your browser.</p>
+<h3>Who is responsible, and legal basis</h3>
+<p>We receive none of this data. GitHub and GitLab are responsible themselves for what they receive; in a shared session, the people in it decide what they pass on. As far as we are responsible because the page makes your browser contact these services, the basis is our legitimate interest in offering the function you have chosen (Article 6(1)(f) GDPR). You need not use these functions. Without the data they do not work; everything else does.</p>
+<p>GitLab is an American company, too. <a href="#transfer">What is said above about GitHub and other countries</a> holds here as well; for GitLab, see its privacy statement.</p>
+
+<h2>When you write to us or contribute</h2>
+<p>We use an e-mail from you, with your address and what you write, only to answer you, which is our legitimate interest (Article 6(1)(f) GDPR); where you use your rights, we are obliged to (Article 6(1)(c)). We keep it no longer than that needs, or the law requires. The mailbox is with Google, which can also process data outside the European Union: see <a href="https://policies.google.com/privacy">Google’s privacy policy</a>.</p>
+<p>Issues, comments and commits on GitHub are public, with the name of your account. We use them to answer you and to develop the IDE, which is our legitimate interest (Article 6(1)(f) GDPR). GitHub receives what you write, and because it is public it can be read worldwide. It stays as part of the project’s history. On request we remove what we can; copies that others have made are out of our reach.</p>
+
+<h2>Your rights</h2>
+<p>You have the right of access to your data (Article 15 GDPR), to rectification (16), erasure (17) and restriction of processing (18). Data portability (20) applies only where processing rests on consent or a contract, which is not the case here. We hold no data about mere visitors, so for the logs of the hosting, GitHub is the one who can answer.</p>
+<p class="note"><b>Right to object:</b> where processing rests on a legitimate interest, you may object at any time on grounds relating to your particular situation (Article 21 GDPR).</p>
+<p>You may complain to a data protection authority, for instance where you live or work (Article 77 GDPR).</p>
+<p>There is no automated decision-making and no profiling.</p>
+</main>
+</body>
+</html>

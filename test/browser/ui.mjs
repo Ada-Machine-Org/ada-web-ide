@@ -580,11 +580,14 @@ const scenes = [
   ['tasks on both boards that can have them', {}, async (t, p) => {
     await t.app(() => { const a = adaIde.app; a.load(a.sample('two_tasks'), { kind: 'browser' }) }); await t.key('Control+r'); await t.wait(60); await t.built(); const b = await p.locator('#panel-body').innerText(); assert.match(b, /Pico\s+Compiled\s+Save UF2[^]*light_tasking_rp2040/); assert.match(b, /ESP32-C3 DevKit\s+Compiled\s+Save BIN[^]*light_tasking_esp32c3/); await t.shot('tasks')
   }],
-  ['the way to the privacy statement is on the page', {}, async (t, p) => {
-    for (const w of [1280, 400]) { await p.setViewportSize({ width: w, height: 800 }); await t.wait(80); const b = await p.locator('#privacy').boundingBox(); assert.ok(b && b.x >= 0 && b.x + b.width <= w, `visible at ${w}`) } assert.match(await p.getAttribute('#privacy', 'href'), /^https:\/\/docs\.github\.com\/.*github-general-privacy-statement$/); await t.shot('w400')
+  ['the privacy notice is on the page, and readable without scripts, in the dark and on a phone', {}, async (t, p) => {
+    for (const w of [1280, 400]) { await p.setViewportSize({ width: w, height: 800 }); await t.wait(80); const b = await p.locator('#privacy').boundingBox(); assert.ok(b && b.x >= 0 && b.x + b.width <= w, `visible at ${w}`) } await t.shot('w400')
+    const [n] = await Promise.all([p.context().waitForEvent('page'), p.click('#privacy')]); t.watch(n); await n.waitForLoadState(); assert.match(n.url(), /\/privacy\.html$/); assert.equal(await n.locator('h1').innerText(), 'Privacy notice'); assert.match(await n.locator('#contact + p + p a').first().getAttribute('href'), /^mailto:/); await n.close()
+    const c = await p.context().browser().newContext({ viewport: { width: 360, height: 700 }, colorScheme: 'dark', javaScriptEnabled: false }), q = await c.newPage(), asked = []; q.on('request', r => asked.push(new URL(r.url()).host)); await q.goto(new URL('privacy.html', p.url()).href)
+    for (const w of [360, 1280]) { await q.setViewportSize({ width: w, height: 700 }); if (shots) await q.screenshot({ path: `${shots}/privacy-${w}.png`, fullPage: true }) } assert.equal(new Set(asked).size, 1, 'nobody else is asked'); await q.locator('text=Ada Machine IDE').first().click(); assert.ok(!/privacy/.test(q.url())); await c.close()
   }],
   ['about names the licences and every text is there', {}, async (t, p) => {
-    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 11); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
+    await p.click('#about'); const l = await p.locator('dialog a').evaluateAll(a => a.map(x => x.href)); assert.equal(l.length, 10); for (const u of l.filter(u => u.startsWith('http://localhost'))) assert.equal((await p.request.get(u)).status(), 200, u); await t.shot('about')
   }],
   ['the logo leads to the organisation', {}, async (t, p) => {
     const url = 'https://github.com/Ada-Machine-Org', to = async sel => { const [n] = await Promise.all([p.context().waitForEvent('page'), p.click(sel)]); const u = await n.evaluate(() => location.href).catch(() => ''); await n.close(); return u }

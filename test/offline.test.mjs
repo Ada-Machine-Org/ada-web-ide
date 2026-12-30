@@ -59,7 +59,7 @@ test('the list names every file of the site with its checksum, and changes with 
   const other = listing(ROOT, p => p === 'styles.css' ? enc.encode('x') : fs.readFileSync(path.join(ROOT, p))); assert.notEqual(other.version, l.version); assert.equal(listing().version, l.version)
   assert.ok(!fs.existsSync(path.join(ROOT, 'files.json')), 'the list is made when the site is, not committed')
   // What the page loads from its own address is part of the site.
-  for (const [, p] of text('index.html').matchAll(/(?:src|href)="((?!https?:|#)[^"]+)"/g)) assert.ok(names.includes(p), p)
+  for (const page of ['index.html', 'privacy.html']) for (const [, p] of text(page).matchAll(/(?:src|href)="((?!https?:|mailto:|#)[^"]+)"/g)) assert.ok(p === './' || names.includes(p), p)
   for (const [, p] of text('styles.css').matchAll(/url\(([^)]+)\)/g)) assert.ok(names.includes(p), p)
 })
 test('the tool writes the site with a list that fits', () => {

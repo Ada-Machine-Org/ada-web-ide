@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-export const PARTS = ['index.html', 'styles.css', 'sw.js', 'manifest.webmanifest', 'LICENSE.txt', 'LICENSING.md', 'assets', 'data', 'fonts', 'src', 'vendor', 'compiler', 'wasm']
+export const PARTS = ['index.html', 'privacy.html', 'styles.css', 'sw.js', 'manifest.webmanifest', 'LICENSE.txt', 'LICENSING.md', 'assets', 'data', 'fonts', 'src', 'vendor', 'compiler', 'wasm']
 /** Not part of the copy: the browser looks after the service worker itself. */
 const APART = ['sw.js'], NOT = ['wasm/selftest.wasm']
 /** Published under a name with their checksum, files/<checksum>/<name>, so that versions share them. They name no other file of the site. */
