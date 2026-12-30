@@ -45,7 +45,7 @@ When it is tested and proved, a GitHub release with the files of the site appear
 4. In `Main`, change `Healthy : Boolean;` to `Healthy : Boolean := 3;` and press Check. The compiler's message appears at its place.
 5. Undo it, press Check and save the UF2 file for the Pico.
 6. Point at a procedure, or put the cursor on it and press Ctrl+I: stack, instructions and bytes on each target. The command Costs lists them all. For a program with tasks on the Pico it also compares what each task needs with its stack.
-   "Show disassembly" there, or Alt+4, shows the machine instructions under their source lines, for each target.
+   "Show disassembly" there, or Alt+4, or the switch "Disassembly" above the source, shows the machine instructions in place of the source, the targets side by side.
 7. With an Uno: press Upload, then Connect Uno, and choose its port. Open Monitor and click an event.
 8. Press Store and choose an empty folder, or open a public repository with Open from Git.
 9. Press + next to Crates, search for `cobs` and add it. Its sources come from GitHub. Write `with COBS;` and press Check.

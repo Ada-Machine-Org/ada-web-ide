@@ -229,6 +229,8 @@ export class App {
   // ---- navigation -------------------------------------------------------
   open(id, tok = null, { focus = true, history = true, pos = null, length = true } = {}) {
     if (!id) return
+    if (focus && this.readOnly(id)) this.source?.()                                                                          // the sources of a crate have no instructions to show
+    if (focus) this.arrive?.()
     if (history && this.doc) this.remember()
     if (id !== this.doc) {
       if (this.doc && (this.readOnly(this.doc) || this.project.docs[this.doc] !== undefined)) this.states.set(this.doc, this.editor.view.state)
@@ -244,7 +246,7 @@ export class App {
     if (tok !== null) { const t = lex(this.editor.text).toks[tok]; if (t) this.editor.select(t.from, length ? t.to : t.from, focus) } else if (pos !== null) this.editor.select(pos, pos, focus)
     else if (focus) this.editor.view.focus()
     if (history) this.remember()
-    this.emit('doc'); this.save()
+    this.emit('doc'); this.save(); if (focus) this.center?.()
   }
   textOf(id) { return this.readOnly(id) ? this.unitFor(id)?.src || '' : this.project.docs[id] }
   place() { return { doc: this.doc, tok: Math.max(0, this.tokAt(this.editor.pos)), where: this.where() } }
@@ -317,7 +319,7 @@ export class App {
     if (plan.error) { this.toast(plan.error, 'error'); return false }
     if (this.session?.refuses('edit', plan)) return false
     const before = this.snapshot(), old = this.project.docs, pos = this.place(), still = !plan.focus?.doc && sameDocs(old, plan.next.docs)
-    if (still) this.setCrates(plan.next.crates, plan.next.lock); else this.replaceDocs(plan.next.docs, plan.next.crates, plan.next.lock)
+    if (still) this.setCrates(plan.next.crates, plan.next.lock); else { this.source?.(); this.replaceDocs(plan.next.docs, plan.next.crates, plan.next.lock) }
     const id = plan.focus?.doc && this.project.docs[plan.focus.doc] !== undefined ? plan.focus.doc : this.project.docs[before.doc] !== undefined ? before.doc : this.mainDoc()
     if (still); else if (plan.focus?.find) {
       const T = lex(this.project.docs[id]).toks; let k = T.findIndex((t, i) => t.v === plan.focus.find.toLowerCase() && /^(procedure|function|package|type)$/.test(T[i - 1]?.v)); if (k < 0) k = T.findIndex(t => t.v === plan.focus.find.toLowerCase())
@@ -354,7 +356,7 @@ export class App {
     const lock = moved ? s.lock && { crates: s.lock.crates.map(r => (!r.sum && had.find(x => samePlan([x], [r]))) || r) } : undefined
     if (e.still) this.setCrates(s.crates, lock)
     else {
-      this.replaceDocs(s.docs, moved ? s.crates : null, lock); this.states = new Map(s.states)
+      this.source?.(); this.replaceDocs(s.docs, moved ? s.crates : null, lock); this.states = new Map(s.states)
       const b = docInfoSafe(s.doc)?.board, doc = b && !this.project.targets.includes(b) ? this.mainDoc() : s.doc; this.open(doc, s.tok, { history: false, length: false })
     }
     this.toast(`${side === 'before' ? 'Undone' : 'Redone'}: ${e.title}.`); this.stale = true; this.save(); if (moved) this.emit('project')

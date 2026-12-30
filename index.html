@@ -37,9 +37,10 @@
       <div id="crumb"></div>
       <div id="variant" class="seg" role="group" aria-label="Board variant"></div>
       <div id="part" class="seg" role="group" aria-label="Part of the package"></div>
+      <button id="asm-switch" class="quiet" role="switch" aria-checked="false"><i class="knob" aria-hidden="true"></i><span>Disassembly</span></button>
       <button id="refactor" class="quiet" aria-haspopup="menu"></button>
     </div>
-    <div id="editor"></div>
+    <div id="stage"><div id="editor"></div><div id="asm" role="region" aria-label="Disassembly" hidden></div></div>
     <div id="hsplit" class="split h" role="separator" aria-orientation="horizontal" aria-label="Height of the panel" tabindex="0"></div>
     <section id="panel" aria-label="Results">
       <div id="panelhead"><div id="tabs" role="tablist"></div><button id="panel-toggle" class="quiet" aria-label="Close panel"></button></div>
