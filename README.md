@@ -87,7 +87,7 @@ node tools/build-catalogue.mjs <alire-index checkout> <ada-machine-index checkou
 The logic in `ada/` is compiled to `wasm/`, and both are in the repository. After a change:
 
 ```
-WORK=<folder of experiments/native-compiler/setup.sh> tools/build-ada.sh [module]
+WORK=<folder of experiments/browser-compiler/setup.sh> tools/build-ada.sh [module]
 npm test
 tools/prove-ada.sh        # needs GNATprove 16.1.0 in PATH, or GNATPROVE=<its bin/gnatprove>
 ```
@@ -103,7 +103,7 @@ GNATprove shows that the lexer (`Tokens`, with `Unicode_Text` and `Unicode_Table
 ## Experiments
 
 [experiments/native-compiler](experiments/native-compiler/README.md): real Ada Machine programs, built with GNAT-LLVM and run in emulators.
-[experiments/browser-compiler](experiments/browser-compiler/README.md): how the compiler in `compiler/` is built and checked.
+[experiments/browser-compiler](experiments/browser-compiler/README.md): where the compiler in `compiler/` comes from and how it is checked.
 [experiments/runtimes](experiments/runtimes/README.md): how the runtimes and crates get into `compiler/`, and their tests.
 [experiments/esp32c3](experiments/esp32c3/README.md): programs for the ESP32-C3 and their upload, in Espressif's emulator.
 [experiments/serial](experiments/serial/README.md): upload to the Uno with its real bootloaders, and the monitor, in emulators.

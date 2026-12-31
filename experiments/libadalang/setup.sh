@@ -6,8 +6,8 @@
 # Needs git, curl, python3 and 1.3 GB of memory for each job (JOBS, 2); 4 minutes with two.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); WORK=${WORK:-}; mkdir -p "$LAL/src"; export LAL=$(cd "$LAL" && pwd)
-export LLVM_GNAT=${LLVM_GNAT:-$WORK/tc/llvm} WASI_SDK=${WASI_SDK:-$WORK/browser/sdk} WASM_OPT=${WASM_OPT:-$WORK/browser/binaryen/bin/wasm-opt} GNAT_SRC=${GNAT_SRC:-$WORK/browser/gnl/llvm-interface/gnat_src/libgnat}
-for f in "$LLVM_GNAT/bin/llvm-gcc" "$WASI_SDK/bin/clang" "$WASM_OPT" "$GNAT_SRC/g-expect.adb"; do [ -e "$f" ] || { echo "missing: $f"; exit 1; }; done
+export LLVM_GNAT=${LLVM_GNAT:-$WORK/tc/llvm} WASI_SDK=${WASI_SDK:-$WORK/browser/sdk} WASM_OPT=${WASM_OPT:-$WORK/browser/binaryen/bin/wasm-opt} GNAT_SRC=${GNAT_SRC:-$LAL/src/gcc/gcc/ada/libgnat}
+for f in "$LLVM_GNAT/bin/llvm-gcc" "$WASI_SDK/bin/clang" "$WASM_OPT"; do [ -e "$f" ] || { echo "missing: $f"; exit 1; }; done
 cd "$LAL/src"; gh=https://github.com
 # repository, commit, folder, options, what to check out: always that commit, whatever the branch says by now
 get() {
@@ -25,5 +25,6 @@ get AdaCore/langkit c5efc42174b3f7a6637f77a388cfe5b6280abd6e langkit
 get AdaCore/gnatcoll-core 0ae0fc075a050a84b32e0d25c59d6ad3f7999447 gnatcoll-core
 get AdaCore/gnatcoll-bindings e3c51c1688f5b902306a6afea22d2955239f47a0 gnatcoll-bindings
 get AdaCore/adasat 5d8866bc4547373ff36e461f6d179568fd74b524 adasat
+get gcc-mirror/gcc 6afcc4f6da931eb93f3ab001a0dd9650ea71d1ea gcc gcc/ada/libgnat      # tag releases/gcc-16.1.0
 get gmp-mirror/gmp 4b3b66d3328e390af894b97e0438aed90c3305be gmp mini-gmp
 python3 "$HERE/build.py" lal -j "${JOBS:-2}"

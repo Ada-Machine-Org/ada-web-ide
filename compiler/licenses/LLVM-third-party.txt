@@ -1,4 +1,4 @@
-Third-party code inside LLVM 21.1.4 (llvm/lib/Support), with the notices of its files.
+Third-party code inside LLVM 21.1.8 (llvm/lib/Support), with the notices of its files.
 
 
 ==== COPYRIGHT.regex ====

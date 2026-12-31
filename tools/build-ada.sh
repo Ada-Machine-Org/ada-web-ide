@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Compiles the Ada modules in ada/ to WebAssembly, into wasm/. Each folder of ada/ except common is a module; its main package has the folder's name.
 # A file "uses" in a folder names units of other modules that this one contains too, such as language/tokens.
-# Usage: WORK=... tools/build-ada.sh [module...]      WORK is the folder of experiments/native-compiler/setup.sh, whose GNAT-LLVM and wasi-sdk are used.
+# Usage: WORK=... tools/build-ada.sh [module...]      WORK is the folder of experiments/browser-compiler/setup.sh, whose GNAT-LLVM and wasi-sdk are used.
 #   LLVM_GNAT, WASI_SDK and WASM_OPT override where they are. OBJ is the folder for object files.
 set -euo pipefail
 cd "$(dirname "$0")/.."; ROOT=$PWD; WORK=${WORK:-}
-TC=${LLVM_GNAT:-$WORK/tc/llvm} SDK=${WASI_SDK:-$WORK/browser/sdk} OPT=${WASM_OPT:-$WORK/browser/binaryen/bin/wasm-opt} OBJ=${OBJ:-${TMPDIR:-/tmp}/build-ada-$(id -u)}
+TC=${LLVM_GNAT:-$WORK/browser/gnat} SDK=${WASI_SDK:-$WORK/browser/sdk} OPT=${WASM_OPT:-$WORK/browser/binaryen/bin/wasm-opt} OBJ=${OBJ:-${TMPDIR:-/tmp}/build-ada-$(id -u)}
 RTS=$TC/lib/gnat-llvm/wasm32/rts-wasm-wasi-eh; for f in "$RTS" "$SDK/bin/clang" "$OPT"; do [ -e "$f" ] || { echo "missing: $f (see experiments/browser-compiler/setup.sh)"; exit 1; }; done
 export PATH=$TC/bin:$PATH GNAT_LLVM_PREFIX=$TC
 [ $# -gt 0 ] || set -- $(cd ada; ls -d */ | tr -d / | grep -v '^common$')

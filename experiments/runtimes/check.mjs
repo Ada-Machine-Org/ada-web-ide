@@ -10,17 +10,18 @@ import { unpack } from '../../src/compiler/tools.js'
 import { pool } from '../browser-compiler/node-pool.mjs'
 
 const here = import.meta.dirname, [dist = here + '/../../compiler', ...only] = process.argv.slice(2), W = process.env.WORK, R = W + '/runtimes/runtimes', T = R + '/tests'
-const has = d => existsSync(d), env = { ...process.env, RTS_RP2JS: W + '/rp/node_modules', PATH: [W + '/browser/sdk/bin', W + '/tc/llvm/bin', dirname(process.env.QEMU || ''), process.env.PATH].join(delimiter) }
+const has = d => existsSync(d), env = { ...process.env, RTS_RP2JS: W + '/rp/node_modules', PATH: [W + '/browser/gnat/bin', dirname(process.env.QEMU || ''), process.env.PATH].join(delimiter) }
 // What the IDE has no way to say: C sources, options for binder and linker, other settings of the runtime
 const spec = t => { const s = readFileSync(`${T}/${t}/test.toml`, 'utf8'), list = k => { const m = new RegExp(`^${k} = (\\[[^\\]]*\\])`, 'm').exec(s); return m && JSON.parse(m[1].replaceAll("'", '"').replace(/,\s*\]/, ']')) }
   return { main: /^main = "(.*)"/m.exec(s)[1], common: !/^common = false/m.test(s), profiles: list('profiles'), families: list('families'), not: list('not_for'), fits: !/^(languages|linker|binder|settings|\[settings)\b/m.test(s) } }
-// Made for another chip; and one that needs a timer, which the simulator has only for chips with tasking (it passes in simavr)
-const OTHER = ['uno-own_fault_handler_tca', 'uno-own_fault_handler_avr']
+// Made for another chip; one that needs a timer, which the simulator has only for chips with tasking (it passes in simavr); and those too large for 2 KB of RAM, which ada-machine leaves out too (families/avr.toml)
+const OTHER = ['own_fault_handler_tca', 'own_fault_handler_avr', 'bit_arrays', 'contracts_interfaces', 'contracts_numerics', 'contracts_strings'].map(t => 'uno-' + t)
 let bad = 0
 const one = async (kit, test, library, exec) => {
   const s = spec(test), leaf = KITS[kit].runtime, [, profile, family] = /^(light_tasking|light|embedded)_(.*)$/.exec(leaf), tasks = profile !== 'light' ? 'tasking' : 'no_tasking', core = { rp2040: 'cortexm', avr: 'avr', esp32c3: 'riscv' }[family]
   const dirs = [`${T}/${test}`, ...[family, core, profile, tasks].map(d => `${T}/${test}/${d}`), ...(s.common ? [T + '/common', T + '/signal_none'] : [])].filter(has), app = {}
   for (const d of dirs) for (const f of readdirSync(d)) if (/\.ad[sb]$/.test(f)) app[f] ??= readFileSync(`${d}/${f}`)
+  if (Object.values(app).some(t => /^\s*with Nowhere;/im.test(t))) app['nowhere.ads'] = readFileSync(T + '/nowhere/default/nowhere.ads')   // an address without memory
   app['main.adb'] = Buffer.from(`with ${s.main};\nprocedure Main is\nbegin\n   ${s.main};\nend Main;\n`)
   const o = `${W}/out/${kit}-${test}`; mkdirSync(o, { recursive: true }); let r
   try { r = await build({ kit, app, library, exec }) } catch (e) { bad++; return console.log(`FAIL  ${kit}-${test}: ${e.tool}: ${(e.problems ? JSON.stringify(e.problems) : e.message).slice(0, 1200)}`) }

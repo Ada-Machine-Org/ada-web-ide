@@ -177,9 +177,9 @@ test('what does not fit is said in the same words', () => {
 })
 test('stack frames, also of damaged files', async () => {
   const k = await kit('pico'), { r } = await outcome(now.build, k, 'pico', P.program(project('blink', ['pico']), 'pico'), new Map()), elf = bytes(r.elf); assert.deepEqual(plain(image.stackFrames(r.elf)), plain(oldImage.stackFrames(r.elf)))
-  let good = 0; const attempt = f => { try { return plain(f()) } catch { return 'error' } }
-  for (let i = 0; i < 1500; i++) { const e = Uint8Array.from(elf); for (let n = 0; n < 3; n++) e[random(i % 2 ? 52 : e.length)] = random(256); const a = attempt(() => oldImage.stackFrames(e)), b = attempt(() => image.stackFrames(e)); if (b === 'error') { assert.ok(a === 'error' || !a.length); continue } if (a !== 'error') { assert.deepEqual(b, a); good++ } }      // with a damaged header: an error instead of no frames
-  assert.ok(good > 50, `${good} read`)
+  let good = 0, refused = 0; const attempt = f => { try { return plain(f()) } catch { return 'error' } }
+  for (let i = 0; i < 1500; i++) { const e = Uint8Array.from(elf); for (let n = 0; n < 3; n++) e[random(i % 2 ? 52 : e.length)] = random(256); const a = attempt(() => oldImage.stackFrames(e)), b = attempt(() => image.stackFrames(e)); if (b === 'error') { if (a !== 'error' && a.length) refused++; continue } if (a !== 'error') { assert.deepEqual(b, a); good++ } }      // with a damaged header or name: an error instead of no frames, or of names from outside of the table
+  assert.ok(good > 50, `${good} read`); assert.ok(refused < 10, `${refused} refused that could be read`)
 })
 test('a Pico image whose first block is damaged is refused', async () => {
   const k = await kit('pico'), prog = P.program(project('blink', ['pico']), 'pico'), real = recorder(k)

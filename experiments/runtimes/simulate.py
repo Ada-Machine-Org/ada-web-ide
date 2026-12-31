@@ -6,10 +6,13 @@
 """
 import os
 import re
+import signal
 import sys
 import tomllib
 
 root, leaf, test, elf = sys.argv[1:]
+# Stopped from outside, it ends its simulator too
+signal.signal(signal.SIGTERM, lambda *_: sys.exit('took too long'))
 sys.path.insert(0, f'{root}/tools')
 import simulate  # noqa: E402
 

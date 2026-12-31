@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Collects what the programs of a kit are built from into one file: a runtime of ada-machine, its linker scripts, and the crates for the board.
-//   WORK=... node pack.mjs KIT COMPILER_FOLDER OUT.pack.gz      KIT: see ada/build/kits.ads. WORK: folder of ../native-compiler/setup.sh and setup.sh of this folder
+//   WORK=... node pack.mjs KIT COMPILER_FOLDER OUT.pack.gz      KIT: see ada/build/kits.ads. WORK: folder of ../native-compiler/setup.sh, ../browser-compiler/setup.sh and setup.sh of this folder
 // The compiler of the IDE compiles the runtime here, as the runtime's own project files say (prepare.py).
 import { readFileSync, writeFileSync, readdirSync, existsSync, mkdtempSync, mkdirSync, rmSync, cpSync, symlinkSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { KITS, compileArgs } from '../../src/compiler/driver.js'
 import { pool } from '../browser-compiler/node-pool.mjs'
 
-const [kit, tools, target] = process.argv.slice(2), W = process.env.WORK, L = W + '/tc/llvm', A = W + '/ada-machine/ada-machine-spikes', here = import.meta.dirname, b = KITS[kit], tmp = mkdtempSync(tmpdir() + '/pack-'), t0 = Date.now()
+const [kit, tools, target] = process.argv.slice(2), W = process.env.WORK, L = W + '/browser/gnat', A = W + '/ada-machine/ada-machine-spikes', here = import.meta.dirname, b = KITS[kit], tmp = mkdtempSync(tmpdir() + '/pack-'), t0 = Date.now()
 const files = {}, put = (dir, folder) => { if (existsSync(folder)) for (const f of readdirSync(folder)) if (/\.ad[sb]$/.test(f)) files[`${dir}/${f}`] ??= readFileSync(join(folder, f)) }
 
 // The runtime: sources, C and assembler parts, linker scripts
@@ -39,7 +39,7 @@ await Promise.all(Object.entries(units).map(async ([f, [library, ...switches]]) 
   if (r.code) { console.log(`not compiled: ${f}: ${(r.trap || r.out).split('\n').slice(0, 3).join(' ')}`); process.exitCode = 1; return }
   files[`/rts/${n}.ali`] = r.files[`/${n}.ali`]; writeFileSync(`${tmp}/${n}.bc`, r.files[`/${n}.bc`]); libraries[library].push(n + '.bc')
 })); await close()
-for (const f of readdirSync(tmp + '/rts/obj')) { execFileSync(`${W}/browser/sdk/bin/llvm-objcopy`, ['-D', '-g', `${tmp}/rts/obj/${f}`, `${tmp}/${f}`]); libraries[existsSync(`${tmp}/${f.replace(/o$/, 'bc')}`) ? 'clash' : 'gnat'].push(f) }
+for (const f of readdirSync(tmp + '/rts/obj')) { execFileSync(L + '/bin/llvm-objcopy', ['-D', '-g', `${tmp}/rts/obj/${f}`, `${tmp}/${f}`]); libraries[existsSync(`${tmp}/${f.replace(/o$/, 'bc')}`) ? 'clash' : 'gnat'].push(f) }
 for (const [n, l] of Object.entries(libraries)) if (l.length) { execFileSync(L + '/bin/llvm-ar', ['rcsD', `lib${n}.a`, ...l.sort()], { cwd: tmp }); files[`/ld/lib${n}.a`] = readFileSync(`${tmp}/lib${n}.a`) }
 rmSync(tmp, { recursive: true })
 

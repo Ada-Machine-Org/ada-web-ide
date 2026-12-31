@@ -24,7 +24,7 @@ Espressif's QEMU 9.2.2 runs the chip's real boot ROM (`ESP-ROM:esp32c3-api1-2021
 | Two Tasks, with `light-tasking` and `embedded` | QEMU | The LED changes every 1000.0 ms |
 | [basics](../browser-compiler/src/basics/main.adb): Float, heap, Atomic | QEMU | Results as expected |
 | [uart](uart/main.adb): clock and UART0 | QEMU | 100.0 to 100.2 ms instead of 100; the text arrives |
-| ada-machine's [tests of its runtimes](../runtimes/README.md#what-was-tested) | QEMU | 47 pass; one is too large for the RAM |
+| ada-machine's [tests of its runtimes](../runtimes/README.md#what-was-tested) | QEMU | 80 pass |
 | Upload of Blink and of 60,000 bytes with `src/device/esp.js` | ROM loader in QEMU | Written, compared, Blink started |
 | Another chip, a locked chip, damaged data, a cable pulled out, no answer | A pretended board (`test/fake-esp.js`) | Each is said; nothing starts half |
 | Buttons and messages | Chromium with the pretended board | Work |
@@ -55,8 +55,7 @@ Under QEMU with its trace on, `Delay_Ms (500)` takes 506 to 603 ms, depending on
 ## What it cost
 
 - **Compiler:** LLVM's RISC-V part adds 1.8 MB to the download of everyone, also of those who only use a Pico (12.1 to 13.9 MB). 
-- **Libraries** for the ESP32-C3: 1.7 to 5.9 MB, loaded only when they are needed.
-- **Build:** 62 more files of LLVM took 4 minutes with two jobs, linking and shrinking the compiler 3.5 minutes. They were added to an existing build. `../browser-compiler/setup.sh` now includes them, but was not run from start to end.
+- **Libraries** for the ESP32-C3: 1.8 to 6.0 MB, loaded only when they are needed.
 
 ## Repeat it
 

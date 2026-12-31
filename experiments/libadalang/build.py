@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Compile Libadalang and a driver to WebAssembly with the released GNAT-LLVM.
 
-Usage: build.py lal [-j N]     Environment: LAL, the folder setup.sh works in; LLVM_GNAT, WASI_SDK, WASM_OPT as in tools/build-ada.sh; GNAT_SRC, GCC's libgnat folder as patched by ../browser-compiler/setup.sh.
+Usage: build.py lal [-j N]     Environment: LAL, the folder setup.sh works in; LLVM_GNAT, WASI_SDK, WASM_OPT as in tools/build-ada.sh; GNAT_SRC, GCC's libgnat folder.
 Result: $LAL/<main>.wasm (optimised). LEVEL sets the optimisation of the generated units, for example LEVEL=-O1.
 """
 import concurrent.futures as cf, glob, gzip, os, re, resource, subprocess as sp, sys, threading, time
